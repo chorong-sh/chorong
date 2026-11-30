@@ -145,55 +145,82 @@ archives:
     ids: [factory]
     name_template: "factory_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, factory/README.md]
+    files:
+      - LICENSE
+      - src: factory/README.md
+        strip_parent: true
 
   - id: decide
     ids: [decide]
     name_template: "decide_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, decide/README.md]
+    files:
+      - LICENSE
+      - src: decide/README.md
+        strip_parent: true
 
   - id: agentbus
     ids: [agentbus, agentbusd]
     name_template: "agentbus_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, agentbus/README.md]
+    files:
+      - LICENSE
+      - src: agentbus/README.md
+        strip_parent: true
 
   - id: prsync
     ids: [prsync]
     name_template: "prsync_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, prsync/README.md]
+    files:
+      - LICENSE
+      - src: prsync/README.md
+        strip_parent: true
 
   - id: orgctl
     ids: [orgctl]
     name_template: "orgctl_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, orgctl/README.md]
+    files:
+      - LICENSE
+      - src: orgctl/README.md
+        strip_parent: true
 
   - id: gh-nudge
     ids: [gh-nudge, gh-slack, gh-approve, gh-merge, gh-codeowners, gh-throttle, gh-storage]
     name_template: "gh-nudge_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, gh-nudge/README.md]
+    files:
+      - LICENSE
+      - src: gh-nudge/README.md
+        strip_parent: true
 
   - id: gh-ask
     ids: [gh-ask]
     name_template: "gh-ask_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, gh-ask/README.md]
+    files:
+      - LICENSE
+      - src: gh-ask/README.md
+        strip_parent: true
 
   - id: docsync
     ids: [docsync]
     name_template: "docsync_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, docsync/README.md]
+    files:
+      - LICENSE
+      - src: docsync/README.md
+        strip_parent: true
 
   - id: genfiles
     ids: [genfiles]
     name_template: "genfiles_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, genfiles/README.md]
+    files:
+      - LICENSE
+      - src: genfiles/README.md
+        strip_parent: true
 
 checksum:
   name_template: "checksums.txt"

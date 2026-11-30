@@ -3,8 +3,10 @@ package lint_test
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -175,6 +177,55 @@ func TestAllGitHubWorkflowsPinActionSHAs(t *testing.T) {
 						t.Errorf("%s job %q uses unpinned action: %s", filepath.Base(path), jobName, uses)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestArchiveFileDirectoriesDoNotCollideWithBinaries(t *testing.T) {
+	var cfg struct {
+		Builds []struct {
+			ID     string `yaml:"id"`
+			Binary string `yaml:"binary"`
+		} `yaml:"builds"`
+		Archives []struct {
+			ID    string      `yaml:"id"`
+			IDs   []string    `yaml:"ids"`
+			Files []yaml.Node `yaml:"files"`
+		} `yaml:"archives"`
+	}
+	if err := yaml.Unmarshal(readRepoFile(t, ".goreleaser.yaml"), &cfg); err != nil {
+		t.Fatalf("parse .goreleaser.yaml: %v", err)
+	}
+	for _, archive := range cfg.Archives {
+		binaries := make(map[string]bool)
+		for _, build := range cfg.Builds {
+			if len(archive.IDs) == 0 || slices.Contains(archive.IDs, build.ID) {
+				binaries[build.Binary] = true
+			}
+		}
+		for _, file := range archive.Files {
+			var name string
+			if file.Kind == yaml.ScalarNode {
+				name = file.Value
+			} else {
+				var item struct {
+					Src         string `yaml:"src"`
+					Dst         string `yaml:"dst"`
+					StripParent bool   `yaml:"strip_parent"`
+				}
+				if err := file.Decode(&item); err != nil {
+					t.Fatalf("archive %s: %v", archive.ID, err)
+				}
+				name = item.Src
+				if item.StripParent {
+					name = path.Base(name)
+				}
+				name = path.Join(item.Dst, name)
+			}
+			top, _, nested := strings.Cut(path.Clean(name), "/")
+			if nested && binaries[top] {
+				t.Errorf("archive %s: %q requires a directory also named like binary %q", archive.ID, name, top)
 			}
 		}
 	}
