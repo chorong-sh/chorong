@@ -161,3 +161,19 @@ func TestShellOpenWithoutAuth(t *testing.T) {
 		t.Errorf("GET / = %d", w.Code)
 	}
 }
+
+// A theme picked in Settings must win over the OS scheme for native form
+// controls too, or a textarea under a light theme on a dark OS keeps the dark
+// default text color and its text is white on white.
+func TestForcedThemeStylesFormControls(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"button, input, select, textarea { font: inherit; color: inherit; }",
+		`:root[data-theme="light"] { color-scheme: light; }`,
+		`:root[data-theme="dark"] {` + "\n  color-scheme: dark;",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

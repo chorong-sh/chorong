@@ -9,6 +9,7 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --nav-h: 3.5rem;
 }
+:root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0d1117; --surface: #161b22; --text: #e6edf3; --muted: #8b949e;
@@ -19,6 +20,7 @@
   }
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0d1117; --surface: #161b22; --text: #e6edf3; --muted: #8b949e;
   --border: #30363d; --accent: #388bfd; --accent-text: #0d1117;
   --danger: #ff7b72; --warn-bg: #3d2e00;
@@ -57,7 +59,7 @@ a { color: var(--accent); }
 .cls-T { color: var(--c-T); } .cls-R { color: var(--c-R); } .cls-I { color: var(--c-I); } .cls-N { color: var(--c-N); }
 .empty, .muted { color: var(--muted); }
 .fab { position: fixed; right: 1rem; bottom: calc(var(--nav-h) + 1rem + env(safe-area-inset-bottom, 0px)); width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-size: 2rem; text-decoration: none; box-shadow: 0 2px 8px rgba(0,0,0,.3); z-index: 3; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { min-height: 44px; padding: 0 1rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
 button[type="submit"], button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
