@@ -58,3 +58,13 @@ test('freshness', () => {
   const t = new Date(2026, 0, 1, 9, 5).getTime();
   assert.equal(freshness('offline', t), 'offline · copy from 09:05');
 });
+
+test('storedSkin keeps known styles, reads the old glass name as air, else nothing', async () => {
+  const { storedSkin, SKINS } = await import('./store.js');
+  assert.deepEqual(SKINS, ['classic', 'air']);
+  assert.equal(storedSkin('air'), 'air');
+  assert.equal(storedSkin('classic'), 'classic');
+  assert.equal(storedSkin('glass'), 'air', 'Glass was renamed to Air');
+  assert.equal(storedSkin('bogus'), null);
+  assert.equal(storedSkin(null), null);
+});

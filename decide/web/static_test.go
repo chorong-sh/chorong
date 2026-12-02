@@ -316,24 +316,23 @@ func TestKeyHintsCanBeHidden(t *testing.T) {
 	}
 }
 
-// The Glass style is opt-in: it must be scoped to data-skin="glass" and
+// The Air style is opt-in: it must be scoped to data-skin="air" and
 // follow both the system dark mode and a forced theme.
-func TestGlassSkinIsScopedAndThemed(t *testing.T) {
+func TestAirSkinIsScopedAndThemed(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
-		`:root[data-skin="glass"] {`,
-		`:root[data-skin="glass"]:not([data-theme="light"]) {`,
-		`:root[data-skin="glass"][data-theme="dark"] {`,
+		`:root[data-skin="air"] {`,
+		`:root[data-skin="air"]:not([data-theme="light"]) {`,
+		`:root[data-skin="air"][data-theme="dark"] {`,
 		// The pane padding would sit under the sticky reply box and let
 		// messages scroll through below it.
-		`  [data-skin="glass"] .detail:has(.reply) { padding-bottom: 0; }`,
+		`  [data-skin="air"] .detail:has(.reply) { padding-bottom: 0; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
 		}
 	}
-	app := do(tokenHandler(t), req{method: "GET", path: "/static/app.js"}).Body.String()
-	if !strings.Contains(app, "const SKINS = ['classic', 'glass'];") {
-		t.Error("app.js does not offer the classic and glass styles")
+	if strings.Contains(css, `data-skin="glass"`) {
+		t.Error(`styles.css still styles data-skin="glass"; the style is named air`)
 	}
 }

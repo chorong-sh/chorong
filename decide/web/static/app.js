@@ -1,7 +1,7 @@
 // App shell: auth gate, theme, router, and rendering. DOM is built with
 // textContent only; item text is never interpreted as HTML.
 import * as api from './api.js';
-import { createStore, parseRoute, freshness, busDown } from './store.js';
+import { createStore, parseRoute, freshness, busDown, SKINS, storedSkin } from './store.js';
 import { el, syncThemeColor } from './dom.js';
 import { icon } from './icons.js';
 import { createInboxView } from './inbox_view.js';
@@ -60,10 +60,14 @@ function setAutoArchive(on) {
   try { localStorage.setItem('autoArchive', on ? '1' : '0'); } catch { /* private mode */ }
   if (on && started) autoArchiver.sweep(store.state.items ?? []);
 }
-// Style: classic | glass, persisted per browser. Independent of the theme.
-const SKINS = ['classic', 'glass'];
+// Style: classic | air, persisted per browser. Independent of the theme.
 function getSkin() {
-  try { const s = localStorage.getItem('skin'); if (SKINS.includes(s)) return s; } catch { /* private mode */ }
+  try {
+    const v = localStorage.getItem('skin');
+    const s = storedSkin(v);
+    if (s && s !== v) localStorage.setItem('skin', s);
+    if (s) return s;
+  } catch { /* private mode */ }
   return 'classic';
 }
 function setSkin(s) {

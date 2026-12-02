@@ -73,6 +73,11 @@ export function parseRoute(hash) {
 
 // busDown mirrors the TUI: the bus cannot deliver while the daemon or
 // transport is down.
+// Styles in Settings, and the style a stored value names. Glass was
+// renamed Air; a stored "glass" still means it.
+export const SKINS = ['classic', 'air'];
+export const storedSkin = (v) => (v === 'glass' ? 'air' : SKINS.includes(v) ? v : null);
+
 export const busDown = (h) => !!h && (h.daemon === 'down' || h.transport === 'down');
 
 const pad = (n) => String(n).padStart(2, '0');
