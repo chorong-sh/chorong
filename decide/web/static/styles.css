@@ -160,7 +160,7 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-row[data-align="center"], .ui-col[data-align="center"] { align-items: center; }
 .ui-row[data-align="end"], .ui-col[data-align="end"] { align-items: flex-end; }
 .ui-text { margin: 0; white-space: pre-wrap; }
-.ui-caption { color: var(--muted); font-size: .85rem; }
+.ui-text[data-variant="caption"] { color: var(--muted); font-size: .85rem; }
 .ui-list { margin: 0; padding-left: 1.25rem; list-style: disc; }
 .ui-list[data-direction="horizontal"] { display: flex; flex-wrap: wrap; gap: .75rem; padding-left: 0; list-style: none; }
 .ui-card { padding: .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }

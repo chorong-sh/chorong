@@ -42,7 +42,8 @@ test('renderUI maps the subset onto plain elements', async () => {
   assert.equal(byClass('ui-divider')[0].tagName, 'HR');
   assert.equal(byClass('ui-list')[0].tagName, 'UL');
   assert.equal(byClass('ui-list')[0].children[0].tagName, 'LI');
-  const caption = byClass('ui-caption')[0];
+  const caption = byClass('ui-text').find((n) => n.attrs['data-variant'] === 'caption');
+  assert.ok(byClass('ui-text').every((n) => !(n.attrs.class ?? '').includes('ui-body')), 'a Text never takes the body container class');
   assert.equal(caption.children[0].tagName, '#TEXT', 'text stays text');
   assert.equal(caption.children[0].textContent, 'Disk <b>alert</b> ');
   const link = caption.children.find((n) => n.tagName === 'A');
