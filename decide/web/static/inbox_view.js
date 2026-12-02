@@ -309,6 +309,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     render(s, r) { state = s; route = r; render(); },
     // setAgent narrows the list to one contact, for navigation from Contacts.
     setAgent(name) { filter.agent = name ?? ''; render(); },
+    agent() { return filter.agent; },
     focusSearch() { search.focus(); search.select?.(); },
     isSearchTarget(target) { return target === search; },
     clearSearch() { search.value = ''; filter.query = ''; search.blur(); render(); },

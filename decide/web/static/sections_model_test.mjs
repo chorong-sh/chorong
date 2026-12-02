@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  channelList, normalizeConfig, layoutSections, addSection, renameSection, removeSection,
+  toggleCollapsed, moveChannel, initials, hue, OTHER,
+} from './sections_model.js';
+
+const now = Date.parse('2026-01-01T12:00:00Z');
+const ago = (s) => new Date(now - s * 1000).toISOString();
+const item = (id, owner, s, extra = {}) => ({ id, owner, class: 'decision', question: 'q', state: 'open', createdAt: ago(s), ...extra });
+
+test('channelList: one channel per owner of inbox items, newest first', () => {
+  const items = [
+    item('D-1', 'ruff', 300, { readAt: ago(0) }), item('D-2', 'ruff', 60, { unread: true }),
+    item('D-3', 'pm', 120, { readAt: ago(0) }), item('D-4', 'gone', 10, { state: 'done' }),
+  ];
+  assert.deepEqual(channelList(items, now), [
+    { name: 'ruff', open: 2, unread: 1, latest: ago(60) },
+    { name: 'pm', open: 1, unread: 0, latest: ago(120) },
+  ]);
+});
+
+test('normalizeConfig drops malformed sections and fields', () => {
+  assert.deepEqual(normalizeConfig(null), { sections: [] });
+  assert.deepEqual(normalizeConfig({ sections: 'x' }), { sections: [] });
+  assert.deepEqual(normalizeConfig({ sections: [
+    { id: 'vvq', name: ' VVQ ', channels: ['a', 3], collapsed: 1 },
+    { id: 'vvq', name: 'dup' }, { id: OTHER, name: 'x' }, { id: 'n', name: '  ' }, null,
+    { id: 'w', name: 'Workers', prefix: '[W]' },
+  ] }), { sections: [
+    { id: 'vvq', name: 'VVQ', channels: ['a'], collapsed: true },
+    { id: 'w', name: 'Workers', channels: [], prefix: '[W]' },
+  ] });
+});
+
+test('layoutSections: explicit channel wins over prefix, the rest go to Other', () => {
+  const ch = ['[W] AP-1', '[W] AP-2', 'pm', 'ruff'].map((name) => ({ name }));
+  const cfg = { sections: [
+    { id: 'etc', name: 'etc.', channels: ['ruff', '[W] AP-2'] },
+    { id: 'w', name: 'Workers', channels: [], prefix: '[W]' },
+    { id: 'empty', name: 'Empty', channels: [] },
+  ] };
+  const out = layoutSections(ch, cfg);
+  assert.deepEqual(out.map((s) => [s.id, s.channels.map((c) => c.name)]), [
+    ['etc', ['[W] AP-2', 'ruff']], ['w', ['[W] AP-1']], ['empty', []], [OTHER, ['pm']],
+  ]);
+});
+
+test('layoutSections: no sections means everything is in Other; an empty Other is hidden', () => {
+  assert.deepEqual(layoutSections([{ name: 'a' }], {}).map((s) => s.id), [OTHER]);
+  assert.deepEqual(layoutSections([], {}).map((s) => s.id), [OTHER]);
+  const cfg = { sections: [{ id: 's', name: 'S', channels: ['a'] }] };
+  assert.deepEqual(layoutSections([{ name: 'a' }], cfg).map((s) => s.id), ['s']);
+});
+
+test('section edits are pure and keep ids unique', () => {
+  const base = { sections: [] };
+  let cfg = addSection(base, 'VVQ');
+  cfg = addSection(cfg, 'vvq');
+  cfg = addSection(cfg, 'Other');
+  cfg = addSection(cfg, '   ');
+  assert.deepEqual(base, { sections: [] });
+  assert.deepEqual(cfg.sections.map((s) => s.id), ['vvq', 'vvq-2', 'other-2']);
+  cfg = renameSection(cfg, 'vvq-2', 'Data');
+  assert.equal(cfg.sections[1].name, 'Data');
+  cfg = toggleCollapsed(cfg, 'vvq');
+  assert.equal(cfg.sections[0].collapsed, true);
+  cfg = moveChannel(cfg, 'ruff', 'vvq');
+  cfg = moveChannel(cfg, 'ruff', 'vvq-2');
+  assert.deepEqual(cfg.sections.map((s) => s.channels), [[], ['ruff'], []]);
+  cfg = moveChannel(cfg, 'ruff', OTHER);
+  assert.deepEqual(cfg.sections.map((s) => s.channels), [[], [], []]);
+  cfg = removeSection(cfg, 'vvq');
+  assert.deepEqual(cfg.sections.map((s) => s.id), ['vvq-2', 'other-2']);
+});
+
+test('initials and hue are stable', () => {
+  assert.equal(initials('Review Handler'), 'RH');
+  assert.equal(initials('ruff'), 'RU');
+  assert.equal(initials('[W] AP-3405 reject NaN'), 'AP');
+  assert.equal(initials(''), '?');
+  assert.equal(hue('pm'), hue('pm'));
+  assert.ok(hue('pm') >= 0 && hue('pm') < 8);
+});
