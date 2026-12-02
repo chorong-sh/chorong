@@ -1,11 +1,12 @@
 // Channel feed: one agent's items as chat posts, oldest first. A decision
 // can be answered from its post; anything else opens its thread. All text
-// is set with textContent or text nodes.
+// is set with textContent or text nodes. Clicking a bubble opens its thread.
 import { el, btn } from './dom.js';
 import { renderText } from './text_view.js';
 import { badgeOf, effectiveClass, hasUnread } from './inbox_model.js';
 import { hhmm } from './thread_model.js';
 import { initials, hue } from './sections_model.js';
+import { bubbleClickOpens } from './feed_model.js';
 
 const dayLabel = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 const openHref = (id) => '#/item/' + encodeURIComponent(id);
@@ -30,6 +31,9 @@ export function renderFeed(posts, { onAnswer, current = '' }) {
       el('time', { text: hhmm(it.createdAt) }),
       ...(hasUnread(it) ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []));
     const bubble = el('div', { class: 'post-bubble' }, renderText(it.question ?? ''));
+    bubble.addEventListener('click', (e) => {
+      if (bubbleClickOpens(e.target, globalThis.getSelection?.()?.toString() ?? '')) location.hash = openHref(it.id);
+    });
     if (p.choices.length) {
       const row = el('div', { class: 'post-choices', role: 'group', 'aria-label': `Answer ${it.id}` });
       for (const o of p.choices) {

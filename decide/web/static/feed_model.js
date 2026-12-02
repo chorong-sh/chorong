@@ -26,3 +26,11 @@ export function feedPosts(items, agent, folder = 'inbox', now = Date.now()) {
       };
     });
 }
+
+const CONTROLS = 'a, button, input, textarea, select, summary, label';
+
+// bubbleClickOpens says whether a click on a post's bubble should open its
+// thread: not when it hit a control, and not when it ended a text selection.
+export function bubbleClickOpens(target, selectedText) {
+  return !selectedText && !target?.closest?.(CONTROLS);
+}
