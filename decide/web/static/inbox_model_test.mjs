@@ -216,3 +216,22 @@ test('inboxView combines folder, grouping, filters and counts', () => {
   const a = inboxView(items, { folder: 'answered', classes: [], query: 'D-002', agent: '' }, now);
   assert.deepEqual(ids(a.rows), ['D-002']);
 });
+
+test('autoArchivable: closed items read at or after their last message', async () => {
+  const { autoArchivable, readCovers } = await import('./inbox_model.js');
+  const msgs = (...ts) => ts.map((m, i) => ({ author: i % 2 ? 'human' : 'agent-a', time: T(m), text: 'x' }));
+  const items = [
+    item('D-1', { state: 'done-unread', readAt: T(5), messages: msgs(1, 3) }),
+    item('D-2', { state: 'done-unread', readAt: T(3), messages: msgs(1, 3) }),
+    item('D-3', { state: 'done-unread', readAt: T(2), messages: msgs(1, 4) }),
+    item('D-4', { state: 'done-unread', messages: msgs(1) }),
+    item('D-5', { state: 'done-unread', readAt: T(9), unread: true, messages: msgs(1) }),
+    item('D-6', { state: 'open', readAt: T(9), messages: msgs(1) }),
+    item('D-7', { state: 'done', readAt: T(9), messages: msgs(1) }),
+    item('D-8', { state: 'done-unread', readAt: '0001-01-01T00:00:00Z', messages: msgs(1) }),
+    item('D-9', { state: 'done-unread', readAt: T(5), lastMessageAt: T(7), messages: msgs(1) }),
+  ];
+  assert.deepEqual(autoArchivable(items).map((it) => it.id), ['D-1', 'D-2']);
+  assert.equal(readCovers(items[2]), false, 'a closing note newer than the read keeps it');
+  assert.equal(readCovers(items[0]), true);
+});
