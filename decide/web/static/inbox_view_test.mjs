@@ -91,3 +91,31 @@ test('web inbox renders no archive-all control and removes bulk archive helpers'
     globalThis.document = prevDoc;
   }
 });
+
+test('each row shows one more-actions button that opens a menu of its actions', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), activeElement: null };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const now = new Date().toISOString();
+    view.render({
+      items: [{ id: 'D-001', class: 'decision', question: 'Pick one?', owner: 'ada', state: 'open', createdAt: now }],
+      drafts: [],
+    }, { name: 'inbox', arg: '' });
+
+    const rowNodes = [];
+    root.walk((n) => { if (n.className === 'row-actions') rowNodes.push(n); });
+    assert.equal(rowNodes.length, 1);
+    const [more, menu] = rowNodes[0].children;
+    assert.equal(more.tagName, 'BUTTON');
+    assert.equal(more.attrs['aria-label'], 'More actions D-001');
+    assert.equal(more.attrs.popovertarget, menu.attrs.id);
+    assert.equal(menu.attrs.popover, 'auto');
+    assert.deepEqual(menu.querySelectorAll('button').map((b) => b.attrs['aria-label']),
+      ['Archive D-001', 'Snooze D-001', 'Thumbs up D-001', 'Flag D-001']);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

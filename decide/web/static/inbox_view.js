@@ -167,22 +167,36 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     el('span', { class: 'row-bottom' }, el('span', { class: 'q', text: snippet(it) }), ...pills));
     const li = el('li', { class: 'row-wrap', 'data-id': it.id });
     li.append(link);
-    const act = (name, actionName, fn, ariaLabel = `${name} ${it.id}`, dataName = name) => {
-      const b = el('button', { type: 'button', class: 'act', 'aria-label': ariaLabel, 'data-k': `${it.id}:${dataName}` },
+    // Row actions live in one menu behind a ⋯ button, so they never take
+    // row width. Sheets they open return focus to that button.
+    const moreKey = `${it.id}:More`;
+    const menuId = 'row-menu-' + it.id;
+    const menu = el('div', { class: 'row-menu', id: menuId, popover: 'auto', role: 'menu' });
+    const act = (name, actionName, fn, ariaLabel = `${name} ${it.id}`) => {
+      const b = el('button', { type: 'button', class: 'act', role: 'menuitem', 'aria-label': ariaLabel },
         name, keyHint(hint(actionName)));
-      b.addEventListener('click', fn);
+      b.addEventListener('click', () => { menu.hidePopover?.(); fn(); });
       return b;
     };
-    const rowBtns = [];
     if (!closed(it)) {
-      rowBtns.push(act('Archive', 'list.archive', () => archive(it)), act('Snooze', 'list.snooze', () => snoozeSheet(it, `${it.id}:Snooze`)));
+      menu.append(act('Archive', 'list.archive', () => archive(it)), act('Snooze', 'list.snooze', () => snoozeSheet(it, moreKey)));
       attachSwipe(li, { onArchive: () => archive(it), onSnooze: () => snoozeSheet(it, `${it.id}:row`) });
     }
-    rowBtns.push(
-      act('👍', 'list.good', () => goodSheet(it, `${it.id}:Good`), `Thumbs up ${it.id}`, 'Good'),
-      act('Flag', 'list.flag', () => flagSheet(it, `${it.id}:Flag`)),
+    menu.append(
+      act('👍', 'list.good', () => goodSheet(it, moreKey), `Thumbs up ${it.id}`),
+      act('Flag', 'list.flag', () => flagSheet(it, moreKey)),
     );
-    li.append(el('span', { class: 'row-actions' }, ...rowBtns));
+    const more = el('button', {
+      type: 'button', class: 'act row-more', 'aria-label': `More actions ${it.id}`, 'aria-haspopup': 'menu',
+      popovertarget: menuId, 'data-k': moreKey,
+    }, '⋯');
+    menu.addEventListener('toggle', (e) => {
+      if (e.newState !== 'open') return;
+      const r = more.getBoundingClientRect();
+      menu.style.top = `${r.bottom + 4}px`;
+      menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+    });
+    li.append(el('span', { class: 'row-actions' }, more, menu));
     return li;
   }
 
