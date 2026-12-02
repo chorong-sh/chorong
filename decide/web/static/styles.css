@@ -305,7 +305,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .channels { display: none; }
 @media (min-width: 840px) {
   .nav { overflow-y: auto; }
-  .app { grid-template-columns: 16rem minmax(18rem, 26rem) 1fr; }
+  .app { grid-template-columns: var(--nav-w, 16rem) var(--list-w, minmax(18rem, 26rem)) minmax(0, 1fr); }
   .channels { display: block; margin-top: .5rem; padding: .5rem .5rem 1rem; border-top: 1px solid var(--border); }
 }
 .side-section { margin-top: .5rem; }
@@ -342,7 +342,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 
 /* Channel feed: a picked channel's items as chat posts. */
 @media (min-width: 840px) {
-  .app[data-mode="feed"] { grid-template-columns: 16rem minmax(24rem, 1.3fr) minmax(22rem, 1fr); }
+  .app[data-mode="feed"] { grid-template-columns: var(--nav-w, 16rem) var(--list-w, minmax(24rem, 1.3fr)) minmax(22rem, 1fr); }
 }
 .feed { list-style: none; margin: 0; padding: .25rem 0 1rem; display: flex; flex-direction: column; gap: .9rem; }
 .feed-day { align-self: center; font-size: .75rem; color: var(--muted); padding: .1rem .7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
@@ -362,3 +362,17 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .post-state { margin: .4rem 0 0; font-size: .85rem; }
 .post-meta { display: flex; gap: .8rem; margin-top: .3rem; font-size: .8rem; }
 .post-meta a { font-weight: 600; }
+
+/* Pane layout: hide or resize the sidebar and the list (desktop only). */
+.pane-toggle, .pane-handle { display: none; }
+@media (min-width: 840px) {
+  .pane-toggle { display: grid; min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 1.1rem; color: var(--muted); }
+  .pane-toggle[aria-pressed="true"] { color: var(--text); }
+  .app[data-hide-nav] .nav, .app[data-hide-list] .list { display: none; }
+  .pane-handle { display: block; position: relative; z-index: 2; justify-self: end; width: 7px; margin-right: -4px; cursor: col-resize; touch-action: none; }
+  .pane-handle[data-pane="nav"] { grid-area: nav; }
+  .pane-handle[data-pane="list"] { grid-area: list; }
+  .app[data-hide-nav] .pane-handle[data-pane="nav"], .app[data-hide-list] .pane-handle[data-pane="list"] { display: none; }
+  .pane-handle:hover, .pane-handle:focus-visible, .app[data-resizing] .pane-handle { background: linear-gradient(to right, transparent 2px, var(--border) 2px, var(--border) 5px, transparent 5px); outline: none; }
+  .app[data-resizing] { cursor: col-resize; user-select: none; }
+}

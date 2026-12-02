@@ -43,6 +43,8 @@ go_library(
         "static/inbox_view.js",
         "static/index.html",
         "static/keymap.js",
+        "static/layout_model.js",
+        "static/layout_view.js",
         "static/manifest.webmanifest",
         "static/more_menu.js",
         "static/push_model.js",

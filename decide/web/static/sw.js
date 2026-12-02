@@ -13,6 +13,7 @@ const SHELL = [
   '/static/compose_model.js', '/static/compose_view.js', '/static/status_model.js', '/static/status_view.js', '/static/asks_model.js', '/static/asks_view.js', '/static/contacts_model.js', '/static/contacts_view.js', '/static/push_model.js', '/static/settings_view.js', '/static/more_menu.js',
   '/static/sections_model.js', '/static/sections_view.js',
   '/static/feed_model.js', '/static/feed_view.js', '/static/text_view.js',
+  '/static/layout_model.js', '/static/layout_view.js',
   '/static/icons/icon.svg', '/static/icons/icon-maskable.svg',
 ];
 
