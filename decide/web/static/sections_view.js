@@ -57,7 +57,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
       el('span', { class: 'avatar', 'data-hue': String(hue(c.name)), 'aria-hidden': 'true', text: initials(c.name) }),
       el('span', { class: 'channel-name', text: c.name }),
       c.unread ? el('span', { class: 'channel-count', text: String(c.unread), 'aria-label': `${c.unread} unread` })
-        : el('span', { class: 'channel-open muted', text: String(c.open), 'aria-label': `${c.open} open` }));
+        : c.open ? el('span', { class: 'channel-open muted', text: String(c.open), 'aria-label': `${c.open} open` }) : '');
     const targets = [...cfg.sections.map((s) => ({ id: s.id, name: s.name })), { id: OTHER, name: 'Other' }];
     const here = sections.find((s) => s.channels.some((x) => x.name === c.name))?.id;
     const moves = targets.filter((t) => t.id !== here)

@@ -142,3 +142,22 @@ test('class chips and row badges read as words, with the full class name for scr
     globalThis.document = prevDoc;
   }
 });
+
+test('a picked channel with nothing in the folder says so by name', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), activeElement: null };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const now = new Date().toISOString();
+    const state = { items: [{ id: 'D-001', question: 'Old', owner: 'bob', state: 'done', createdAt: now }], drafts: [] };
+    view.render(state, { name: 'inbox', arg: '' });
+    view.setAgent('bob');
+    assert.match(root.allText(), /Nothing from bob in Inbox\./);
+    view.render(state, { name: 'folder', arg: 'done' });
+    assert.doesNotMatch(root.allText(), /Nothing from bob/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
