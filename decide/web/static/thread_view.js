@@ -9,7 +9,7 @@ import { renderUI } from './ui_view.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
-  closedCard,
+  closedCard, nearBottom, scrollAfterUpdate,
 } from './thread_model.js';
 import { createDraftSync } from './draft_sync.js';
 import { loadLocalDraft, saveLocalDraft, busDown } from './store.js';
@@ -34,12 +34,23 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   const draftOf = (id) => (state?.drafts ?? []).find((d) => d.key === 'reply:' + id) ?? null;
   const itemOf = (id) => state?.items.find((x) => x.id === id) ?? null;
 
+  // The pane scrolls on desktop; on phones the page does.
+  const scroller = () => {
+    const y = typeof getComputedStyle === 'function' ? getComputedStyle(root).overflowY : '';
+    return y === 'auto' || y === 'scroll' ? root : (document.scrollingElement ?? root);
+  };
+  const toBottom = () => { const s = scroller(); s.scrollTop = s.scrollHeight; };
+  const hidePillAtBottom = () => { if (cur && !cur.refs.pill.hidden && nearBottom(scroller())) cur.refs.pill.hidden = true; };
+  root.addEventListener('scroll', hidePillAtBottom);
+  window.addEventListener('scroll', hidePillAtBottom);
+
   // ---- answering ----
   async function submitAnswer(target, value) {
     try {
       const res = await api.answer(target.id, answerPlan(target, value).body);
       cur.notice = res.notifyError ? `Answer saved, but notifying the agent failed: ${res.notifyError}` : '';
       toast(`Answered ${target.id}: ${value}`);
+      if (cur) cur.sentByMe = true;
     } catch (e) {
       const msg = e?.data?.error;
       toast(api.conflict(e) ? `Not sent: ${msg}. Review and try again.` : (msg || 'Could not send. Try again.'));
@@ -309,6 +320,8 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     cur.item = it;
     const card = approvalCardFor(state.items, it);
     cur.dividerEl = null;
+    const atBottom = nearBottom(scroller());
+    const count = it.messages?.length ?? 0;
     const parts = [];
     if (cur.notice) parts.push(el('p', { class: 'notice error', role: 'alert', text: cur.notice }));
     if (card) parts.push(approvalCard(card));
@@ -323,6 +336,13 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     parts.push(thread);
     cur.refs.head.replaceChildren(...header(it).childNodes);
     cur.refs.body.replaceChildren(...parts);
+    if (cur.shown >= 0) {
+      const newMessages = count - cur.shown;
+      const act = scrollAfterUpdate({ sentByMe: cur.sentByMe, atBottom, newMessages });
+      if (newMessages > 0) cur.sentByMe = false;
+      if (act === 'bottom') { toBottom(); cur.refs.pill.hidden = true; } else if (act === 'pill') cur.refs.pill.hidden = false;
+    }
+    cur.shown = count;
     // A closed item counts as read once opened, even when its last message
     // is mine, so the auto-archive sweep can take it out of the inbox.
     const closedUnread = it.state === 'done-unread' && !readCovers(it) && !cur.markedClosed;
@@ -443,6 +463,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       cur.refs.ta.value = '';
       cur.pending = null;
       cur.route = '';
+      cur.sentByMe = true;
       autosize();
       await cur.sync.discard();
       if (andArchive) {
@@ -479,7 +500,9 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const chip = el('div', { class: 'pending-chip', hidden: true });
     const banner = el('div', { class: 'reply-banners' });
     const actions = el('div', { class: 'reply-actions' }, send_, archiveBtn, discardBtn);
-    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, banner, chip, ta, actions);
+    const pill = btn('New message ↓', () => { toBottom(); pill.hidden = true; }, 'new-pill');
+    pill.hidden = true;
+    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, ta, actions);
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
     ta.addEventListener('input', () => {
       cur.sync.edit(ta.value);
@@ -488,7 +511,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     });
     form.addEventListener('focusin', updateReplyChrome);
     form.addEventListener('focusout', () => setTimeout(() => { if (cur) updateReplyChrome(); }, 0));
-    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner };
+    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner, pill };
   }
 
   function refreshHints() {
@@ -505,7 +528,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const refs = { head: el('header', { class: 'thread-head' }), body: el('div', { class: 'thread-body' }) };
     cur = {
       id, item: it, refs, pending: null, route: '', notice: '', sendError: null, markedCount: 0, markedClosed: false,
-      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1,
+      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false,
     };
     const idx = openAtIndex(it);
     if (idx > 0) { cur.dividerIdx = idx; cur.dividerLabel = newDividerLabel(it.readAt); }
@@ -536,7 +559,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       const open = (state.display?.keys?.ui?.openAt ?? 'new') === 'new';
       const target = open ? cur?.dividerEl : null;
       if (target) target.scrollIntoView({ block: 'start' });
-      else refs.body.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'end' });
+      else toBottom();
     });
   }
 
