@@ -9,7 +9,7 @@ const SHELL = [
   '/', '/manifest.webmanifest',
   '/static/styles.css', '/static/app.js', '/static/api.js', '/static/store.js',
   '/static/dom.js', '/static/keymap.js', '/static/help_sheet.js', '/static/inbox_model.js', '/static/inbox_view.js', '/static/swipe.js', '/static/snooze_sheet.js',
-  '/static/text_render.js', '/static/thread_model.js', '/static/draft_sync.js', '/static/sheet.js', '/static/flag_sheet.js', '/static/handoff_sheet.js', '/static/thread_view.js', '/static/ui_model.js', '/static/ui_view.js',
+  '/static/text_render.js', '/static/thread_model.js', '/static/draft_sync.js', '/static/sheet.js', '/static/flag_sheet.js', '/static/handoff_sheet.js', '/static/thread_view.js', '/static/ui_model.js', '/static/ui_view.js', '/static/lightbox.js',
   '/static/compose_model.js', '/static/compose_view.js', '/static/status_model.js', '/static/status_view.js', '/static/asks_model.js', '/static/asks_view.js', '/static/contacts_model.js', '/static/contacts_view.js', '/static/push_model.js', '/static/settings_view.js', '/static/more_menu.js', '/static/icons.js', '/static/auto_archive.js',
   '/static/sections_model.js', '/static/sections_view.js',
   '/static/feed_model.js', '/static/feed_view.js', '/static/text_view.js',

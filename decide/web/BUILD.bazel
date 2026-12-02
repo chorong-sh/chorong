@@ -46,6 +46,7 @@ go_library(
         "static/keymap.js",
         "static/layout_model.js",
         "static/layout_view.js",
+        "static/lightbox.js",
         "static/manifest.webmanifest",
         "static/icons.js",
         "static/more_menu.js",
