@@ -54,7 +54,7 @@ a { color: var(--accent); }
 .row.unread .q { font-weight: 600; }
 .row .q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row[aria-current="true"] { background: var(--surface); }
-.cls { font-family: var(--mono); font-size: .75rem; border: 1px solid currentColor; border-radius: 4px; padding: 0 .3rem; }
+.cls { display: inline-block; min-width: 4ch; text-align: center; font-family: var(--mono); font-size: .75rem; border: 1px solid currentColor; border-radius: 4px; padding: 0 .3rem; }
 .cls-A { color: var(--c-A); } .cls-D { color: var(--c-D); } .cls-Q { color: var(--c-Q); }
 .cls-T { color: var(--c-T); } .cls-R { color: var(--c-R); } .cls-I { color: var(--c-I); } .cls-N { color: var(--c-N); }
 .empty, .muted { color: var(--muted); }

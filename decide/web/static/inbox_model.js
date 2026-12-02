@@ -15,13 +15,15 @@ export const FOLDERS = [
   ['done', 'Done'], ['withdrawn', 'Withdrawn'],
 ];
 
-// Class name by badge letter, in chip order.
+// Classes in chip order: badge letter (the item id prefix and the color),
+// class name, and the short word chips and badges show.
 export const CLASS_CHIPS = [
-  ['A', 'approval'], ['D', 'decision'], ['Q', 'fact'], ['T', 'task'],
-  ['R', 'request'], ['I', 'inbound'], ['N', 'note'],
+  ['A', 'approval', 'Appr'], ['D', 'decision', 'Dec'], ['Q', 'fact', 'Fact'], ['T', 'task', 'Task'],
+  ['R', 'request', 'Req'], ['I', 'inbound', 'Inb'], ['N', 'note', 'Note'],
 ];
 
 const PREFIX = { ...Object.fromEntries(CLASS_CHIPS.map(([p, c]) => [c, p])), record: 'M' };
+const LABEL = { ...Object.fromEntries(CLASS_CHIPS.map(([, c, l]) => [c, l])), record: 'Rec' };
 
 const ms = (t) => {
   const n = typeof t === 'number' ? t : Date.parse(t);
@@ -32,6 +34,7 @@ const hasTime = (t) => !!t && ms(t) > 0 && !String(t).startsWith('0001-');
 
 export const effectiveClass = (it) => it.class || 'decision';
 export const badgeOf = (it) => PREFIX[effectiveClass(it)] ?? 'D';
+export const classLabel = (it) => LABEL[effectiveClass(it)] ?? 'Dec';
 export const isHandedOff = (it) => !!it?.manager && !!it?.owner && it.manager !== it.owner;
 export const ownerDisplay = (it) => (isHandedOff(it) ? `with ${it.owner} (manager ${it.manager})` : (it?.owner ?? ''));
 

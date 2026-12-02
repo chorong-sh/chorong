@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { parseBlocks, linkify } from './text_render.js';
-import { badgeOf, effectiveClass, hasUnread, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
+import { badgeOf, classLabel, effectiveClass, hasUnread, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
@@ -268,7 +268,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     flagBtn.addEventListener('click', () => flagTarget(it, null));
     return el('header', { class: 'thread-head' },
       el('a', { class: 'back', href: '#/inbox', 'aria-label': 'Back to inbox', text: '←' }),
-      el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
+      el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) }),
       el('span', { class: 'mono id', text: it.id }),
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       ...(it.worker ? [pill(`Working on it: ${it.worker}`, 'warn')] : []),

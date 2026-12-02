@@ -5,7 +5,7 @@ import * as api from './api.js';
 import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
-  FOLDERS, CLASS_CHIPS, inboxView, badgeOf, hasUnread, effectiveClass, snippet, undelivered,
+  FOLDERS, CLASS_CHIPS, inboxView, badgeOf, classLabel, hasUnread, effectiveClass, snippet, undelivered,
   draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
@@ -40,14 +40,15 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     return b;
   };
   const allChip = chip('All', () => { filter.classes.clear(); render(); });
-  chipBar.append(allChip, ...CLASS_CHIPS.map(([p, cls]) => chip(p, () => {
-    if (filter.classes.has(cls)) filter.classes.delete(cls); else filter.classes.add(cls);
-    render();
-  }, p)));
-  for (const b of chipBar.querySelectorAll('button')) {
-    const cls = CLASS_CHIPS.find(([p]) => p === b.dataset.chip)?.[1];
-    if (cls) b.setAttribute('aria-label', `Class ${cls}`);
-  }
+  chipBar.append(allChip, ...CLASS_CHIPS.map(([p, cls, label]) => {
+    const b = chip(p, () => {
+      if (filter.classes.has(cls)) filter.classes.delete(cls); else filter.classes.add(cls);
+      render();
+    }, label);
+    b.setAttribute('aria-label', `Class ${cls}`);
+    b.setAttribute('title', cls);
+    return b;
+  }));
 
   search.addEventListener('input', () => { filter.query = search.value; render(); });
 
@@ -160,7 +161,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       'data-k': it.id + ':row',
     },
     el('span', { class: 'row-top' },
-      el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
+      el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) }),
       ...(unread ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []),
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       el('span', { class: 'mono id', text: it.id }),
