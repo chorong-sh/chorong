@@ -4,7 +4,8 @@
 // the plain question or message text instead. No DOM here.
 export const LIMITS = { components: 200, depth: 8 };
 
-const TEXT_VARIANTS = ['body', 'caption'];
+// h1 to h3 are a decide extension to the basic catalog's Text variants.
+const TEXT_VARIANTS = ['body', 'caption', 'h1', 'h2', 'h3'];
 const JUSTIFY = ['start', 'center', 'end', 'spaceBetween', 'spaceAround', 'spaceEvenly', 'stretch'];
 const ALIGN = ['start', 'center', 'end', 'stretch'];
 const pick = (v, allowed) => (allowed.includes(v) ? v : undefined);

@@ -4,10 +4,13 @@
 import { el, linked } from './dom.js';
 import { uiTree } from './ui_model.js';
 
+// Body headings sit under the page's own h1 to h3.
+const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
+
 function render(n) {
   const kids = () => n.children.map(render);
   switch (n.type) {
-    case 'Text': return el('p', { class: 'ui-text', 'data-variant': n.props.variant }, ...linked(n.props.text));
+    case 'Text': return el(TEXT_TAGS[n.props.variant] ?? 'p', { class: 'ui-text', 'data-variant': n.props.variant }, ...linked(n.props.text));
     case 'Column': case 'Row':
       return el('div', { class: n.type === 'Row' ? 'ui-row' : 'ui-col', 'data-justify': n.props.justify, 'data-align': n.props.align }, ...kids());
     case 'List': return el('ul', { class: 'ui-list', 'data-direction': n.props.direction }, ...kids().map((k) => el('li', {}, k)));

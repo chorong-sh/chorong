@@ -77,7 +77,7 @@ cannot render the body.
 ```json
 {"components": [
   {"id": "root", "component": "Column", "children": ["title", "card", "steps"]},
-  {"id": "title", "component": "Text", "text": "Disk alert on node-7"},
+  {"id": "title", "component": "Text", "text": "Disk alert on node-7", "variant": "h2"},
   {"id": "card", "component": "Card", "child": "row"},
   {"id": "row", "component": "Row", "children": ["k", "v"], "justify": "spaceBetween"},
   {"id": "k", "component": "Text", "text": "Usage", "variant": "caption"},
@@ -97,12 +97,17 @@ has id `root`. Only this subset of the basic catalog is accepted:
 
 | Component | Properties decide reads |
 | --------- | ----------------------- |
-| `Text`    | `text` (required), `variant` `body` or `caption` |
+| `Text`    | `text` (required), `variant` `body`, `caption`, or `h1`/`h2`/`h3` (decide extension, see below) |
 | `Column`, `Row` | `children` (a list of ids), `justify`, `align` |
 | `List`    | `children`, `direction` `vertical` or `horizontal` |
 | `Card`    | `child` (one id) |
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https), `description` |
+
+The `h1`, `h2` and `h3` Text variants are a decide extension: the A2UI
+basic catalog has no heading variant, and another A2UI renderer shows an
+unknown variant as `body`, so a heading still reads as plain text there.
+decide web renders them as small headings below the page's own.
 
 Values are literals: data bindings (an object in place of a value) and child templates
 are refused, since an item has no data model. Every component must be
