@@ -177,3 +177,17 @@ func TestForcedThemeStylesFormControls(t *testing.T) {
 		}
 	}
 }
+
+// Hidden row buttons must not hold their width, or the owner and question
+// are cut short on every row with a mouse.
+func TestRowActionsOverlayOnHoverDevices(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"  .row-actions { position: absolute;",
+		".row-top .id { font-size: .8rem; color: var(--muted); white-space: nowrap; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
