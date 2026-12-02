@@ -6,7 +6,7 @@ import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
   FOLDERS, CLASS_CHIPS, inboxView, badgeOf, hasUnread, effectiveClass, snippet, undelivered,
-  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay,
+  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, triageView, triageRow,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
@@ -23,8 +23,10 @@ const folderOf = (route) => {
 const closed = (it) => it.state === 'done' || it.state === 'withdrawn';
 const wakeText = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
-export function createInboxView({ root, toast, hint = () => '' }) {
-  const filter = { classes: new Set(), query: '', agent: '' };
+// triage() says whether the inbox shows as tabs of one-line rows (the Air
+// style) instead of grouped two-line rows.
+export function createInboxView({ root, toast, hint = () => '', triage = () => false }) {
+  const filter = { classes: new Set(), query: '', agent: '', tab: 'needs' };
   let state = null;
   let route = { name: 'inbox', arg: '' };
   let items = new Map();
@@ -157,11 +159,21 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     if (undelivered(it)) pills.push(pill('undelivered', 'bad'));
     const dm = draftMark(it.id, drafts);
     if (dm) pills.push(pill(dm, dm === 'draft!' ? 'bad' : ''));
-    const link = el('a', {
+    const linkAttrs = {
       class: 'row' + (unread ? ' unread' : ''), href: '#/item/' + encodeURIComponent(it.id),
       'aria-current': route.name === 'item' && route.arg === it.id ? 'true' : false,
       'data-k': it.id + ':row',
-    },
+    };
+    const t = triage() && triageRow(it);
+    const link = t ? el('a', { ...linkAttrs, class: linkAttrs.class + ' trow' },
+      effectiveClass(it) === 'decision' ? el('span', { class: 'cls-slot', 'aria-hidden': 'true' })
+        : el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
+      el('span', { class: 't-name', text: t.name }),
+      el('span', { class: 't-subj', text: t.subject }),
+      el('span', { class: 't-prev', text: t.preview }),
+      ...pills,
+      el('span', { class: 'when' + (it.deadline && when.startsWith('overdue') ? ' overdue' : ''), text: when }))
+    : el('a', linkAttrs,
     el('span', { class: 'row-top' },
       el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
       ...(unread ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []),
@@ -201,9 +213,31 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     }
   }
 
+  // triageHeader is the folders menu, then the tabs with counts (inbox) or
+  // the folder's name.
+  function triageHeader(folder, tabs) {
+    const [more, menu] = moreMenu({ id: 'triage-folders', label: 'Folders', dataK: 'triage:menu', actions: FOLDERS.map(([id, label]) => ({
+      text: label, label: `Open ${label}`, run: () => { location.hash = id === 'inbox' ? '#/inbox' : '#/folder/' + id; },
+    })) });
+    more.textContent = '☰';
+    const head = [el('span', { class: 'triage-menu' }, more, menu)];
+    if (!tabs) return [...head, el('h2', { class: 'triage-folder', text: FOLDERS.find(([id]) => id === folder)?.[1] ?? folder })];
+    const bar = el('div', { class: 'triage-tabs', role: 'tablist', 'aria-label': 'Inbox' });
+    for (const tb of tabs) {
+      const b = el('button', { type: 'button', class: 'triage-tab', role: 'tab', 'aria-selected': String(tb.id === filter.tab) },
+        el('span', { text: tb.label }), el('span', { class: 't-count', text: String(tb.count) }));
+      b.addEventListener('click', () => { filter.tab = tb.id; render(); });
+      bar.append(b);
+    }
+    return [...head, bar];
+  }
+
   function render() {
     if (!state) return;
     const folder = folderOf(route);
+    const tri = triage();
+    folderBar.setAttribute('class', tri ? 'folders triage-bar' : 'folders');
+    chipBar.hidden = tri;
     const view = inboxView(state.items, { folder, classes: [...filter.classes], query: filter.query, agent: filter.agent });
     const drafts = state.drafts;
     items = new Map(state.items.map((it) => [it.id, it]));
@@ -212,7 +246,10 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const focused = document.activeElement?.closest?.('[data-k]');
     const focusKey = root.contains(focused) ? focused.dataset.k : null;
 
-    folderBar.replaceChildren(...FOLDERS.map(([id, label]) => el('a', {
+    const tv = tri && folder === 'inbox' ? triageView(state.items, { tab: filter.tab, query: filter.query, agent: filter.agent }) : null;
+    if (tv) filter.tab = tv.tab;
+    if (tri) folderBar.replaceChildren(...triageHeader(folder, tv?.tabs));
+    else folderBar.replaceChildren(...FOLDERS.map(([id, label]) => el('a', {
       href: id === 'inbox' ? '#/inbox' : '#/folder/' + id, text: label, 'aria-current': id === folder ? 'page' : false,
     })));
     for (const b of chipBar.querySelectorAll('button')) {
@@ -241,7 +278,9 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     }
     feedAgent = '';
     const sections = [];
-    if (view.grouped) {
+    if (tv) {
+      if (tv.rows.length) sections.push(el('ul', { class: 'trows' }, ...tv.rows.map((it) => rowFor({ item: it, approvals: [], approvalWaiting: false }, folder, drafts))));
+    } else if (view.grouped && !tri) {
       for (const g of view.groups) {
         const rows = el('ul', {}, ...g.entries.map((e) => rowFor(e, folder, drafts)));
         if (g.group === 'fyi') {
@@ -253,7 +292,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
         sections.push(el('section', {}, head, rows));
       }
     } else if (view.rows.length) {
-      sections.push(el('ul', {}, ...view.rows.map((it) => rowFor({ item: it, approvals: [], approvalWaiting: false }, folder, drafts))));
+      sections.push(el('ul', tri ? { class: 'trows' } : {}, ...view.rows.map((it) => rowFor({ item: it, approvals: [], approvalWaiting: false }, folder, drafts))));
     }
     if (!sections.length) {
       const narrowed = filter.classes.size || filter.query.trim();

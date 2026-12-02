@@ -269,3 +269,37 @@ export function inboxView(items, { folder = 'inbox', classes = [], query = '', a
     && (!agent || ownedBy(it, agent)) && matchesQuery(it, query));
   return { grouped: false, rows, unread };
 }
+
+// --- triage: the inbox split into tabs of one-line rows ---
+export const TRIAGE_TABS = [['needs', 'Needs you'], ['fyi', 'FYI'], ['other', 'Other']];
+
+// triageTab is the tab an inbox item belongs to: waiting on me, an answered
+// thread the agent only reported back on, or everything else (waiting on
+// the agent, notes, closed but unread).
+export const triageTab = (it, now = Date.now()) => (needsMe(it, now) ? 'needs' : isFyi(it, now) ? 'fyi' : 'other');
+
+// triageView is the inbox (narrowed by search and channel) as tabs with
+// counts, and the rows of the picked tab in inbox order.
+export function triageView(items, { tab = 'needs', query = '', agent = '' } = {}, now = Date.now()) {
+  const pick = TRIAGE_TABS.some(([id]) => id === tab) ? tab : 'needs';
+  const base = selectFolder(items, 'inbox', now)
+    .filter((it) => (!agent || ownedBy(it, agent)) && matchesQuery(it, query));
+  const byTab = new Map(TRIAGE_TABS.map(([id]) => [id, []]));
+  for (const it of base) byTab.get(triageTab(it, now)).push(it);
+  return {
+    tab: pick,
+    tabs: TRIAGE_TABS.map(([id, label]) => ({ id, label, count: byTab.get(id).length })),
+    rows: byTab.get(pick),
+  };
+}
+
+const firstLine = (s) => oneLine(String(s ?? '').split('\n').find((l) => l.trim()) ?? '');
+
+// triageRow is a row's one line: sender, the question's first line as the
+// subject, and the newest message's first line as a muted preview.
+export function triageRow(it) {
+  const subject = firstLine(it.question || it.verbatim);
+  const last = (it.messages ?? []).filter((m) => m.author !== 'system').at(-1);
+  const preview = firstLine(last?.text || last?.verbatim);
+  return { name: it.owner ?? '', subject, preview: preview === subject ? '' : preview };
+}

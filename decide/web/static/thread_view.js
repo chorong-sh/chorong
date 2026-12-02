@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { renderText } from './text_view.js';
-import { badgeOf, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
+import { badgeOf, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, triageRow } from './inbox_model.js';
 import { renderUI } from './ui_view.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
@@ -263,6 +263,12 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const flagBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Flag ${it.id}` },
       'Flag', keyHint(hint('detail.flag')));
     flagBtn.addEventListener('click', () => flagTarget(it, null));
+    // Air shows Archive and Snooze as action pills and the question as the
+    // card's title; the other styles keep them in the menu and the messages.
+    const airActs = isClosed ? [] : [
+      btn('Archive', () => archiveItem(it), 'act air-only', { 'aria-label': `Archive ${it.id}` }),
+      btn('Snooze', () => snoozeSheet(it), 'act air-only', { 'aria-label': `Snooze ${it.id}` })];
+    const title = triageRow(it).subject;
     return el('header', { class: 'thread-head' },
       el('a', { class: 'back', href: '#/inbox', 'aria-label': 'Back to inbox', text: '←' }),
       el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
@@ -272,8 +278,10 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       ...pills,
       ...handoffBtns,
       goodBtn,
+      ...airActs,
       flagBtn,
-      btn('⋯', () => overflow(it), 'menu-btn', { 'aria-label': 'More actions' }));
+      btn('⋯', () => overflow(it), 'menu-btn', { 'aria-label': 'More actions' }),
+      ...(title ? [el('h2', { class: 'thread-title air-only', text: title })] : []));
   }
 
   // ---- messages ----

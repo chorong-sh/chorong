@@ -280,3 +280,38 @@ test('autoArchivable also takes FYI threads read after their last message', asyn
     item('D-4', { answer: { key: 'a' }, readAt: T(9), messages: [ask(1), mine(2), ask(3)] })];
   assert.deepEqual(autoArchivable(items, Date.parse(T(100))).map((it) => it.id), ['D-1']);
 });
+
+test('triageView splits the inbox into Needs you, FYI and Other tabs with counts', async () => {
+  const { triageView } = await import('./inbox_model.js');
+  const now = Date.parse(T(100));
+  const items = [
+    item('D-1', { messages: [ask(1)] }),
+    item('D-2', { messages: [ask(5)] }),
+    item('D-3', { answer: { key: 'a' }, messages: [ask(1), mine(2), report(3)] }),
+    item('D-4', { answer: { key: 'a' }, messages: [ask(1), mine(2)] }),
+    item('D-5', { state: 'done', messages: [ask(1)] }),
+    item('D-6', { snoozedUntil: T(200), messages: [ask(1)] }),
+    item('D-7', { owner: 'pm', messages: [{ ...ask(6), author: 'pm' }] }),
+  ];
+  const v = triageView(items, { tab: 'needs' }, now);
+  assert.deepEqual(v.tabs, [
+    { id: 'needs', label: 'Needs you', count: 3 },
+    { id: 'fyi', label: 'FYI', count: 1 },
+    { id: 'other', label: 'Other', count: 1 },
+  ]);
+  assert.deepEqual(v.rows.map((it) => it.id), ['D-7', 'D-2', 'D-1'], 'newest first, like the inbox');
+  assert.deepEqual(triageView(items, { tab: 'fyi' }, now).rows.map((it) => it.id), ['D-3']);
+  assert.deepEqual(triageView(items, { tab: 'other' }, now).rows.map((it) => it.id), ['D-4']);
+  const pm = triageView(items, { tab: 'needs', agent: 'pm' }, now);
+  assert.deepEqual([pm.tabs[0].count, pm.rows.map((it) => it.id)], [1, ['D-7']], 'a channel filters the tabs and their counts');
+  assert.deepEqual(triageView(items, { tab: 'bogus' }, now).tab, 'needs');
+});
+
+test('triageRow is one line: sender, the question as subject, the newest message as preview', async () => {
+  const { triageRow } = await import('./inbox_model.js');
+  assert.deepEqual(triageRow(item('D-1', { owner: 'Ruff', question: 'Ship it?\n\n- details', messages: [ask(1, { text: 'Ship it?' }), report(2, { text: 'PR opened\nlink' })] })),
+    { name: 'Ruff', subject: 'Ship it?', preview: 'PR opened' });
+  assert.deepEqual(triageRow(item('D-2', { owner: 'Ruff', question: 'Ship it?', messages: [ask(1, { text: 'Ship it?' })] })),
+    { name: 'Ruff', subject: 'Ship it?', preview: '' }, 'no preview that repeats the subject');
+  assert.equal(triageRow(item('D-3', { question: '', verbatim: 'Post this', messages: [] })).subject, 'Post this');
+});

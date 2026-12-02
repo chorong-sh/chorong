@@ -19,6 +19,7 @@ func TestStaticAssets(t *testing.T) {
 		{"/static/store.js", "text/javascript"},
 		{"/static/api.js", "text/javascript"},
 		{"/static/dom.js", "text/javascript"},
+		{"/static/icons.js", "text/javascript"},
 		{"/static/keymap.js", "text/javascript"},
 		{"/static/help_sheet.js", "text/javascript"},
 		{"/static/inbox_model.js", "text/javascript"},
@@ -215,8 +216,8 @@ func TestGlassSkinIsScopedAndThemed(t *testing.T) {
 		}
 	}
 	app := do(tokenHandler(t), req{method: "GET", path: "/static/app.js"}).Body.String()
-	if !strings.Contains(app, "const SKINS = ['classic', 'glass'];") {
-		t.Error("app.js does not offer the classic and glass styles")
+	if !strings.Contains(app, "const SKINS = ['classic', 'glass', 'air'];") {
+		t.Error("app.js does not offer the classic, glass and air styles")
 	}
 }
 
@@ -255,5 +256,22 @@ func TestKeyHintsCanBeHidden(t *testing.T) {
 	want := ":root[data-key-hints=\"off\"] .key-hint, :root[data-key-hints=\"off\"] button.option .key { display: none; }"
 	if !strings.Contains(css, want) {
 		t.Errorf("styles.css is missing %q", want)
+	}
+}
+
+// Air is Glass plus a triage layout. Its rail and card pieces must stay
+// hidden in the other styles, and it must fall back to solid panels when
+// the system asks for less transparency.
+func TestAirLayoutIsScoped(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		".rail-only, .air-only, .nav .icon { display: none; }",
+		"  [data-air] .topbar { display: none; }",
+		"  [data-air] .app[data-channels=\"open\"] .nav .channels {",
+		"  [data-air] .nav .channels, [data-air] .msg.mine:not(.pending-answer) { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
 	}
 }

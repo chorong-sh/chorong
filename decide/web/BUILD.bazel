@@ -37,6 +37,7 @@ go_library(
         "static/flag_sheet.js",
         "static/handoff_sheet.js",
         "static/help_sheet.js",
+        "static/icons.js",
         "static/icons/icon-maskable.svg",
         "static/icons/icon.svg",
         "static/inbox_model.js",

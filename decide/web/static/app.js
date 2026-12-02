@@ -3,6 +3,7 @@
 import * as api from './api.js';
 import { createStore, parseRoute, freshness, busDown } from './store.js';
 import { el } from './dom.js';
+import { icon } from './icons.js';
 import { createInboxView } from './inbox_view.js';
 import { createThreadView } from './thread_view.js';
 import { createComposeView } from './compose_view.js';
@@ -45,21 +46,29 @@ function applyTheme(t) {
 }
 applyTheme(getTheme());
 
-// Style: classic | glass, persisted per browser. Independent of the theme.
-const SKINS = ['classic', 'glass'];
+// Style: classic | glass | air, persisted per browser. Independent of the
+// theme. Air is Glass with a triage layout: an icon rail, the inbox as tabs
+// of one-line rows, and floating cards.
+const SKINS = ['classic', 'glass', 'air'];
+const SKIN_DEFAULT = 'classic';
 function getSkin() {
   try { const s = localStorage.getItem('skin'); if (SKINS.includes(s)) return s; } catch { /* private mode */ }
-  return 'classic';
+  return SKIN_DEFAULT;
 }
+let skin = getSkin();
 function setSkin(s) {
   try { localStorage.setItem('skin', s); } catch { /* private mode */ }
   applySkin(s);
+  render();
 }
 function applySkin(s) {
-  if (s === 'classic') document.documentElement.removeAttribute('data-skin');
-  else document.documentElement.setAttribute('data-skin', s);
+  skin = s;
+  const root = document.documentElement;
+  if (s === 'classic') root.removeAttribute('data-skin');
+  else root.setAttribute('data-skin', 'glass');
+  if (s === 'air') root.setAttribute('data-air', ''); else root.removeAttribute('data-air');
 }
-applySkin(getSkin());
+applySkin(skin);
 // Archiving closed items once read is per browser and off unless turned on.
 const AUTO_ARCHIVE_DEFAULT = false;
 function getAutoArchive() {
@@ -157,26 +166,43 @@ $('login-form').addEventListener('submit', async (e) => {
 
 const NAV = [['inbox', 'Inbox'], ['folder', 'Folders'], ['status', 'Status'], ['contacts', 'Contacts']];
 
+// railLink is an Air-only icon link (hidden in the other styles).
+function railLink(name, label, href) {
+  return el('a', { class: 'rail-only', href, 'aria-label': label, title: label }, icon(name), el('span', { class: 'nav-label', text: label }));
+}
+const channelsToggle = el('button', { type: 'button', class: 'rail-only rail-btn', 'aria-label': 'Channels', title: 'Channels', 'aria-expanded': 'false' }, icon('channels'));
+channelsToggle.addEventListener('click', () => setChannelsOpen($('app').dataset.channels !== 'open'));
+function setChannelsOpen(open) {
+  if (open) $('app').dataset.channels = 'open'; else delete $('app').dataset.channels;
+  channelsToggle.setAttribute('aria-expanded', String(open));
+}
+// The channel panel closes on a click outside the rail or on Escape.
+document.addEventListener('click', (e) => { if ($('app').dataset.channels === 'open' && !$('nav').contains(e.target)) setChannelsOpen(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('app').dataset.channels === 'open') setChannelsOpen(false); });
+
 function renderNav(state) {
   const nav = $('nav');
   const items = state.asksEnabled ? [...NAV, ['asks', 'Asks']] : NAV;
   nav.replaceChildren(...items.map(([name, label]) => {
-    const a = el('a', { href: name === 'folder' ? '#/folder/open' : '#/' + name, text: label,
-      'aria-current': route.name === name ? 'page' : false });
+    const a = el('a', { href: name === 'folder' ? '#/folder/open' : '#/' + name, title: label,
+      'aria-current': route.name === name ? 'page' : false }, icon(name === 'folder' ? 'folder' : name), el('span', { class: 'nav-label', text: label }));
     const n = name === 'inbox'
       ? unreadCount(selectFolder(state.items, 'inbox'))
       : (name === 'asks' ? openAskCount(state.asks) : 0);
     if (n > 0) a.append(el('span', { class: 'badge-count', text: String(n), 'aria-label': `${n} ${name === 'asks' ? 'open' : 'unread'}` }));
     return a;
   }));
+  nav.insertBefore(channelsToggle, nav.children[1] ?? null);
   sectionsView.render(state);
-  nav.append(sectionsView.root);
+  nav.append(sectionsView.root, el('span', { class: 'rail-only rail-gap', 'aria-hidden': 'true' }),
+    railLink('compose', 'Compose', '#/compose'), railLink('settings', 'Settings', '#/settings'),
+    el('span', { class: 'rail-only rail-fresh', 'data-conn': connState, title: freshness(connState, state.syncedAt), role: 'img', 'aria-label': freshness(connState, state.syncedAt) }));
 }
 
 createLayout($('app'), document.querySelector('.topbar'));
-const inboxView = createInboxView({ root: $('list'), toast, hint });
+const inboxView = createInboxView({ root: $('list'), toast, hint, triage: () => skin === 'air' });
 const sectionsView = createSectionsView({
-  onOpen: (name) => { inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
+  onOpen: (name) => { setChannelsOpen(false); inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
   current: () => inboxView.agent(),
 });
 const threadView = createThreadView({ root: $('main'), toast, hint });
