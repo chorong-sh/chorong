@@ -3,7 +3,7 @@
 // set with textContent or text nodes; item text is never parsed as HTML.
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
-import { parseBlocks, linkify } from './text_render.js';
+import { renderText } from './text_view.js';
 import { badgeOf, effectiveClass, hasUnread, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
@@ -16,28 +16,6 @@ import { openSheet } from './sheet.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
-
-// renderText turns message text into DOM: text, list and code blocks, with
-// http(s) links as anchors. Nothing here can create an element from text.
-const linked = (text) => linkify(text).map((s) => (s.type === 'link'
-  ? el('a', { href: s.href, target: '_blank', rel: 'noopener noreferrer', text: s.text })
-  : document.createTextNode(s.text)));
-
-export function renderText(text) {
-  const root = el('div', { class: 'text' });
-  for (const b of parseBlocks(text)) {
-    if (b.type === 'code') {
-      root.append(el('pre', { class: 'code' }, el('code', { text: b.text })));
-      continue;
-    }
-    if (b.type === 'list') {
-      root.append(el('ul', { class: 'bullets' }, ...b.items.map((t) => el('li', {}, ...linked(t)))));
-      continue;
-    }
-    root.append(el('p', { class: 'para' }, ...linked(b.text)));
-  }
-  return root;
-}
 
 export const verbatimCard = (text) => el('figure', { class: 'verbatim' },
   el('figcaption', { text: 'Will be posted as written' }), el('pre', { text }));

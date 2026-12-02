@@ -185,6 +185,7 @@ function render() {
   const conn = connState;
   const app = $('app');
   app.dataset.view = route.name === 'inbox' || route.name === 'folder' ? 'list' : 'detail';
+  if (inboxView.agent()) app.dataset.mode = 'feed'; else delete app.dataset.mode;
   $('title').textContent = TITLES[route.name];
   $('fresh').textContent = freshness(conn, state.syncedAt);
   const bus = state.busHealth;

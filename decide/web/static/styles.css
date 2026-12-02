@@ -488,3 +488,26 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .side-menu .act { width: 100%; text-align: left; border: 0; background: transparent; box-shadow: none; }
 .side-menu .act:hover, .side-menu .act:focus-visible { background: var(--surface); }
 .add-section { width: 100%; margin-top: .75rem; min-height: 32px; border: 1px dashed var(--border); background: transparent; box-shadow: none; color: var(--muted); font-size: .85rem; }
+
+/* Channel feed: a picked channel's items as chat posts. */
+@media (min-width: 840px) {
+  .app[data-mode="feed"] { grid-template-columns: 16rem minmax(24rem, 1.3fr) minmax(22rem, 1fr); }
+}
+.feed { list-style: none; margin: 0; padding: .25rem 0 1rem; display: flex; flex-direction: column; gap: .9rem; }
+.feed-day { align-self: center; font-size: .75rem; color: var(--muted); padding: .1rem .7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
+.post { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: .6rem; }
+.post-avatar { width: 34px; height: 34px; border-radius: 10px; font-size: .8rem; }
+.post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin-bottom: .25rem; }
+.post-head .id { font-size: .78rem; color: var(--muted); text-decoration: none; }
+.post-head .id:hover { text-decoration: underline; }
+.post-head time { font-size: .78rem; color: var(--muted); }
+.post-bubble { border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; padding: .6rem .8rem; background: var(--surface); }
+.post[aria-current="true"] .post-bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
+.post-bubble .text .para:first-child { font-weight: 600; }
+.post-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }
+.post-choices button { display: inline-flex; align-items: center; gap: .45rem; }
+.post-key { font: 700 .72rem var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 .3rem; background: var(--bg); color: var(--text); }
+.post-note, .post-open { font-size: .85rem; padding: 0 .4rem; }
+.post-state { margin: .4rem 0 0; font-size: .85rem; }
+.post-meta { display: flex; gap: .8rem; margin-top: .3rem; font-size: .8rem; }
+.post-meta a { font-weight: 600; }
