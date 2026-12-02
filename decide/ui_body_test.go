@@ -235,3 +235,43 @@ func TestValidateUIRejectsBadTablesAndCharts(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUITabs(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": "Summary", "child": "a"}, {"title": "Logs", "child": "b"}]}`,
+		`{"id": "a", "component": "Text", "text": "All green"}`, `{"id": "b", "component": "Text", "text": "no errors"}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(tabs) = %v", err)
+	}
+	many := []string{}
+	comps := []string{}
+	for i := 0; i <= MaxUITabs; i++ {
+		many = append(many, fmt.Sprintf(`{"title": "t%d", "child": "c%d"}`, i, i))
+		comps = append(comps, fmt.Sprintf(`{"id": "c%d", "component": "Text", "text": "x"}`, i))
+	}
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"no tabs":       {uiWith(`{"id": "root", "component": "Tabs"}`), []string{"tabs"}},
+		"empty":         {uiWith(`{"id": "root", "component": "Tabs", "tabs": []}`), []string{"tabs", "at least 1"}},
+		"too many":      {uiWith(append([]string{`{"id": "root", "component": "Tabs", "tabs": [` + strings.Join(many, ",") + `]}`}, comps...)...), []string{"tabs", fmt.Sprint(MaxUITabs)}},
+		"no title":      {uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"child": "a"}]}`, `{"id": "a", "component": "Text", "text": "x"}`), []string{"tabs[0]", "title"}},
+		"title binding": {uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": {"@path": "/t"}, "child": "a"}]}`, `{"id": "a", "component": "Text", "text": "x"}`), []string{"title", "string"}},
+		"no child":      {uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": "A"}]}`), []string{"tabs[0]", "child"}},
+		"ghost child":   {uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": "A", "child": "ghost"}]}`), []string{`"ghost"`}},
+		"shared child":  {uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": "A", "child": "a"}, {"title": "B", "child": "a"}]}`, `{"id": "a", "component": "Text", "text": "x"}`), []string{"more than one parent"}},
+		"not a list":    {uiWith(`{"id": "root", "component": "Tabs", "tabs": {"title": "A", "child": "a"}}`), []string{"tabs", "list"}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}

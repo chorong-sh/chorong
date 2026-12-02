@@ -176,3 +176,15 @@ test('uiTree keeps an attachment: image by name and refuses bad names', () => {
   for (const u of ['attachment:', 'attachment:../x.png', 'attachment:a b.png', 'attachment:.x', 'attachment://x']) assert.equal(img(u), null, u);
   assert.equal(img('https://example.com/a.png').props.url, 'https://example.com/a.png');
 });
+
+test('uiTree keeps Tabs with each title and its child, and refuses bad tabs', () => {
+  const tabs = (t, ...more) => uiTree(body({ id: 'root', component: 'Tabs', tabs: t }, ...more));
+  const tree = tabs([{ title: 'Summary', child: 'a' }, { title: 'Logs', child: 'b' }], text('a', 'green'), text('b', 'no errors'));
+  assert.deepEqual(tree.props, { titles: ['Summary', 'Logs'] });
+  assert.deepEqual(tree.children.map((c) => c.props.text), ['green', 'no errors']);
+  for (const bad of [[], undefined, [{ title: 'A' }], [{ child: 'a' }], [{ title: { '@path': '/t' }, child: 'a' }],
+    Array.from({ length: LIMITS.tabs + 1 }, (_, i) => ({ title: `${i}`, child: 'a' }))]) {
+    assert.equal(tabs(bad, text('a', 'x')), null, JSON.stringify(bad)?.slice(0, 60));
+  }
+  assert.equal(tabs([{ title: 'A', child: 'a' }, { title: 'B', child: 'a' }], text('a', 'x')), null, 'a child under two tabs');
+});

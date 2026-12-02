@@ -8,6 +8,41 @@ import { boardTable, chartNodes } from './panel_view.js';
 // Body headings sit under the page's own h1 to h3.
 const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
 
+// Tabs follow the ARIA tabs pattern: one tab in the tab order, arrows move
+// between tabs, the first tab is shown.
+let tabSeq = 0;
+
+export function selectTab(tabs, panels, i) {
+  tabs.forEach((t, j) => { t.setAttribute('aria-selected', String(i === j)); t.setAttribute('tabindex', i === j ? '0' : '-1'); });
+  panels.forEach((p, j) => p.toggleAttribute('hidden', i !== j));
+}
+
+const TAB_KEYS = { ArrowRight: 1, ArrowLeft: -1 };
+export function tabKey(key, i, n) {
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return key in TAB_KEYS ? (i + TAB_KEYS[key] + n) % n : null;
+}
+
+function tabsEl(titles, panelKids) {
+  const base = 'ui-tab-' + ++tabSeq;
+  const tabs = titles.map((t, i) => el('button', { type: 'button', role: 'tab', id: `${base}-${i}`, 'aria-controls': `${base}-p${i}`,
+    'aria-selected': String(i === 0), tabindex: i === 0 ? '0' : '-1', class: 'ui-tab', text: t }));
+  const panels = panelKids.map((k, i) => el('div', { role: 'tabpanel', id: `${base}-p${i}`, 'aria-labelledby': `${base}-${i}`,
+    class: 'ui-tabpanel', hidden: i !== 0 }, k));
+  tabs.forEach((t, i) => {
+    t.addEventListener?.('click', () => selectTab(tabs, panels, i));
+    t.addEventListener?.('keydown', (e) => {
+      const j = tabKey(e.key, i, tabs.length);
+      if (j === null) return;
+      e.preventDefault();
+      selectTab(tabs, panels, j);
+      tabs[j].focus();
+    });
+  });
+  return el('div', { class: 'ui-tabs' }, el('div', { role: 'tablist', class: 'ui-tablist' }, ...tabs), ...panels);
+}
+
 const SHA = /^[0-9a-f]{64}$/;
 const attachmentURL = (a) => (a && SHA.test(a.sha256) ? '/api/v1/attachments/' + a.sha256 : null);
 
@@ -91,6 +126,7 @@ function render(n, ctx) {
       return el('div', { class: n.type === 'Row' ? 'ui-row' : 'ui-col', 'data-justify': n.props.justify, 'data-align': n.props.align }, ...kids());
     case 'List': return el('ul', { class: 'ui-list', 'data-direction': n.props.direction }, ...kids().map((k) => el('li', {}, k)));
     case 'Card': return el('div', { class: 'ui-card' }, ...kids());
+    case 'Tabs': return tabsEl(n.props.titles, kids());
     case 'Divider': return el('hr', { class: 'ui-divider', 'data-axis': n.props.axis });
     case 'Image': {
       if (n.props.attachment) {

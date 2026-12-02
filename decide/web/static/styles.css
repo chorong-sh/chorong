@@ -240,6 +240,11 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-slider-value { min-width: 2.5ch; text-align: end; font-variant-numeric: tabular-nums; }
 .ui-input :disabled { opacity: .7; }
 .ui-answer-value { margin: .1rem 0; }
+.ui-tablist { display: flex; gap: .25rem; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.ui-tab { min-height: 36px; padding: .25rem .75rem; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ui-tab[aria-selected="true"] { color: inherit; border-bottom-color: var(--accent); font-weight: 600; }
+.ui-tabpanel { padding-top: .5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.ui-tabpanel[hidden] { display: none; }
 .msg-head .edited { color: var(--muted); font-size: .8rem; }
 .ui-attachment { display: block; width: fit-content; max-width: 100%; }
 .ui-attachment img { display: block; max-width: 100%; max-height: 24rem; height: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }

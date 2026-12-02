@@ -163,3 +163,41 @@ test('attachment images render as same-origin <img> links; unknown names and oth
     assert.equal(attachmentGallery([{ name: 'x.png', sha256: '../../etc' }], null), null, 'a bad sha is never put in a URL');
   } finally { globalThis.document = prev; }
 });
+
+test('Tabs render as a tablist with the first tab shown and the rest hidden', async () => {
+  const prev = globalThis.document;
+  globalThis.document = { createElement: (t) => new FakeEl(t), createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }) };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI({ components: [
+      { id: 'root', component: 'Tabs', tabs: [{ title: '<b>Summary</b>', child: 'a' }, { title: 'Logs', child: 'b' }] },
+      { id: 'a', component: 'Text', text: 'green' }, { id: 'b', component: 'Text', text: 'no errors' },
+    ] });
+    const nodes = all(root);
+    const list = nodes.find((n) => n.attrs?.role === 'tablist');
+    const tabs = nodes.filter((n) => n.attrs?.role === 'tab');
+    const panels = nodes.filter((n) => n.attrs?.role === 'tabpanel');
+    assert.ok(list);
+    assert.deepEqual(tabs.map((t) => t.textContent), ['<b>Summary</b>', 'Logs'], 'titles stay text');
+    assert.deepEqual(tabs.map((t) => t.attrs['aria-selected']), ['true', 'false']);
+    assert.deepEqual(panels.map((p) => 'hidden' in p.attrs), [false, true]);
+    assert.equal(tabs[0].attrs['aria-controls'], panels[0].attrs.id);
+    assert.equal(panels[1].attrs['aria-labelledby'], tabs[1].attrs.id);
+  } finally { globalThis.document = prev; }
+});
+
+test('selectTab shows one panel and moves focus with the arrow keys', async () => {
+  const { selectTab, tabKey } = await import('./ui_view.js');
+  const mk = () => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; } });
+  const tabs = [mk(), mk(), mk()];
+  const panels = [mk(), mk(), mk()];
+  selectTab(tabs, panels, 2);
+  assert.deepEqual(tabs.map((t) => t.attrs['aria-selected']), ['false', 'false', 'true']);
+  assert.deepEqual(tabs.map((t) => t.attrs.tabindex), ['-1', '-1', '0']);
+  assert.deepEqual(panels.map((p) => 'hidden' in p.attrs), [true, true, false]);
+  assert.equal(tabKey('ArrowRight', 2, 3), 0);
+  assert.equal(tabKey('ArrowLeft', 0, 3), 2);
+  assert.equal(tabKey('Home', 1, 3), 0);
+  assert.equal(tabKey('End', 0, 3), 2);
+  assert.equal(tabKey('a', 1, 3), null);
+});

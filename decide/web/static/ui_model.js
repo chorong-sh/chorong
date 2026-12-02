@@ -2,7 +2,7 @@
 // catalog subset): turns the flat {"components": [...]} list into a nested
 // tree. Anything it cannot render safely returns null, and the view shows
 // the plain question or message text instead. No DOM here.
-export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500, choiceOptions: 50, inputText: 4096 };
+export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500, choiceOptions: 50, inputText: 4096, tabs: 12 };
 
 // h1 to h3 are a decide extension to the basic catalog's Text variants.
 const TEXT_VARIANTS = ['body', 'caption', 'h1', 'h2', 'h3'];
@@ -45,6 +45,11 @@ function node(c) {
     }
     case 'Card':
       return str(c.child) ? { props: {}, kids: [c.child] } : null;
+    case 'Tabs': {
+      const t = c.tabs;
+      if (!Array.isArray(t) || !t.length || t.length > LIMITS.tabs || !t.every((x) => x && str(x.title) && str(x.child))) return null;
+      return { props: { titles: t.map((x) => x.title) }, kids: t.map((x) => x.child) };
+    }
     case 'Divider':
       if (c.axis !== undefined && !['horizontal', 'vertical'].includes(c.axis)) return null;
       return { props: { axis: c.axis ?? 'horizontal' }, kids: [] };

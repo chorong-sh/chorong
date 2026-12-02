@@ -101,6 +101,7 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Column`, `Row` | `children` (a list of ids), `justify`, `align` |
 | `List`    | `children`, `direction` `vertical` or `horizontal` |
 | `Card`    | `child` (one id) |
+| `Tabs`    | `tabs` (1 to 12 `{"title", "child"}`, each child one id); decide web shows the first tab |
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
@@ -187,6 +188,11 @@ URL shows as a link with its description, so a body cannot make the page
 fetch a third-party URL. Text is plain text with http(s) URLs as links; it
 is never parsed as HTML or Markdown. In `--json` the body is in the item's
 `ui` and `messages[].ui`.
+
+`Tabs` puts long detail (logs, a table, a diff summary) behind a tab so
+the first tab carries what to decide on. decide web draws a tab list (the
+arrow keys move between tabs) and shows the first tab; inputs on hidden
+tabs still send their values. The TUI and push show only the text.
 
 #### Live updates
 

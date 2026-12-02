@@ -3,6 +3,7 @@ package decide
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -22,6 +23,9 @@ const (
 	MaxUITableColumns = 12
 	MaxUITableRows    = 100
 	MaxUIChartPoints  = 500
+
+	// MaxUITabs bounds a Tabs component's tabs.
+	MaxUITabs = 12
 )
 
 // UIComponents lists the components a body may use, in the order errors
@@ -30,7 +34,7 @@ const (
 // same names, as components. Other A2UI renderers show them as unknown, so
 // the plain text must carry their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Table", "Chart",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -54,6 +58,7 @@ type uiNode struct {
 	Direction json.RawMessage `json:"direction"`
 	Axis      json.RawMessage `json:"axis"`
 	URL       json.RawMessage `json:"url"`
+	Tabs      json.RawMessage `json:"tabs"`
 }
 
 // ValidateUI checks a rich body. Empty means no body. Errors say what was
@@ -176,6 +181,9 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 			return err
 		}
 		return checkUIImageURL(u)
+	case "Tabs":
+		_, err := uiTabs(n.Tabs)
+		return err
 	case "Table":
 		return checkUITable(raw)
 	case "Chart":
@@ -231,8 +239,41 @@ func uiKids(n uiNode) []string {
 		s, _ := uiString(n.Child, "child", true)
 		return []string{s}
 	}
+	if *n.Component == "Tabs" {
+		ids, _ := uiTabs(n.Tabs)
+		return ids
+	}
 	ids, _ := uiIDs(n.Children)
 	return ids
+}
+
+// uiTabs checks a Tabs component's "tabs" and returns each tab's child id.
+func uiTabs(raw json.RawMessage) ([]string, error) {
+	var tabs []struct {
+		Title json.RawMessage `json:"title"`
+		Child json.RawMessage `json:"child"`
+	}
+	if len(raw) == 0 {
+		return nil, errors.New(`missing "tabs" (a list of {"title", "child"})`)
+	}
+	if err := json.Unmarshal(raw, &tabs); err != nil {
+		return nil, fmt.Errorf(`"tabs" must be a list of {"title", "child"}, found %s`, jsonKind(raw))
+	}
+	if len(tabs) < 1 || len(tabs) > MaxUITabs {
+		return nil, fmt.Errorf(`%d "tabs", want at least 1 and at most %d`, len(tabs), MaxUITabs)
+	}
+	ids := make([]string, 0, len(tabs))
+	for i, tab := range tabs {
+		if _, err := uiString(tab.Title, "title", true); err != nil {
+			return nil, fmt.Errorf("tabs[%d]: %w", i, err)
+		}
+		id, err := uiString(tab.Child, "child", true)
+		if err != nil {
+			return nil, fmt.Errorf("tabs[%d]: %w", i, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func uiString(raw json.RawMessage, field string, required bool) (string, error) {
