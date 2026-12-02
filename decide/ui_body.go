@@ -24,7 +24,9 @@ const (
 var UIComponents = []string{"Text", "Column", "Row", "List", "Card", "Divider", "Image"}
 
 var (
-	uiTextVariants   = []string{"body", "caption"}
+	// h1, h2 and h3 are a decide extension to the basic catalog's Text
+	// variants; other A2UI renderers treat an unknown variant as body.
+	uiTextVariants   = []string{"body", "caption", "h1", "h2", "h3"}
 	uiListDirections = []string{"vertical", "horizontal"}
 	uiDividerAxes    = []string{"horizontal", "vertical"}
 )

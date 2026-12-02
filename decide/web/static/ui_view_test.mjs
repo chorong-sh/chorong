@@ -58,3 +58,15 @@ test('renderUI returns null for a body it cannot render', async () => {
   assert.equal(await render({ components: [{ id: 'root', component: 'Button' }] }), null);
   assert.equal(await render(undefined), null);
 });
+
+test('heading variants render as h3 to h5 so a body never outranks the page headings', async () => {
+  const root = await render({ components: [
+    { id: 'root', component: 'Column', children: ['a', 'b', 'c'] },
+    { id: 'a', component: 'Text', text: 'One', variant: 'h1' },
+    { id: 'b', component: 'Text', text: 'Two', variant: 'h2' },
+    { id: 'c', component: 'Text', text: 'Three', variant: 'h3' },
+  ] });
+  const col = root.children[0];
+  assert.deepEqual(col.children.map((n) => [n.tagName, n.attrs['data-variant'], n.attrs.class]),
+    [['H3', 'h1', 'ui-text'], ['H4', 'h2', 'ui-text'], ['H5', 'h3', 'ui-text']]);
+});

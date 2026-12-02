@@ -49,6 +49,7 @@ test('uiTree returns null for anything it cannot render safely, so the text show
     binding: body({ id: 'root', component: 'Text', text: { '@path': '/x' } }),
     template: body({ id: 'root', component: 'List', children: { path: '/xs', componentId: 't' } }),
     badVariant: body(text('root', 'x', { variant: 'h1<script>' })),
+    h4: body(text('root', 'x', { variant: 'h4' })),
     jsImage: body({ id: 'root', component: 'Image', url: 'javascript:alert(1)' }),
     dataImage: body({ id: 'root', component: 'Image', url: 'data:image/png;base64,AAAA' }),
     relativeImage: body({ id: 'root', component: 'Image', url: '/static/app.js' }),
@@ -69,4 +70,10 @@ test('uiTree treats odd ids like __proto__ as plain ids', () => {
 test('uiTree drops layout values outside the known enums instead of passing them through', () => {
   const t = uiTree(body({ id: 'root', component: 'Row', children: [], justify: 'url(x)', align: 'center' }));
   assert.deepEqual(t.props, { align: 'center' });
+});
+
+test('uiTree keeps the h1 to h3 heading variants, a decide extension', () => {
+  for (const v of ['h1', 'h2', 'h3']) {
+    assert.deepEqual(uiTree(body(text('root', 'Title', { variant: v }))), { type: 'Text', props: { text: 'Title', variant: v }, children: [] });
+  }
 });

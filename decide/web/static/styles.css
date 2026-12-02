@@ -158,6 +158,10 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-row[data-align="end"], .ui-col[data-align="end"] { align-items: flex-end; }
 .ui-text { margin: 0; white-space: pre-wrap; }
 .ui-text[data-variant="caption"] { color: var(--muted); font-size: .85rem; }
+.ui-text[data-variant^="h"] { font-weight: 700; line-height: 1.3; }
+.ui-text[data-variant="h1"] { font-size: 1.2rem; }
+.ui-text[data-variant="h2"] { font-size: 1.1rem; }
+.ui-text[data-variant="h3"] { font-size: 1rem; }
 .ui-list { margin: 0; padding-left: 1.25rem; list-style: disc; }
 .ui-list[data-direction="horizontal"] { display: flex; flex-wrap: wrap; gap: .75rem; padding-left: 0; list-style: none; }
 .ui-card { padding: .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }

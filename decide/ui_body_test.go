@@ -8,7 +8,8 @@ import (
 )
 
 const uiExample = `{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "card", "rule", "steps", "shot"]},
+  {"id": "root", "component": "Column", "children": ["head", "title", "card", "rule", "steps", "shot"]},
+  {"id": "head", "component": "Text", "text": "Disk alert", "variant": "h2"},
   {"id": "title", "component": "Text", "text": "Disk alert on node-7", "variant": "body"},
   {"id": "card", "component": "Card", "child": "row"},
   {"id": "row", "component": "Row", "children": ["k", "v"], "justify": "spaceBetween"},
@@ -75,7 +76,8 @@ func TestValidateUIRejectsBadBodiesWithExpectedAndFound(t *testing.T) {
 		"unreachable":       {uiWith(col("root"), text("lost", "x")), []string{`"lost"`, "not reachable"}},
 		"text missing":      {uiWith(`{"id": "root", "component": "Text"}`), []string{"text"}},
 		"text binding":      {uiWith(`{"id": "root", "component": "Text", "text": {"@path": "/x"}}`), []string{"text", "string"}},
-		"text variant":      {uiWith(`{"id": "root", "component": "Text", "text": "x", "variant": "blink"}`), []string{`"blink"`, "caption"}},
+		"text variant":      {uiWith(`{"id": "root", "component": "Text", "text": "x", "variant": "blink"}`), []string{`"blink"`, "caption", "h1, h2, h3"}},
+		"text h4":           {uiWith(`{"id": "root", "component": "Text", "text": "x", "variant": "h4"}`), []string{`"h4"`, "h3"}},
 		"children not ids":  {uiWith(`{"id": "root", "component": "Column", "children": {"path": "/xs", "componentId": "t"}}`), []string{"children", "ids"}},
 		"card no child":     {uiWith(`{"id": "root", "component": "Card"}`), []string{"child"}},
 		"divider axis":      {uiWith(`{"id": "root", "component": "Divider", "axis": "diagonal"}`), []string{`"diagonal"`, "horizontal"}},
