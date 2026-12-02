@@ -136,11 +136,16 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'N
 // stroke notation used by decide.KeyStroke.String(), or null when the event
 // should stay with the browser (modifiers, Cmd+..., Tab, Ctrl+W/T/L/R).
 export function eventToStroke(e) {
-  if (!e || e.isComposing || !e.key || MODIFIER_KEYS.has(e.key)) return null;
+  // Safari reports the Enter that ends an IME composition (Hangul, kana)
+  // as keyCode 229 with isComposing false.
+  if (!e || e.isComposing || e.keyCode === 229 || !e.key || MODIFIER_KEYS.has(e.key)) return null;
   if (e.metaKey) return null;
   if (e.key === 'Tab') return null;
 
   let key = NAMED_KEYS[e.key];
+  // No stroke names Shift with a named key (shift+tab aside), and the
+  // browser's own meaning wins: Shift+Enter is a newline, Shift+arrows select.
+  if (key && e.shiftKey) return null;
   if (!key) {
     if (e.altKey && !e.ctrlKey && typeof e.code === 'string' && /^Key[A-Z]$/.test(e.code)) {
       key = e.code.slice(3).toLowerCase();
