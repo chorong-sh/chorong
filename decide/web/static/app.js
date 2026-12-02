@@ -10,6 +10,7 @@ import { createStatusView } from './status_view.js';
 import { createContactsView } from './contacts_view.js';
 import { createSettingsView } from './settings_view.js';
 import { createAsksView } from './asks_view.js';
+import { createSectionsView } from './sections_view.js';
 import { openAskCount } from './asks_model.js';
 import { unreadCount, selectFolder } from './inbox_model.js';
 import { createKeymap, isTextField } from './keymap.js';
@@ -123,9 +124,15 @@ function renderNav(state) {
     if (n > 0) a.append(el('span', { class: 'badge-count', text: String(n), 'aria-label': `${n} ${name === 'asks' ? 'open' : 'unread'}` }));
     return a;
   }));
+  sectionsView.render(state);
+  nav.append(sectionsView.root);
 }
 
 const inboxView = createInboxView({ root: $('list'), toast, hint });
+const sectionsView = createSectionsView({
+  onOpen: (name) => { inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
+  current: () => inboxView.agent(),
+});
 const threadView = createThreadView({ root: $('main'), toast, hint });
 
 const composeView = createComposeView({ root: $('main'), toast, hint });
