@@ -166,7 +166,7 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, sk
     auto.addEventListener('change', () => autoArchive.set(auto.checked));
     const inbox = el('section', { 'aria-label': 'Inbox' }, el('h3', { text: 'Inbox' }),
       el('label', { class: 'check-row', for: 'auto-archive' }, auto, ' Archive closed items once read'),
-      el('p', { class: 'muted', text: 'An item the agent closed leaves the inbox after you have read it. A newer message keeps it.' }));
+      el('p', { class: 'muted', text: 'An item the agent closed, or one you answered that the agent only reported back on, leaves the inbox after you have read it. A newer message keeps it.' }));
     root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), ...seg, ...style, inbox, pushBox, session);
     drawPush();
   }

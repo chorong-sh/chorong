@@ -20,7 +20,7 @@ test('sweep archives every read closed item once, guarded by its last message ti
   const { archiver, calls, toasts } = harness();
   await archiver.sweep([read('D-1'), read('D-2', 3), { id: 'D-3', state: 'open', createdAt: T(0) }]);
   assert.deepEqual(calls, [['D-1', T(1)], ['D-2', T(3)]]);
-  assert.deepEqual(toasts, ['Archived 2 closed items you had read']);
+  assert.deepEqual(toasts, ['Archived 2 items you had read']);
   await archiver.sweep([read('D-1'), read('D-2', 3)]);
   assert.equal(calls.length, 2, 'an item already sent is not archived again');
 });

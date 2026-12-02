@@ -9,17 +9,20 @@ const now = Date.parse('2026-01-01T12:00:00Z');
 const ago = (s) => new Date(now - s * 1000).toISOString();
 const item = (id, owner, s, extra = {}) => ({ id, owner, class: 'decision', question: 'q', state: 'open', createdAt: ago(s), ...extra });
 
-test('channelList: one channel per owner of any item, counts from the inbox only, latest activity first', () => {
+test('channelList: one channel per owner of any item, counting inbox threads that need me, latest activity first', () => {
+  const said = (author, secs, extra = {}) => ({ author, time: ago(secs), text: 'x', ...extra });
   const items = [
     item('D-1', 'ruff', 300, { readAt: ago(0) }), item('D-2', 'ruff', 60, { unread: true }),
+    item('D-7', 'ruff', 400, { answer: { key: 'a' }, messages: [
+      said('ruff', 400, { options: [{ key: 'a', label: 'A' }] }), said('human', 390, { optionKey: 'a' }), said('ruff', 380)] }),
     item('D-3', 'pm', 120, { readAt: ago(0) }), item('D-4', 'quiet', 10, { state: 'done' }),
     item('D-5', 'quiet', 500, { state: 'withdrawn' }), item('D-6', 'old', 900, { state: 'answered' }),
   ];
   assert.deepEqual(channelList(items, now), [
-    { name: 'quiet', open: 0, unread: 0, latest: ago(10) },
-    { name: 'ruff', open: 2, unread: 1, latest: ago(60) },
-    { name: 'pm', open: 1, unread: 0, latest: ago(120) },
-    { name: 'old', open: 0, unread: 0, latest: ago(900) },
+    { name: 'quiet', needs: 0, latest: ago(10) },
+    { name: 'ruff', needs: 2, latest: ago(60) },
+    { name: 'pm', needs: 1, latest: ago(120) },
+    { name: 'old', needs: 0, latest: ago(900) },
   ]);
 });
 

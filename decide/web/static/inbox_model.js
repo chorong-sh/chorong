@@ -8,6 +8,7 @@ export const GROUPS = [
   ['needs-you', 'Needs you'],
   ['requests', 'Requests & inbound'],
   ['notes', 'Notes'],
+  ['fyi', 'FYI'],
 ];
 
 export const FOLDERS = [
@@ -98,6 +99,7 @@ export function inboxEntries(items, classes = []) {
     const e = { group: groupOf(effectiveClass(it)), item: it, approvals: [], approvalWaiting: false };
     const c = cards.get(it.id);
     if (c) { e.group = 'approvals'; e.approvals = c; e.approvalWaiting = true; }
+    else if (isFyi(it)) e.group = 'fyi';
     if (want.size > 0 && !want.has(effectiveClass(it)) && !(e.approvalWaiting && want.has('approval'))) continue;
     byGroup.get(e.group).push(e);
   }
@@ -107,12 +109,39 @@ export function inboxEntries(items, classes = []) {
 // hasUnread is ledger hasUnread: the unread flag, or an agent message
 // newer than the last read or human message. An item with no messages
 // has its ask as the owner's message.
+// lastWord is the newest message that is not a system note, or the
+// ask itself when the item has no messages.
+const lastWord = (it) => (it.messages?.length ? it.messages : [{ author: it.owner, time: it.createdAt, options: it.options }])
+  .filter((m) => m.author !== 'system').at(-1);
+const iAnswered = (it) => !!it.answer || (it.messages ?? []).some((m) => m.author === 'human' && (m.optionKey || m.answerType));
+
+// agentSpokeLast returns the agent's newest word on an open, unsnoozed item.
+function agentSpokeLast(it, now) {
+  const last = lastWord(it);
+  return it.state === 'open' && !snoozed(it, now) && !!last && last.author !== 'human' ? last : null;
+}
+
+// needsMe: the agent is waiting on me, because I have not answered yet or
+// it asked a follow-up with options after my answer.
+export function needsMe(it, now = Date.now()) {
+  const last = agentSpokeLast(it, now);
+  return !!last && (!iAnswered(it) || (last.options?.length ?? 0) > 0);
+}
+
+// isFyi: I answered and the agent's newest word is a plain report. A
+// follow-up asked in prose without options also reads as FYI.
+export function isFyi(it, now = Date.now()) {
+  const last = agentSpokeLast(it, now);
+  return !!last && iAnswered(it) && !(last.options?.length);
+}
+
 // readCovers says whether the item was read at or after its last message.
 export const readCovers = (it) => hasTime(it.readAt) && ms(it.readAt) >= ms(lastStamp(it));
 
-// autoArchivable lists closed items still in the inbox that were read after
-// their last message, so archiving them hides nothing new.
-export const autoArchivable = (items) => items.filter((it) => it.state === 'done-unread' && !it.unread && readCovers(it));
+// autoArchivable lists closed and FYI items still in the inbox that were
+// read after their last message, so archiving them hides nothing new.
+export const autoArchivable = (items, now = Date.now()) => items
+  .filter((it) => (it.state === 'done-unread' || isFyi(it, now)) && !it.unread && readCovers(it));
 
 export function hasUnread(it) {
   if (it.unread) return true;

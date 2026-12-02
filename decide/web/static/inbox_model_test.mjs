@@ -235,3 +235,48 @@ test('autoArchivable: closed items read at or after their last message', async (
   assert.equal(readCovers(items[2]), false, 'a closing note newer than the read keeps it');
   assert.equal(readCovers(items[0]), true);
 });
+
+// Shaped like the ledger: the agent's ask carries options, my answer is a
+// human message with optionKey, and the agent may report back afterwards.
+const ask = (m, extra = {}) => ({ author: 'Ruff', time: T(m), text: 'ask', options: [{ key: 'a', label: 'A' }], ...extra });
+const mine = (m) => ({ author: 'human', time: T(m), text: 'a: A', optionKey: 'a', optionLabel: 'A', via: 'ui' });
+const report = (m, extra = {}) => ({ author: 'Ruff', time: T(m), text: 'PR opened', ...extra });
+const sys = (m) => ({ author: 'system', time: T(m), text: 'delivered' });
+
+test('needsMe: open asks I have not answered, or a follow-up with options after my answer', async () => {
+  const { needsMe, isFyi } = await import('./inbox_model.js');
+  const now = Date.parse(T(100));
+  const cases = {
+    unanswered: [item('D-1', { messages: [ask(1)] }), true, false],
+    unansweredApproval: [item('A-1', { class: 'approval', messages: [ask(1)] }), true, false],
+    answeredThenReport: [item('D-2', { answer: { key: 'a' }, messages: [ask(1), mine(2), report(3)] }), false, true],
+    reportThenSystem: [item('D-3', { answer: { key: 'a' }, messages: [ask(1), mine(2), report(3), sys(4)] }), false, true],
+    followUpWithOptions: [item('D-4', { answer: { key: 'a' }, messages: [ask(1), mine(2), ask(3)] }), true, false],
+    waitingOnAgent: [item('D-5', { answer: { key: 'a' }, messages: [ask(1), mine(2)] }), false, false],
+    answerOnlyInMessages: [item('D-6', { messages: [ask(1), mine(2), report(3)] }), false, true],
+    snoozed: [item('D-7', { snoozedUntil: T(200), messages: [ask(1)] }), false, false],
+    closed: [item('D-8', { state: 'done-unread', messages: [ask(1)] }), false, false],
+    noMessages: [item('D-9', { options: [{ key: 'a', label: 'A' }] }), true, false],
+  };
+  for (const [name, [it, need, fyi]] of Object.entries(cases)) {
+    assert.equal(needsMe(it, now), need, `${name}: needsMe`);
+    assert.equal(isFyi(it, now), fyi, `${name}: isFyi`);
+  }
+});
+
+test('inbox groups answered-and-reported threads under FYI, last', async () => {
+  const items = [
+    item('D-1', { answer: { key: 'a' }, messages: [ask(1), mine(2), report(3)] }),
+    item('D-2', { messages: [ask(4)] }),
+  ];
+  const v = inboxView(items, { folder: 'inbox' }, Date.parse(T(100)));
+  assert.deepEqual(v.groups.map((g) => [g.group, g.entries.map((e) => e.item.id)]), [['needs-you', ['D-2']], ['fyi', ['D-1']]]);
+});
+
+test('autoArchivable also takes FYI threads read after their last message', async () => {
+  const { autoArchivable } = await import('./inbox_model.js');
+  const fyi = (id, readAt) => item(id, { answer: { key: 'a' }, readAt, messages: [ask(1), mine(2), report(3)] });
+  const items = [fyi('D-1', T(3)), fyi('D-2', T(2)), item('D-3', { readAt: T(9), messages: [ask(1)] }),
+    item('D-4', { answer: { key: 'a' }, readAt: T(9), messages: [ask(1), mine(2), ask(3)] })];
+  assert.deepEqual(autoArchivable(items, Date.parse(T(100))).map((it) => it.id), ['D-1']);
+});

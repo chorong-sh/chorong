@@ -56,3 +56,13 @@ test('bubbleClickOpens: a plain click opens the thread; controls and text select
   assert.equal(bubbleClickOpens(target(null), 'selected words'), false, 'ending a selection must not open the thread');
   assert.equal(bubbleClickOpens({}, ''), true, 'a text node target has no closest');
 });
+
+test('feedPosts marks threads I answered whose agent only reported back as FYI', () => {
+  const items = [
+    { ...base, id: 'D-1', createdAt: ago(9), answer: { key: 'a' }, messages: [
+      { author: 'infra', time: ago(9), text: 'q', options: [{ key: 'a', label: 'A' }] },
+      { author: 'human', time: ago(8), text: 'a: A', optionKey: 'a' }, { author: 'infra', time: ago(7), text: 'done' }] },
+    { ...base, id: 'D-2', createdAt: ago(5) },
+  ];
+  assert.deepEqual(feedPosts(items, 'infra', 'inbox', now).map((p) => [p.item.id, p.fyi]), [['D-1', true], ['D-2', false]]);
+});
