@@ -78,20 +78,24 @@ export function createThreadView({ root, toast, hint = () => '' }) {
         btn('Decline', () => declineSheet(card), 'danger')));
   }
 
-  // optionChips docks an item's options above the composer as chips. With
-  // text in the composer a chip answers with that text as its note.
-  function optionChips(it) {
-    const row = el('div', { class: 'option-chips', role: 'group', 'aria-label': 'Options' });
+  // answerBubble shows an open question's options as my pending answer at
+  // the end of the thread, one row per option. With text in the composer a
+  // row answers with that text as its note.
+  function answerBubble(it) {
+    const rows = el('div', { class: 'answer-options', role: 'group', 'aria-label': 'Options' });
     for (const o of it.options) {
-      const chip = btn('', () => {
+      const row = btn('', () => {
         if (cur.refs.ta.value.trim()) { cur.pending = { item: it, value: o.key }; send(false); return; }
-        for (const b of row.querySelectorAll('button')) b.disabled = true;
+        for (const b of rows.querySelectorAll('button')) b.disabled = true;
         submitAnswer(it, o.key);
-      }, 'option' + (o.recommended ? ' primary' : ''), { 'aria-label': `${o.key}: ${o.label}${o.recommended ? ' (recommended)' : ''}` });
-      chip.append(el('kbd', { class: 'key mono', text: o.key }), el('span', { class: 'label', text: o.label }));
-      row.append(chip);
+      }, 'option', { 'aria-label': `Answer ${o.key}: ${o.label}${o.recommended ? ' (recommended)' : ''}` });
+      row.append(el('kbd', { class: 'key mono', text: o.key }), el('span', { class: 'label', text: o.label }),
+        ...(o.recommended ? [el('span', { class: 'rec', text: 'Recommended' })] : []));
+      rows.append(row);
     }
-    return [el('p', { class: 'muted option-hint', text: 'Type a note first to attach it' }), row];
+    return el('li', { class: 'msg mine pending-answer' },
+      el('div', { class: 'msg-head' }, el('span', { class: 'who', text: 'Your answer' })),
+      rows, el('p', { class: 'muted option-hint', text: 'Type in the reply box first to add a note' }));
   }
 
   function closedOutcomeCard(card) {
@@ -307,14 +311,13 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     if (card) parts.push(approvalCard(card));
     const closed = closedCard(it);
     if (closed) parts.push(closedOutcomeCard(closed));
-    const docked = it.kind === 'relay' && it.state === 'open' && it.options?.length && effectiveClass(it) !== 'approval';
-    cur.refs.dock.replaceChildren(...(docked ? optionChips(it) : []));
-    cur.refs.dock.hidden = !docked;
     if (it.kind === 'type-in' && it.state === 'open' && it.typeText) parts.push(typeInPanel(it));
     const w = routeWarning(it);
     if (w) parts.push(el('p', { class: 'muted', text: w }));
     if (it.digestDate && it.question) parts.push(el('h2', { class: 'digest-title', text: it.question }));
-    parts.push(messages(it));
+    const thread = messages(it);
+    if (it.kind === 'relay' && it.state === 'open' && it.options?.length && effectiveClass(it) !== 'approval') thread.append(answerBubble(it));
+    parts.push(thread);
     cur.refs.head.replaceChildren(...header(it).childNodes);
     cur.refs.body.replaceChildren(...parts);
     // A closed item counts as read once opened, even when its last message
@@ -473,8 +476,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const chip = el('div', { class: 'pending-chip', hidden: true });
     const banner = el('div', { class: 'reply-banners' });
     const actions = el('div', { class: 'reply-actions' }, send_, archiveBtn, discardBtn);
-    const dock = el('div', { class: 'reply-options', hidden: true });
-    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, banner, chip, dock, ta, actions);
+    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, banner, chip, ta, actions);
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
     ta.addEventListener('input', () => {
       cur.sync.edit(ta.value);
@@ -483,7 +485,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     });
     form.addEventListener('focusin', updateReplyChrome);
     form.addEventListener('focusout', () => setTimeout(() => { if (cur) updateReplyChrome(); }, 0));
-    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner, dock };
+    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner };
   }
 
   function refreshHints() {
@@ -558,7 +560,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
 
   function answerOption(index) {
     if (!cur) return;
-    const buttons = cur.refs.dock.querySelectorAll('button.option');
+    const buttons = cur.refs.body.querySelectorAll('.pending-answer button.option');
     if (buttons.length) {
       const target = buttons[index - 1];
       if (target && !target.disabled) target.click();

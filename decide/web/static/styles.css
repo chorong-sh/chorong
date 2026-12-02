@@ -160,12 +160,15 @@ pre.code { margin: .25rem 0; overflow-x: auto; white-space: pre; }
 .approval-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .approval-actions button { flex: 1; min-width: 6rem; }
 button.danger { color: var(--danger); border-color: var(--danger); }
-.reply-options { display: grid; gap: .3rem; }
-.option-hint { margin: 0; font-size: .78rem; }
-.option-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
-button.option { display: inline-flex; align-items: center; gap: .45rem; max-width: 100%; text-align: left; }
+.pending-answer { justify-self: end; }
+.answer-options { display: grid; gap: .3rem; margin: .35rem 0 .25rem; }
+.pending-answer button.option { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; color: inherit;
+  background: color-mix(in srgb, currentColor 8%, transparent); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: none; }
+.pending-answer button.option:hover:not(:disabled) { background: color-mix(in srgb, currentColor 16%, transparent); }
 button.option .key { font: 700 .72rem var(--mono); border: 1px solid currentColor; border-radius: 5px; padding: 0 .3rem; opacity: .75; }
-button.option .label { min-width: 0; overflow-wrap: anywhere; }
+button.option .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45rem; opacity: .85; }
+.option-hint { margin: 0; font-size: .75rem; }
 .type-in { border: 2px solid var(--c-T); border-radius: 10px; padding: .75rem; margin: .5rem 0; }
 .type-text { font-size: 1.05rem; user-select: all; }
 .closed-card { border: 1px solid var(--border); border-radius: 10px; padding: .75rem 1rem; margin: .5rem 0; background: var(--surface); color: var(--text); }
