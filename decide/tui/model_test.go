@@ -4773,3 +4773,17 @@ func TestMessageBlockListsAttachments(t *testing.T) {
 		t.Errorf("message block lacks the attachment line:\n%s", text.String())
 	}
 }
+
+func TestMessageHeaderMarksAnEditedMessage(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	edited := now.Add(-2 * time.Minute)
+	msg := decide.Message{Author: "ada", Time: now.Add(-time.Hour), Text: "Deploy 60%", UpdatedAt: &edited}
+	if h := visibleLine(messageHeader(msg, now, time.UTC, true, false, "")); !strings.Contains(h, "updated") {
+		t.Errorf("header %q lacks the updated mark", h)
+	}
+	msg.UpdatedAt = nil
+	if h := visibleLine(messageHeader(msg, now, time.UTC, true, false, "")); strings.Contains(h, "updated") {
+		t.Errorf("header %q marks an unedited message", h)
+	}
+}

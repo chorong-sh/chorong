@@ -240,6 +240,7 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-slider-value { min-width: 2.5ch; text-align: end; font-variant-numeric: tabular-nums; }
 .ui-input :disabled { opacity: .7; }
 .ui-answer-value { margin: .1rem 0; }
+.msg-head .edited { color: var(--muted); font-size: .8rem; }
 .ui-attachment { display: block; width: fit-content; max-width: 100%; }
 .ui-attachment img { display: block; max-width: 100%; max-height: 24rem; height: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .attachments { display: flex; flex-wrap: wrap; gap: .5rem; margin: .25rem 0; }

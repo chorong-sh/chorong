@@ -3750,6 +3750,11 @@ func messageHeader(msg decide.Message, now time.Time, loc *time.Location, latest
 	if when := stamp(msg.Time, now, loc); when != "" {
 		parts = append(parts, paletteStyle(colors.Time, paletteTime).Render(when))
 	}
+	if msg.UpdatedAt != nil {
+		if when := stamp(*msg.UpdatedAt, now, loc); when != "" {
+			parts = append(parts, paletteStyle(colors.Time, paletteTime).Render("updated "+when))
+		}
+	}
 	if keys := optionKeys(msg.Options); keys != "" {
 		parts = append(parts, paletteStyle(colors.Time, paletteTime).Render(keys))
 	}

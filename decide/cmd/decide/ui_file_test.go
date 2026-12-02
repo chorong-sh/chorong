@@ -132,3 +132,38 @@ func TestAttachOnAskAndReply(t *testing.T) {
 		}
 	}
 }
+
+func TestEditUpdatesTheLatestAgentMessageInPlace(t *testing.T) {
+	useState(t)
+	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "Roll out the fix?")
+	if code != 0 {
+		t.Fatalf("ask = %d\n%s", code, stderr)
+	}
+	id := strings.TrimSpace(stdout)
+	card := writeUIFile(t, `{"components": [{"id": "root", "component": "Text", "text": "Deploy 10%"}]}`)
+	if _, stderr, code := runCLI("reply", id, "--ui-file", card, "Deploy 10% done."); code != 0 {
+		t.Fatalf("reply = %d\n%s", code, stderr)
+	}
+	n := len(showJSON(t, id).Messages)
+	next := writeUIFile(t, `{"components": [{"id": "root", "component": "Text", "text": "Deploy 60%"}]}`)
+	if _, stderr, code := runCLI("edit", id, "--ui-file", next, "Deploy 60% done."); code != 0 {
+		t.Fatalf("edit = %d\n%s", code, stderr)
+	}
+	if _, stderr, code := runCLI("edit", id, "--ui-file", next); code != 0 {
+		t.Fatalf("edit with only a body = %d\n%s", code, stderr)
+	}
+	got := showJSON(t, id)
+	last := got.Messages[len(got.Messages)-1]
+	if len(got.Messages) != n || last.Text != "Deploy 60% done." || !strings.Contains(string(last.UI), "60%") || last.UpdatedAt == nil || len(last.Revisions) != 2 {
+		t.Fatalf("after edit: %d messages, last %+v", len(got.Messages), last)
+	}
+	for name, args := range map[string][]string{
+		"nothing":  {"edit", id},
+		"no id":    {"edit"},
+		"bad body": {"edit", id, "--ui-file", writeUIFile(t, `{"components": [{"id": "root", "component": "Button"}]}`)},
+	} {
+		if _, stderr, code := runCLI(args...); code != 2 {
+			t.Errorf("%s: code = %d, want 2\n%s", name, code, stderr)
+		}
+	}
+}

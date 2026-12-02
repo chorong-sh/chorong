@@ -11,7 +11,7 @@ import { lightboxItems, openLightbox } from './lightbox.js';
 import { inputSummary } from './ui_model.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, approvalStep, canSendAndArchive, hasOtherWorker,
-  routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
+  routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion, editedLabel,
   closedCard, nearBottom, scrollAfterUpdate, answerLine, closedReplyHint,
 } from './thread_model.js';
 import { createDraftSync } from './draft_sync.js';
@@ -42,6 +42,10 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     e.preventDefault();
     openLightbox(items, at, a);
   });
+  const tick = setInterval(() => {
+    for (const n of root.querySelectorAll?.('.edited[data-updated-at]') ?? []) n.textContent = editedLabel({ updatedAt: n.dataset.updatedAt }).text;
+  }, 30000);
+  tick?.unref?.(); // node tests: never keep the process alive
   let cur = null; // the open thread
   let state = null;
 
@@ -300,6 +304,13 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   }
 
   // ---- messages ----
+  // editedMark shows when a message was last edited in place; the text
+  // ages with the clock between updates.
+  function editedMark(m) {
+    const l = editedLabel(m);
+    return l ? [el('span', { class: 'edited', 'data-updated-at': m.updatedAt, title: l.title, text: l.text })] : [];
+  }
+
   function messageItem(it, m, idx) {
     const mark = deliveryMark(it, m);
     const agentMsg = m.author !== 'human' && m.author !== 'system';
@@ -312,6 +323,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const head = el('div', { class: 'msg-head' },
       el('span', { class: 'who', text: m.by || m.author }),
       el('time', { text: hhmm(m.time) }),
+      ...editedMark(m),
       ...(mark ? [el('span', { class: 'mark' + (mark.startsWith('failed') ? ' bad' : ''), text: mark })] : []),
       ...msgActions);
     const li = el('li', { class: 'msg' + (m.author === 'human' ? ' mine' : '') }, head);

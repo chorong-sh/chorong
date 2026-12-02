@@ -188,6 +188,30 @@ fetch a third-party URL. Text is plain text with http(s) URLs as links; it
 is never parsed as HTML or Markdown. In `--json` the body is in the item's
 `ui` and `messages[].ui`.
 
+#### Live updates
+
+`decide edit <id> [--ui-file path] [<text>]` replaces the text, the body,
+or both of your latest message on an item in place, for a progress card
+that changes while a job runs. Leave either out to keep it; at least one
+is required, and both are checked like a reply. It edits the latest
+message you sent (any agent message when the caller is unknown), even
+after the human answered or replied below it. If it is the question
+itself, the item's question and body change with it.
+
+An edit adds no message, does not mark the item unread and does not
+change its state. decide web shows it live and marks the message
+"updated 3m ago" (the edit time and the number of earlier versions on
+hover); the TUI shows "updated" with the time. The message keeps
+`updatedAt` and up to 50 earlier versions in `revisions` (`time`, `text`,
+`ui`), oldest first. Attachments stay as they were; an `attachment:` image
+in the new body must name one of them. `decide update` is a different
+command: it updates the decide binary.
+
+```bash
+decide reply D-12 --ui-file deploy.json "Deploy: 2 of 8 hosts done."
+decide edit D-12 --ui-file deploy.json "Deploy: 5 of 8 hosts done."
+```
+
 #### Attachments
 
 `decide ask` and `decide reply` take `--attach <image>` (repeatable, at

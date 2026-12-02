@@ -2,6 +2,7 @@
 // inbox.go (ApprovalCard), worker.go (ReplyTargets, RouteWarning),
 // tui/model.go (isOpenQuestion, canSendAndArchive) and tui/drafts.go
 // (formatMergeConflict). No DOM here: it runs under node for tests.
+import { formatUpdatedAgo } from './status_model.js';
 import { lastStamp } from './inbox_model.js';
 
 const ms = (t) => {
@@ -265,4 +266,17 @@ export function answerLine(m) {
   const echo = label ? `${key}: ${label}` : key;
   const rest = text === echo ? '' : text.startsWith(echo + '\n') ? text.slice(echo.length + 1).trim() : text;
   return { key, label, rest };
+}
+
+// editedLabel is the "updated 3m ago" mark of a message edited in place
+// (decide edit), with the edit time and how many versions came before it,
+// or null for a message never edited.
+export function editedLabel(m, now = Date.now()) {
+  const at = Date.parse(m?.updatedAt ?? '');
+  if (Number.isNaN(at)) return null;
+  const n = m.revisions?.length ?? 0;
+  return {
+    text: formatUpdatedAgo(m.updatedAt, now),
+    title: `Edited ${new Date(at).toLocaleString()} · ${n} earlier version${n === 1 ? '' : 's'}`,
+  };
 }

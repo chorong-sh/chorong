@@ -527,3 +527,15 @@ test('closedReplyHint: warn before a reply no agent will see on a closed thread'
   assert.deepEqual(closedReplyHint(it({ state: 'withdrawn', notifyPane: 'agentbus:ruff' })),
     { text: 'This thread was withdrawn. decide does not accept a reply here.', confirm: false });
 });
+
+test('editedLabel marks a message edited in place, relative to now', async () => {
+  const { editedLabel } = await import('./thread_model.js');
+  const now = Date.parse('2026-12-02T15:10:00Z');
+  assert.equal(editedLabel({ time: '2026-12-02T14:00:00Z' }, now), null);
+  const l = editedLabel({ time: '2026-12-02T14:00:00Z', updatedAt: '2026-12-02T15:07:00Z', revisions: [{}, {}] }, now);
+  assert.equal(l.text, 'updated 3m ago');
+  assert.match(l.title, /2 earlier versions/);
+  assert.equal(editedLabel({ updatedAt: '2026-12-02T15:09:50Z', revisions: [{}] }, now).text, 'updated now');
+  assert.match(editedLabel({ updatedAt: '2026-12-02T15:09:50Z', revisions: [{}] }, now).title, /1 earlier version$/);
+  assert.equal(editedLabel({ updatedAt: 'garbage' }, now), null);
+});

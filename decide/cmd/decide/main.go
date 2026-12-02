@@ -104,6 +104,8 @@ func runLocal(args []string, stdout, stderr io.Writer) int {
 		return cmdInbox(args[1:], stdout, stderr)
 	case "send", "reply":
 		return cmdSendOrReply(args, stdout, stderr)
+	case "edit":
+		return cmdEdit(args[1:], stdout, stderr)
 	case "emacs":
 		return cmdEmacs(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -160,6 +162,7 @@ func usage(w io.Writer) {
   decide targets [--json]
   decide send --to <name> [--verbatim-file path] [--json] [--via cli|ui] [<text>]
   decide send --id <id> [--to owner|worker|both] [--verbatim-file path] [--json] [--via cli|ui] [<text>]
+  decide edit <id> [--ui-file path] [--json] [<text>]
   decide reply <id> [--option key:label ...] [--rec key] [--free-text] [--verbatim-file path] [--ui-file path] [--attach image ...] [--json] <text>
   decide reassign <id> [--owner <label>] [--notify-pane <pane>] [--json]
   decide assign <id> <agent> [--notify-pane <pane>] [--json]
@@ -192,6 +195,7 @@ Text for ask, reply, send, done, withdraw, and status set may be a positional ar
 Author text must follow inbox shape rules: verdict on the first line (max 100 chars, followed by a blank line or bullet), no paragraph over 3 lines, max 160 chars per line, and max 1200 chars total.
 Pass --verbatim-file <path> (or --verbatim <text>) on ask, reply, or send for an exact post draft or forwarded user text (shown as a quote block without shape checks).
 Pass --ui-file <path> on ask or reply to attach an A2UI rich body that decide web renders; the question or text stays the plain fallback (see docs/items.md).
+decide edit replaces the text, the body, or both of your latest message on an item in place (a live progress card): no new message, no unread mark, and the old version is kept in the message's revisions.
 Pass --attach <image> (png, jpeg or webp, up to 5 MiB, at most 6) to file a screenshot with the message; a body Image can show it with "url": "attachment:<file name>".
 Use reassign when the owning tab is retired, or for a handoff to another agent.
 Use assign when another agent works on an item while its owner stays; the
@@ -2020,4 +2024,44 @@ func (s *stringList) String() string {
 func (s *stringList) Set(v string) error {
 	*s = append(*s, v)
 	return nil
+}
+
+// cmdEdit edits the caller's latest message on an item in place.
+func cmdEdit(args []string, stdout, stderr io.Writer) int {
+	file, args, err := pullTextFile(args)
+	if err != nil {
+		return fail(stderr, err, 2)
+	}
+	args = hoistFlags(args, map[string]bool{"ui-file": true})
+	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	jsonOut := fs.Bool("json", false, "print the thread as JSON")
+	uiFile := fs.String("ui-file", "", "file containing the new A2UI rich body")
+	if code, stop := stopped(parseFlags(fs, args)); stop {
+		return code
+	}
+	ui, err := readUIFile(*uiFile)
+	if err != nil {
+		return fail(stderr, err, 2)
+	}
+	rest := fs.Args()
+	var id, text string
+	switch {
+	case len(rest) == 1 && file == "":
+		id = rest[0]
+	default:
+		if id, text, err = pairBody(rest, "id", "text", file); err != nil {
+			return fail(stderr, err, 2)
+		}
+	}
+	if strings.TrimSpace(id) == "" {
+		return fail(stderr, fmt.Errorf("decide edit requires an id"), 2)
+	}
+	if text == "" && len(ui) == 0 {
+		return fail(stderr, fmt.Errorf("decide edit needs new text, --ui-file, or both"), 2)
+	}
+	by := senderOf(context.Background())
+	return withItem(stdout, stderr, *jsonOut, false, func(led *decide.Ledger) (decide.Item, error) {
+		return led.EditMessage(id, by, text, ui)
+	})
 }

@@ -41,6 +41,7 @@ var callerCommands = map[string]bool{
 	"return":   true,
 	"record":   true,
 	"reply":    true,
+	"edit":     true,
 	"send":     true,
 	"done":     true,
 }

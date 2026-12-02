@@ -111,6 +111,10 @@ type Message struct {
 	OptionLabel string          `json:"optionLabel,omitempty"`
 	// Attachments are images filed with this message; see StoreAttachment.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// UpdatedAt is when the message was last edited in place (EditMessage);
+	// Revisions are its earlier versions, oldest first.
+	UpdatedAt *time.Time        `json:"updatedAt,omitempty"`
+	Revisions []MessageRevision `json:"revisions,omitempty"`
 	// Values are the input values sent with an answer, as in Answer.
 	Values         json.RawMessage `json:"values,omitempty"`
 	Via            string          `json:"via,omitempty"`
@@ -2231,6 +2235,8 @@ func cloneItem(src *Item) Item {
 			item.Messages[i].AskedAt = cloneTime(src.Messages[i].AskedAt)
 			item.Messages[i].UI = cloneRaw(src.Messages[i].UI)
 			item.Messages[i].Attachments = append([]Attachment(nil), src.Messages[i].Attachments...)
+			item.Messages[i].UpdatedAt = cloneTime(src.Messages[i].UpdatedAt)
+			item.Messages[i].Revisions = append([]MessageRevision(nil), src.Messages[i].Revisions...)
 		}
 	}
 	if src.Delivery != nil {
