@@ -539,6 +539,15 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
 }
 [data-skin="glass"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="glass"] .side-menu { border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); }
+[data-skin="glass"] .channel, [data-skin="glass"] .section-toggle, [data-skin="glass"] .side-more,
+[data-skin="glass"] .add-section, [data-skin="glass"] .side-menu .act { background: transparent; box-shadow: none; }
+[data-skin="glass"] .channel, [data-skin="glass"] .section-toggle, [data-skin="glass"] .side-more, [data-skin="glass"] .side-menu .act { border-color: transparent; }
+[data-skin="glass"] .channel:hover, [data-skin="glass"] .channel[aria-current="true"],
+[data-skin="glass"] .side-menu .act:hover, [data-skin="glass"] .side-menu .act:focus-visible {
+  background: var(--surface); box-shadow: inset 0 1px 0 var(--btn-sheen), 0 1px 4px rgba(0, 0, 0, .08); }
+[data-skin="glass"] .channel-count { background: linear-gradient(#4a4a50, #1e1e22); }
 [data-skin="glass"] .row-menu .act:hover, [data-skin="glass"] .row-menu .act:focus-visible { background: var(--btn-bg); box-shadow: var(--btn-shadow); }
 
 /* Fields. */
