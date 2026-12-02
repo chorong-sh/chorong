@@ -16,6 +16,13 @@ function saveConfig(cfg) {
   try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { /* private mode: layout lasts this tab only */ }
 }
 
+// channelCounts is the need-you badge, then the FYI count in gray; a zero
+// shows nothing.
+export const channelCounts = (c) => [
+  c.needs && el('span', { class: 'channel-count', text: String(c.needs), 'aria-label': `${c.needs} need you` }),
+  c.fyi && el('span', { class: 'channel-fyi muted', text: String(c.fyi), 'aria-label': `${c.fyi} FYI` }),
+].filter(Boolean);
+
 let menuSeq = 0;
 // menuButton builds a ⋮ button with a popover menu of [{label, run}].
 function menuButton(label, entries) {
@@ -57,7 +64,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
     open.append(
       el('span', { class: 'avatar', 'data-hue': String(hue(c.name)), 'aria-hidden': 'true', text: initials(c.name) }),
       el('span', { class: 'channel-name', text: c.name }),
-      c.needs ? el('span', { class: 'channel-count', text: String(c.needs), 'aria-label': `${c.needs} waiting on you` }) : '');
+      ...channelCounts(c));
     return open;
   }
 
