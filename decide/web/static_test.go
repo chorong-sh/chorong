@@ -206,6 +206,9 @@ func TestGlassSkinIsScopedAndThemed(t *testing.T) {
 		`:root[data-skin="glass"] {`,
 		`:root[data-skin="glass"]:not([data-theme="light"]) {`,
 		`:root[data-skin="glass"][data-theme="dark"] {`,
+		// The pane padding would sit under the sticky reply box and let
+		// messages scroll through below it.
+		`  [data-skin="glass"] .detail:has(.reply) { padding-bottom: 0; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
