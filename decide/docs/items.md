@@ -105,6 +105,11 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Image`   | `url` (absolute http or https), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
 | `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
+| `CheckBox` | `label` (required), `value` (a boolean) |
+| `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
+| `TextField` | `label` (required), `value` (a string, at most 4096 bytes), `placeholder`, `variant` `shortText`, `longText`, `number` or `obscured` |
+| `DateTimeInput` | `value` (`""` or the form below), `enableDate`, `enableTime` (at least one true), `min`, `max`, `label`. Dates are `2006-01-02`, times `15:04`, both `2006-01-02T15:04` |
+| `Slider` | `max` (required), `min` (default 0, below `max`), `value` (in range), `steps` (a whole number of steps, at least 1), `label` |
 
 The `h1`, `h2` and `h3` Text variants are a decide extension: the A2UI
 basic catalog has no heading variant, and another A2UI renderer shows an
@@ -128,6 +133,44 @@ now, limit 80%, crossing it around Dec 9`), not just "see the table".
    "rows": [["#44152", "green", 2], ["#44125", "red", 5]]},
   {"id": "disk", "component": "Chart", "unit": "%", "limit": 80,
    "series": [{"t": "2026-12-01T00:00:00Z", "v": 41}, {"t": "2026-12-02T00:00:00Z", "v": 47}]}
+]}
+```
+
+#### Inputs as answers
+
+`CheckBox`, `ChoicePicker`, `TextField`, `DateTimeInput` and `Slider` are
+A2UI's input components. On a question's own body (`ask --ui-file`) they
+let the human fill values in before picking an option or sending a free
+text answer; `value` is the initial value. There is no A2UI `Button` and no
+data model: the answer itself submits, carrying the values as an object
+keyed by component id. The server checks each value against its component
+(type, option values, range, date form) and refuses the whole answer on a
+bad one. Inputs left untouched still arrive with their initial value from
+decide web. Inputs in a reply body are shown, locked, and take no values.
+
+The answer keeps them as `answer.values` (and on the answer message as
+`messages[].values`), so read them with `decide show <id> --json`:
+
+```json
+"answer": {"value": "go", "key": "go", "label": "Enqueue",
+           "values": {"prs": ["44152", "44125"], "skip": false, "note": "after lunch"}}
+```
+
+`decide show` and the TUI print one `label: value` line per input under the
+answer (option labels for a picker, `yes`/`no` for a check box, `(hidden)`
+for an `obscured` field). Push and the agentbus notice carry only the
+option, so an agent that asked with inputs reads `answer.values`. Keep the
+question text answerable on its own (the TUI and push have no inputs): say
+what the default means, e.g. "Enqueue the checked PRs (default: all green)".
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["prs", "skip", "note"]},
+  {"id": "prs", "component": "ChoicePicker", "label": "PRs to enqueue", "variant": "multipleSelection",
+   "options": [{"label": "#44152 fix login", "value": "44152"}, {"label": "#44125 docs", "value": "44125"}],
+   "value": ["44152", "44125"]},
+  {"id": "skip", "component": "CheckBox", "label": "Skip the optibot wait", "value": false},
+  {"id": "note", "component": "TextField", "label": "Note", "value": "", "placeholder": "optional"}
 ]}
 ```
 

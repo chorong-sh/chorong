@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chorong-sh/chorong/decide"
 )
 
 func writeUIFile(t *testing.T, body string) string {
@@ -58,5 +62,30 @@ func TestUIFileRejectsBadBodiesLoudly(t *testing.T) {
 		"--ui-file", filepath.Join(t.TempDir(), "missing.json"), "Disk alert on node-7?")
 	if code != 2 || !strings.Contains(stderr, "decide ui file") {
 		t.Fatalf("ask with missing ui file = %d\n%s", code, stderr)
+	}
+}
+
+func TestShowSummarizesAnsweredInputValues(t *testing.T) {
+	useState(t)
+	body := writeUIFile(t, `{"components": [{"id": "root", "component": "CheckBox", "label": "Skip optibot", "value": false}]}`)
+	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+		"--ui-file", body, "Enqueue now?")
+	if code != 0 {
+		t.Fatalf("ask = %d\n%s", code, stderr)
+	}
+	id := strings.TrimSpace(stdout)
+	led, err := decide.Open(filepath.Join(os.Getenv("XDG_STATE_HOME"), "decide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.AnswerValuesAt(id, "a", decide.ViaUI, json.RawMessage(`{"root": true}`), time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ := runCLI("show", id)
+	if !strings.Contains(out, "answer: a: Alpha\n  Skip optibot: yes\n") {
+		t.Fatalf("show text =\n%s", out)
+	}
+	if got := showJSON(t, id); !strings.Contains(string(got.Answer.Values), `"root"`) {
+		t.Fatalf("show --json answer.values = %s", got.Answer.Values)
 	}
 }

@@ -4725,3 +4725,34 @@ func TestVerbatimOnlyThreadShowsInListAndItemView(t *testing.T) {
 		t.Errorf("item view rendered first line %d times, want 2:\n%s", n, itemView)
 	}
 }
+
+func TestItemViewSummarizesAnsweredInputValues(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	led := openLedger(t, dir)
+	it := mustCreate(t, led, &decide.Item{
+		Question: "Which PRs to enqueue?",
+		Owner:    "rh",
+		Kind:     decide.KindRelay,
+		State:    decide.StateOpen,
+		Options:  []decide.Option{{Key: "go", Label: "Enqueue", Recommended: true}},
+		UI: json.RawMessage(`{"components": [{"id": "root", "component": "ChoicePicker", "label": "PRs",
+		  "variant": "multipleSelection", "options": [{"label": "#1 fix", "value": "1"}, {"label": "#2 docs", "value": "2"}], "value": []}]}`),
+	})
+	if _, err := led.AnswerValuesAt(it.ID, "go", decide.ViaUI, json.RawMessage(`{"root": ["1", "2"]}`), time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := led.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(dir)
+	last := len(got.Messages) - 1
+	var text strings.Builder
+	for _, l := range m.messageBlock(&got, got.Messages[last], last, last, 100, nil, time.Now(), time.UTC) {
+		text.WriteString(visibleLine(l.text) + "\n")
+	}
+	if !strings.Contains(text.String(), "PRs: #1 fix, #2 docs") {
+		t.Errorf("answer message lacks the values summary:\n%s", text.String())
+	}
+}

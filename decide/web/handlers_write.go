@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -37,6 +38,8 @@ type itemReq struct {
 	Preset        string         `json:"preset"`
 	To            string         `json:"to"`
 	Summary       string         `json:"summary"`
+	// Values are the question body's input values, sent with an answer.
+	Values json.RawMessage `json:"values"`
 }
 
 func (r *itemReq) writtenAt() time.Time {
@@ -123,13 +126,16 @@ func checkAnswer(r *itemReq) error {
 	if err := tooLong("value", r.Value); err != nil {
 		return err
 	}
+	if len(r.Values) > maxText {
+		return badRequest("values is longer than %d bytes", maxText)
+	}
 	return tooLong("note", r.Note)
 }
 
 // answer records the option answer, then the human note as a reply, as
 // the TUI does with ui.answerAction "edit".
 func (s *Server) answer(id string, r *itemReq) (decide.Item, error) {
-	it, err := s.Backend.AnswerAt(id, r.Value, r.writtenAt())
+	it, err := s.Backend.AnswerValuesAt(id, r.Value, r.Values, r.writtenAt())
 	var notify *tui.NotifyError
 	if err != nil && !errors.As(err, &notify) {
 		return it, err //nolint:wrapcheck // the backend names its failure

@@ -6,6 +6,7 @@
 package decide
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,10 +105,12 @@ type Message struct {
 	Text       string     `json:"text"`
 	Verbatim   string     `json:"verbatim,omitempty"`
 	// UI is an optional A2UI rich body; Text stays the plain fallback.
-	UI             json.RawMessage `json:"ui,omitempty"`
-	Options        []Option        `json:"options,omitempty"`
-	OptionKey      string          `json:"optionKey,omitempty"`
-	OptionLabel    string          `json:"optionLabel,omitempty"`
+	UI          json.RawMessage `json:"ui,omitempty"`
+	Options     []Option        `json:"options,omitempty"`
+	OptionKey   string          `json:"optionKey,omitempty"`
+	OptionLabel string          `json:"optionLabel,omitempty"`
+	// Values are the input values sent with an answer, as in Answer.
+	Values         json.RawMessage `json:"values,omitempty"`
 	Via            string          `json:"via,omitempty"`
 	By             string          `json:"by,omitempty"`
 	AnswerType     string          `json:"answerType,omitempty"`
@@ -145,6 +148,9 @@ type Answer struct {
 	RawAskingAgent string     `json:"rawAskingAgent,omitempty"`
 	AskedAt        *time.Time `json:"askedAt,omitempty"`
 	AnsweredAt     *time.Time `json:"answeredAt,omitempty"`
+	// Values are what the human filled into the question body's input
+	// components, keyed by component id. Empty when it has none.
+	Values json.RawMessage `json:"values,omitempty"`
 }
 
 // CheckVia reports an error unless via is ViaUI or ViaCLI.
@@ -908,6 +914,12 @@ func resolveAnswerValue(it *Item, value string) (string, error) {
 // AnswerAt is Answer with an optional client writtenAt timestamp. When
 // writtenAt is non-zero, both WrittenAt and ReceivedAt (hub clock) are stored.
 func (l *Ledger) AnswerAt(id, value, via string, writtenAt time.Time) (Item, error) {
+	return l.AnswerValuesAt(id, value, via, nil, writtenAt)
+}
+
+// AnswerValuesAt is AnswerAt with the values of the question body's input
+// components, checked by CheckUIValues. Empty values sends none.
+func (l *Ledger) AnswerValuesAt(id, value, via string, values json.RawMessage, writtenAt time.Time) (Item, error) {
 	if strings.TrimSpace(value) == "" {
 		return Item{}, fmt.Errorf("decide answer is empty")
 	}
@@ -931,6 +943,12 @@ func (l *Ledger) AnswerAt(id, value, via string, writtenAt time.Time) (Item, err
 		if err != nil {
 			return false, nil, err
 		}
+		var vals json.RawMessage
+		if len(bytes.TrimSpace(values)) > 0 {
+			if vals, err = CheckUIValues(it.UI, values); err != nil {
+				return false, nil, err
+			}
+		}
 		// Capture a legacy thread before replacing the answer. Otherwise the
 		// rebuild treats the new answer as the previous one and drops it.
 		ensureMessages(it)
@@ -944,7 +962,9 @@ func (l *Ledger) AnswerAt(id, value, via string, writtenAt time.Time) (Item, err
 		it.AnsweredAt = receivedAt
 		it.FollowUp = ""
 		it.Answer = newAnswerRecord(stored, label, isOption, via, answerType, askingAgent, rawAskingAgent, askedAt, receivedAt, writtenAt)
+		it.Answer.Values = vals
 		msg := newAnswerMessage(stored, label, isOption, via, answerType, askingAgent, rawAskingAgent, askedAt, receivedAt, writtenAt)
+		msg.Values = vals
 		it.Messages = append(it.Messages, msg)
 		wakeOnMessage(it)
 		updated = *it

@@ -2,14 +2,69 @@
 // ever becomes text nodes and http(s) anchors. Images become links: the
 // page's CSP keeps third-party URLs from loading, and a link never fetches.
 import { el, linked } from './dom.js';
-import { uiTree } from './ui_model.js';
+import { uiTree, inputValue } from './ui_model.js';
 import { boardTable, chartNodes } from './panel_view.js';
 
 // Body headings sit under the page's own h1 to h3.
 const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
 
-function render(n) {
-  const kids = () => n.children.map(render);
+// control builds an element and sets its live properties, which the
+// attributes only seed.
+function control(tag, attrs, props) {
+  const n = el(tag, attrs);
+  Object.assign(n, props);
+  return n;
+}
+
+// input renders one input component and registers how to read it back.
+// Given values win over the initial value when they are valid.
+function input(n, ctx) {
+  const p = n.props;
+  const given = ctx.values && Object.hasOwn(ctx.values, p.id) && inputValue(n.type, p, ctx.values[p.id]);
+  const value = given ? ctx.values[p.id] : p.value;
+  const disabled = !!ctx.disabled;
+  const field = (ctl, extra = []) => el('label', { class: 'ui-input', 'data-kind': n.type },
+    el('span', { class: 'ui-label', text: p.label || p.id }), ctl, ...extra);
+  switch (n.type) {
+    case 'CheckBox': {
+      const box = control('input', { type: 'checkbox', 'data-ui-input': p.id }, { checked: value, disabled });
+      ctx.read.push(() => [p.id, !!box.checked]);
+      return el('label', { class: 'ui-input ui-check', 'data-kind': n.type }, box, el('span', { class: 'ui-label', text: p.label }));
+    }
+    case 'ChoicePicker': {
+      const boxes = p.options.map((o) => [o.value, control('input', { type: p.multi ? 'checkbox' : 'radio', name: 'ui-' + p.id, 'data-ui-input': p.id },
+        { checked: value.includes(o.value), disabled })]);
+      ctx.read.push(() => [p.id, boxes.filter(([, b]) => b.checked).map(([v]) => v)]);
+      return el('fieldset', { class: 'ui-input ui-choice', 'data-kind': n.type },
+        ...(p.label ? [el('legend', { class: 'ui-label', text: p.label })] : []),
+        ...boxes.map(([, b], i) => el('label', { class: 'ui-option' }, b, el('span', { text: p.options[i].label }))));
+    }
+    case 'TextField': {
+      const long = p.variant === 'longText';
+      const type = { number: 'number', obscured: 'password' }[p.variant] ?? 'text';
+      const ctl = control(long ? 'textarea' : 'input', { ...(long ? { rows: 3 } : { type }), ...(type === 'number' ? { step: 'any' } : {}),
+        maxlength: 4096, placeholder: p.placeholder, autocomplete: 'off', 'data-ui-input': p.id }, { value, disabled });
+      ctx.read.push(() => [p.id, String(ctl.value ?? '')]);
+      return field(ctl);
+    }
+    case 'DateTimeInput': {
+      const ctl = control('input', { type: p.type, min: p.min, max: p.max, 'data-ui-input': p.id }, { value, disabled });
+      ctx.read.push(() => [p.id, String(ctl.value ?? '')]);
+      return field(ctl);
+    }
+    case 'Slider': {
+      const out = el('output', { class: 'ui-slider-value', text: String(value) });
+      const ctl = control('input', { type: 'range', min: p.min, max: p.max, step: p.step, 'data-ui-input': p.id }, { value: String(value), disabled });
+      ctl.addEventListener?.('input', () => { out.textContent = ctl.value; });
+      ctx.read.push(() => [p.id, Number(ctl.value)]);
+      return field(ctl, [out]);
+    }
+  }
+  return null;
+}
+
+function render(n, ctx) {
+  const kids = () => n.children.map((k) => render(k, ctx));
   switch (n.type) {
     case 'Text': return el(TEXT_TAGS[n.props.variant] ?? 'p', { class: 'ui-text', 'data-variant': n.props.variant }, ...linked(n.props.text));
     case 'Column': case 'Row':
@@ -23,12 +78,18 @@ function render(n) {
       boardTable(n.props.columns, n.props.rows, (r) => r, () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));
   }
-  return null;
+  return input(n, ctx);
 }
 
 // renderUI returns the body's DOM, or null when the body cannot be
-// rendered and the caller should show the plain text instead.
-export function renderUI(ui) {
+// rendered and the caller should show the plain text instead. values fill
+// the inputs (a draft or a sent answer); disabled locks them. The root's
+// uiValues() reads every input back, keyed by component id.
+export function renderUI(ui, { values = null, disabled = false } = {}) {
   const tree = uiTree(ui);
-  return tree && el('div', { class: 'ui-body' }, render(tree));
+  if (!tree) return null;
+  const ctx = { values, disabled, read: [] };
+  const root = el('div', { class: 'ui-body' }, render(tree, ctx));
+  root.uiValues = () => Object.fromEntries(ctx.read.map((r) => r()));
+  return root;
 }

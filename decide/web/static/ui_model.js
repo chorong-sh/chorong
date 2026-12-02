@@ -2,7 +2,7 @@
 // catalog subset): turns the flat {"components": [...]} list into a nested
 // tree. Anything it cannot render safely returns null, and the view shows
 // the plain question or message text instead. No DOM here.
-export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500 };
+export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500, choiceOptions: 50, inputText: 4096 };
 
 // h1 to h3 are a decide extension to the basic catalog's Text variants.
 const TEXT_VARIANTS = ['body', 'caption', 'h1', 'h2', 'h3'];
@@ -17,6 +17,12 @@ const ids = (v) => (v === undefined ? [] : Array.isArray(v) && v.every(str) ? v 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 // A Table cell is a scalar shown as text; null is an empty cell.
 const cell = (v) => (v === null ? '' : ['string', 'number', 'boolean'].includes(typeof v) ? String(v) : undefined);
+const bool = (v) => typeof v === 'boolean';
+const optStr = (v) => v === undefined || str(v);
+const INPUTS = ['CheckBox', 'ChoicePicker', 'TextField', 'DateTimeInput', 'Slider'];
+const TEXT_FIELD_VARIANTS = ['longText', 'number', 'shortText', 'obscured'];
+const DATE_RE = { date: /^\d{4}-\d{2}-\d{2}$/, time: /^\d{2}:\d{2}(:\d{2})?$/,
+  'datetime-local': /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/ };
 const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 // node returns { props, kids } for one component, or null when it is
@@ -67,8 +73,98 @@ function node(c) {
         projection: p && { to: p.to, at: p.at } }) }, kids: [] };
     }
     default:
-      return null;
+      return INPUTS.includes(c.component) ? input(c) : null;
   }
+}
+
+// input returns props for an input component, keyed by its id so the
+// answer can send what was filled in. "value" is the literal initial value.
+function input(c) {
+  const base = compact({ id: c.id, label: c.label });
+  if (!optStr(c.label)) return null;
+  const leaf = (props) => props && { props: { ...base, ...props }, kids: [] };
+  switch (c.component) {
+    case 'CheckBox':
+      return str(c.label) && bool(c.value) ? leaf({ value: c.value }) : null;
+    case 'ChoicePicker': {
+      const multi = c.variant === 'multipleSelection';
+      if (c.variant !== undefined && !multi && c.variant !== 'mutuallyExclusive') return null;
+      const opts = c.options;
+      if (!Array.isArray(opts) || !opts.length || opts.length > LIMITS.choiceOptions) return null;
+      if (!opts.every((o) => o && str(o.label) && str(o.value))) return null;
+      const values = new Set(opts.map((o) => o.value));
+      if (values.size !== opts.length) return null;
+      return choiceValue(c.value, values, multi)
+        ? leaf({ multi, options: opts.map((o) => ({ label: o.label, value: o.value })), value: [...c.value] }) : null;
+    }
+    case 'TextField': {
+      const variant = c.variant ?? 'shortText';
+      if (!str(c.label) || !TEXT_FIELD_VARIANTS.includes(variant) || !optStr(c.placeholder)) return null;
+      return textValue(c.value, variant) ? leaf(compact({ value: c.value, variant, placeholder: c.placeholder })) : null;
+    }
+    case 'DateTimeInput': {
+      if ((c.enableDate !== undefined && !bool(c.enableDate)) || (c.enableTime !== undefined && !bool(c.enableTime))) return null;
+      const type = c.enableDate && c.enableTime ? 'datetime-local' : c.enableDate ? 'date' : c.enableTime ? 'time' : null;
+      if (!type || ![c.value, c.min, c.max].every((v) => v === undefined || (str(v) && (v === '' || DATE_RE[type].test(v))))) return null;
+      return str(c.value) ? leaf(compact({ value: c.value, type, min: c.min || undefined, max: c.max || undefined })) : null;
+    }
+    case 'Slider': {
+      const min = c.min ?? 0;
+      if (!finite(min) || !finite(c.max) || min >= c.max || !finite(c.value) || c.value < min || c.value > c.max) return null;
+      if (c.steps !== undefined && !(Number.isInteger(c.steps) && c.steps >= 1)) return null;
+      return leaf({ min, max: c.max, value: c.value, step: c.steps ? (c.max - min) / c.steps : 'any' });
+    }
+  }
+  return null;
+}
+
+function choiceValue(v, values, multi) {
+  return Array.isArray(v) && v.every((x) => str(x) && values.has(x)) && new Set(v).size === v.length && (multi || v.length <= 1);
+}
+
+function textValue(v, variant) {
+  if (!str(v) || v.length > LIMITS.inputText) return false;
+  return variant !== 'number' || v.trim() === '' || Number.isFinite(Number(v));
+}
+
+// inputValue reports whether v is a valid value for input props p.
+export function inputValue(type, p, v) {
+  switch (type) {
+    case 'CheckBox': return bool(v);
+    case 'ChoicePicker': return choiceValue(v, new Set(p.options.map((o) => o.value)), p.multi);
+    case 'TextField': return textValue(v, p.variant);
+    case 'DateTimeInput': return str(v) && (v === '' || DATE_RE[p.type].test(v));
+    case 'Slider': return finite(v) && v >= p.min && v <= p.max;
+  }
+  return false;
+}
+
+const inputNodes = (tree) => {
+  const out = [];
+  const walk = (n) => { if (INPUTS.includes(n.type)) out.push(n); n.children.forEach(walk); };
+  if (tree) walk(tree);
+  return out;
+};
+
+// hasInputs reports whether a body asks the human to fill anything in.
+export const hasInputs = (ui) => inputNodes(uiTree(ui)).length > 0;
+
+// inputSummary renders answered values as "label: value" lines in body
+// order, matching the server's summary.
+export function inputSummary(ui, values) {
+  if (!values || typeof values !== 'object') return [];
+  const show = (n, v) => {
+    switch (n.type) {
+      case 'CheckBox': return v ? 'yes' : 'no';
+      case 'ChoicePicker': return v.map((x) => n.props.options.find((o) => o.value === x)?.label ?? x).join(', ') || '(none)';
+      case 'Slider': return String(v);
+      case 'TextField': if (n.props.variant === 'obscured') return '(hidden)';
+    }
+    return v === '' ? '(empty)' : v;
+  };
+  return inputNodes(uiTree(ui))
+    .filter((n) => Object.hasOwn(values, n.props.id) && inputValue(n.type, n.props, values[n.props.id]))
+    .map((n) => `${n.props.label || n.props.id}: ${show(n, values[n.props.id])}`);
 }
 
 // uiTree returns {type, props, children} from the root, or null.

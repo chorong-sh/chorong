@@ -159,7 +159,7 @@ export function mergeMarkers(current, other, { updatedBy = '', updatedAt = '' } 
 // answerPlan builds the answer request for item it. The conflictCheck makes
 // the server refuse it when the item changed since it was shown, so a stale
 // approval can never be answered. A blank note is left out.
-export function answerPlan(it, value, note = '') {
+export function answerPlan(it, value, note = '', values = null) {
   const body = {
     value,
     conflictCheck: {
@@ -170,15 +170,16 @@ export function answerPlan(it, value, note = '') {
     },
   };
   if (note.trim() !== '') body.note = note;
+  if (values && Object.keys(values).length) body.values = values;
   return { op: 'answer', id: it.id, body };
 }
 
 // replyPlan decides what Send does: a pending option/edit answer carries the
 // text as its note; free text on an open question is the answer; anything
 // else is a reply, routed when a route was picked.
-export function replyPlan(it, text, { route = '', pending = null } = {}) {
-  if (pending) return answerPlan(pending.item, pending.value, text);
-  if (isOpenQuestion(it) && it.freeText) return answerPlan(it, text);
+export function replyPlan(it, text, { route = '', pending = null, values = null } = {}) {
+  if (pending) return answerPlan(pending.item, pending.value, text, values);
+  if (isOpenQuestion(it) && it.freeText) return answerPlan(it, text, '', values);
   const body = { text };
   if (route) body.route = route;
   return { op: 'reply', id: it.id, body };

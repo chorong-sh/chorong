@@ -3635,6 +3635,11 @@ func (m *Model) messageBlock(it *decide.Item, msg decide.Message, i, last, bodyW
 	for _, line := range questionLines(msg.Text, bodyWidth, re, !m.NoHyperlinks) {
 		block = append(block, indentLine(line))
 	}
+	for _, v := range decide.UIValuesSummary(it.UI, msg.Values) {
+		for _, line := range questionLines(v, bodyWidth, re, !m.NoHyperlinks) {
+			block = append(block, indentLine(line))
+		}
+	}
 	if msg.Verbatim != "" {
 		if msg.Text != "" {
 			block = append(block, screenLine{})

@@ -29,7 +29,10 @@ const (
 // Table and Chart are decide extensions: the dashboard panel kinds of the
 // same names, as components. Other A2UI renderers show them as unknown, so
 // the plain text must carry their content.
-var UIComponents = []string{"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Table", "Chart"}
+var UIComponents = []string{
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Table", "Chart",
+	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
+}
 
 var (
 	// h1, h2 and h3 are a decide extension to the basic catalog's Text
@@ -180,6 +183,8 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 		return checkUITable(raw)
 	case "Chart":
 		return checkUIChart(raw)
+	case "CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider":
+		return checkUIInput(raw)
 	}
 	return fmt.Errorf("unknown component %q; want one of %s", *n.Component, strings.Join(UIComponents, ", "))
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { uiTree, LIMITS } from './ui_model.js';
+import { uiTree, LIMITS, hasInputs, inputSummary } from './ui_model.js';
 
 const body = (...components) => ({ components });
 const text = (id, t, extra = {}) => ({ id, component: 'Text', text: t, ...extra });
@@ -115,4 +115,57 @@ test('uiTree refuses malformed or oversized Tables and Charts, so the text shows
     'bad projection': { component: 'Chart', series: [pt(0)], projection: { to: 'x', at: 'soon' } },
   };
   for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
+});
+
+const inputs = body(
+  { id: 'root', component: 'Column', children: ['prs', 'force', 'why', 'when', 'risk'] },
+  { id: 'prs', component: 'ChoicePicker', label: 'PRs', variant: 'multipleSelection',
+    options: [{ label: '#1 fix', value: '1' }, { label: '#2 docs', value: '2' }], value: ['1'] },
+  { id: 'force', component: 'CheckBox', label: 'Skip optibot', value: false },
+  { id: 'why', component: 'TextField', label: 'Note', value: '', placeholder: 'optional', variant: 'longText' },
+  { id: 'when', component: 'DateTimeInput', label: 'After', value: '', enableDate: true, enableTime: true, min: '2026-12-01T00:00' },
+  { id: 'risk', component: 'Slider', label: 'Risk', max: 10, value: 3, steps: 10 },
+);
+
+test('uiTree keeps the A2UI input components with their id and initial value', () => {
+  const kids = uiTree(inputs).children;
+  assert.deepEqual(kids.map((k) => k.type), ['ChoicePicker', 'CheckBox', 'TextField', 'DateTimeInput', 'Slider']);
+  assert.deepEqual(kids[0].props, { id: 'prs', label: 'PRs', multi: true, options: [{ label: '#1 fix', value: '1' }, { label: '#2 docs', value: '2' }], value: ['1'] });
+  assert.deepEqual(kids[1].props, { id: 'force', label: 'Skip optibot', value: false });
+  assert.deepEqual(kids[2].props, { id: 'why', label: 'Note', value: '', variant: 'longText', placeholder: 'optional' });
+  assert.deepEqual(kids[3].props, { id: 'when', label: 'After', value: '', type: 'datetime-local', min: '2026-12-01T00:00' });
+  assert.deepEqual(kids[4].props, { id: 'risk', label: 'Risk', min: 0, max: 10, value: 3, step: 1 });
+  assert.equal(hasInputs(inputs), true);
+  assert.equal(hasInputs(body(text('root', 'hi'))), false);
+});
+
+test('uiTree refuses malformed or hostile inputs, so the text shows instead', () => {
+  const one = (c) => uiTree(body({ id: 'root', ...c }));
+  const opts = [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }];
+  for (const c of [
+    { component: 'CheckBox', label: 'x', value: 'yes' },
+    { component: 'CheckBox', label: 'x', value: { '@path': '/x' } },
+    { component: 'CheckBox', value: true },
+    { component: 'ChoicePicker', options: [], value: [] },
+    { component: 'ChoicePicker', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'a' }], value: [] },
+    { component: 'ChoicePicker', options: opts, value: ['z'] },
+    { component: 'ChoicePicker', options: opts, value: ['a', 'b'] },
+    { component: 'ChoicePicker', options: opts, value: { '@path': '/x' } },
+    { component: 'ChoicePicker', options: Array.from({ length: LIMITS.choiceOptions + 1 }, (_, i) => ({ label: `${i}`, value: `${i}` })), value: [] },
+    { component: 'TextField', label: 'x', value: 'x'.repeat(LIMITS.inputText + 1) },
+    { component: 'TextField', label: 'x', value: '', variant: 'date' },
+    { component: 'DateTimeInput', value: '' },
+    { component: 'DateTimeInput', value: '12/03/2026', enableDate: true },
+    { component: 'Slider', value: 1 },
+    { component: 'Slider', max: 10, value: 11 },
+    { component: 'Slider', min: 5, max: 5, value: 5 },
+  ]) assert.equal(one(c), null, JSON.stringify(c).slice(0, 80));
+});
+
+test('inputSummary lists answered values as label: value in body order', () => {
+  assert.deepEqual(inputSummary(inputs, { risk: 7, prs: ['1', '2'], force: true, why: 'ship it', ghost: 1 }), [
+    'PRs: #1 fix, #2 docs', 'Skip optibot: yes', 'Note: ship it', 'Risk: 7',
+  ]);
+  assert.deepEqual(inputSummary(inputs, null), []);
+  assert.deepEqual(inputSummary(null, { force: true }), []);
 });

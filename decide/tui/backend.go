@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -347,8 +348,13 @@ func (b *LocalBackend) Answer(id, value string) (decide.Item, error) {
 
 // AnswerAt is Answer with an optional client writtenAt timestamp.
 func (b *LocalBackend) AnswerAt(id, value string, writtenAt time.Time) (decide.Item, error) {
+	return b.AnswerValuesAt(id, value, nil, writtenAt)
+}
+
+// AnswerValuesAt is AnswerAt with the question body's input values.
+func (b *LocalBackend) AnswerValuesAt(id, value string, values json.RawMessage, writtenAt time.Time) (decide.Item, error) {
 	updated, err := b.with(func(led *decide.Ledger) (decide.Item, error) {
-		return led.AnswerAt(id, value, decide.ViaUI, writtenAt)
+		return led.AnswerValuesAt(id, value, decide.ViaUI, values, writtenAt)
 	})
 	if err != nil {
 		return decide.Item{}, err

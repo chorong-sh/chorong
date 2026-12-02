@@ -96,3 +96,42 @@ test('renderUI draws a Table as a real table and a Chart as the panel sparkline 
     assert.ok(nodes.some((n) => /latest 47%/.test(n.textContent ?? '') && /limit 80%/.test(n.textContent)), 'with a summary line');
   } finally { globalThis.document = prev; }
 });
+
+const inputBody = { components: [
+  { id: 'root', component: 'Column', children: ['prs', 'force', 'why', 'when', 'risk'] },
+  { id: 'prs', component: 'ChoicePicker', label: 'PRs', variant: 'multipleSelection',
+    options: [{ label: '<b>#1</b>', value: '1' }, { label: '#2', value: '2' }], value: ['1'] },
+  { id: 'force', component: 'CheckBox', label: 'Skip optibot', value: false },
+  { id: 'why', component: 'TextField', label: 'Note', value: '', variant: 'obscured' },
+  { id: 'when', component: 'DateTimeInput', label: 'Day', value: '', enableDate: true },
+  { id: 'risk', component: 'Slider', label: 'Risk', max: 10, value: 3 },
+] };
+
+test('renderUI draws inputs as labelled native controls and reads their values back', async () => {
+  const prev = globalThis.document;
+  globalThis.document = { createElement: (t) => new FakeEl(t), createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }) };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI(inputBody);
+    const nodes = all(root);
+    const controls = nodes.filter((n) => n.tagName === 'INPUT' || n.tagName === 'TEXTAREA');
+    assert.deepEqual(controls.map((n) => n.attrs.type ?? n.tagName), ['checkbox', 'checkbox', 'checkbox', 'password', 'date', 'range']);
+    assert.ok(nodes.some((n) => n.textContent === '<b>#1</b>'), 'option labels stay text');
+    assert.ok(nodes.some((n) => n.tagName === 'FIELDSET'), 'a picker is a fieldset with a legend');
+    assert.deepEqual(root.uiValues(), { prs: ['1'], force: false, why: '', when: '', risk: 3 });
+    controls[1].checked = true; controls[2].checked = true; controls[3].value = 's3cret'; controls[5].value = '8';
+    assert.deepEqual(root.uiValues(), { prs: ['1', '2'], force: true, why: 's3cret', when: '', risk: 8 });
+  } finally { globalThis.document = prev; }
+});
+
+test('renderUI shows given values and can disable every control', async () => {
+  const prev = globalThis.document;
+  globalThis.document = { createElement: (t) => new FakeEl(t), createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }) };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI(inputBody, { values: { prs: ['2'], force: true, ghost: 'x', risk: 99 }, disabled: true });
+    const controls = all(root).filter((n) => n.tagName === 'INPUT' || n.tagName === 'TEXTAREA');
+    assert.ok(controls.every((n) => n.disabled === true));
+    assert.deepEqual(root.uiValues(), { prs: ['2'], force: true, why: '', when: '', risk: 3 }, 'an out-of-range value keeps the initial one');
+  } finally { globalThis.document = prev; }
+});

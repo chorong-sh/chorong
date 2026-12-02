@@ -1896,6 +1896,9 @@ func writeShow(w io.Writer, it *decide.Item) {
 	}
 	if it.Answer != nil {
 		fmt.Fprintf(w, "answer: %s\n", decide.AnswerText(it))
+		for _, v := range decide.UIValuesSummary(it.UI, it.Answer.Values) {
+			fmt.Fprintf(w, "  %s\n", v)
+		}
 		fmt.Fprintf(w, "answeredBy: %s\n", it.Answer.AnsweredBy)
 		writeField(w, "via", it.Answer.Via)
 	}

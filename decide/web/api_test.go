@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -971,4 +972,27 @@ func (a *api) open() *decide.Ledger {
 	}
 	led.SetClock(testNow)
 	return led
+}
+
+func TestAnswerCarriesInputValues(t *testing.T) {
+	a := newAPI(t)
+	ui := json.RawMessage(`{"components": [
+	  {"id": "root", "component": "Column", "children": ["prs", "force"]},
+	  {"id": "prs", "component": "ChoicePicker", "label": "PRs", "variant": "multipleSelection",
+	   "options": [{"label": "#1", "value": "1"}, {"label": "#2", "value": "2"}], "value": []},
+	  {"id": "force", "component": "CheckBox", "label": "Force", "value": false}]}`)
+	it := a.create(&decide.Item{Question: "enqueue?", Options: []decide.Option{{Key: "y", Label: "Yes"}}, UI: ui})
+	p := "/api/v1/items/" + it.ID + "/answer"
+	a.wantErr(a.post(p, `{"value":"y","values":{"prs":["9"]}}`), 400)
+	a.wantErr(a.post(p, `{"value":"y","values":"prs=1"}`), 400)
+	a.wantErr(a.post(p, `{"value":"y","values":{"prs":["`+strings.Repeat("1", maxText)+`"]}}`), 400)
+	if a.get(it).Answer != nil {
+		t.Fatal("a refused value answered the item")
+	}
+	a.wantOK(a.post(p, `{"value":"y","values":{"prs":["1","2"],"force":true}}`), 200)
+	got := a.get(it).Answer
+	var b bytes.Buffer
+	if got == nil || json.Compact(&b, got.Values) != nil || b.String() != `{"prs":["1","2"],"force":true}` {
+		t.Fatalf("answer = %+v", got)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1294,7 +1295,7 @@ func sameAnswer(got, want *Answer) bool {
 	if got == nil || want == nil {
 		return got == nil && want == nil
 	}
-	return *got == *want
+	return reflect.DeepEqual(*got, *want)
 }
 
 func TestSetNotifyErrorStoresAndClears(t *testing.T) {
