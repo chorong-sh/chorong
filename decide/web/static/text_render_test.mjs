@@ -84,3 +84,28 @@ test('parseBlocks: CRLF is normalised', () => {
   assert.deepEqual(parseBlocks('a\r\n```\r\nx\r\n```'), [
     { type: 'text', text: 'a' }, { type: 'code', text: 'x', lang: '' }]);
 });
+
+test('parseBlocks: dash and star bullet runs become lists', () => {
+  assert.deepEqual(parseBlocks('Which store?\n\n- SQLite: zero ops\n* Postgres: shared\n\nYour action:'), [
+    { type: 'text', text: 'Which store?' },
+    { type: 'list', items: ['SQLite: zero ops', 'Postgres: shared'] },
+    { type: 'text', text: 'Your action:' },
+  ]);
+});
+
+test('parseBlocks: a bullet right under a line still starts a list', () => {
+  assert.deepEqual(parseBlocks('Done:\n- a\n- b'), [
+    { type: 'text', text: 'Done:' },
+    { type: 'list', items: ['a', 'b'] },
+  ]);
+});
+
+test('parseBlocks: dashes that are not bullets stay text', () => {
+  for (const s of ['--force is off', '-1 degrees', '-', 'a - b', '---']) {
+    assert.deepEqual(parseBlocks(s), [{ type: 'text', text: s }], s);
+  }
+});
+
+test('parseBlocks: bullets inside code stay code', () => {
+  assert.deepEqual(parseBlocks('```\n- not a list\n```'), [{ type: 'code', text: '- not a list', lang: '' }]);
+});

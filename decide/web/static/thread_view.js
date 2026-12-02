@@ -17,8 +17,12 @@ import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
 
-// renderText turns message text into DOM: text and code blocks, with
+// renderText turns message text into DOM: text, list and code blocks, with
 // http(s) links as anchors. Nothing here can create an element from text.
+const linked = (text) => linkify(text).map((s) => (s.type === 'link'
+  ? el('a', { href: s.href, target: '_blank', rel: 'noopener noreferrer', text: s.text })
+  : document.createTextNode(s.text)));
+
 export function renderText(text) {
   const root = el('div', { class: 'text' });
   for (const b of parseBlocks(text)) {
@@ -26,13 +30,11 @@ export function renderText(text) {
       root.append(el('pre', { class: 'code' }, el('code', { text: b.text })));
       continue;
     }
-    const p = el('p', { class: 'para' });
-    for (const s of linkify(b.text)) {
-      p.append(s.type === 'link'
-        ? el('a', { href: s.href, target: '_blank', rel: 'noopener noreferrer', text: s.text })
-        : document.createTextNode(s.text));
+    if (b.type === 'list') {
+      root.append(el('ul', { class: 'bullets' }, ...b.items.map((t) => el('li', {}, ...linked(t)))));
+      continue;
     }
-    root.append(p);
+    root.append(el('p', { class: 'para' }, ...linked(b.text)));
   }
   return root;
 }

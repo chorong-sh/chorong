@@ -140,6 +140,8 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .msg-head .mark { margin-left: auto; }
 .msg-head .mark.bad, .notice { color: var(--danger); }
 .text .para { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text .bullets { margin: .25rem 0; padding-left: 1.25rem; list-style: disc; overflow-wrap: anywhere; }
+.text .bullets li { margin: .1rem 0; }
 pre.code { margin: .25rem 0; overflow-x: auto; white-space: pre; }
 .divider { display: flex; align-items: center; gap: .5rem; color: var(--accent); font-size: .8rem; padding: .5rem 0; justify-content: center; }
 .verbatim { margin: .5rem 0; padding: 0; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
