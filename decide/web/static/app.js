@@ -11,6 +11,7 @@ import { createContactsView } from './contacts_view.js';
 import { createSettingsView } from './settings_view.js';
 import { createAsksView } from './asks_view.js';
 import { createSectionsView } from './sections_view.js';
+import { createLayout } from './layout_view.js';
 import { openAskCount } from './asks_model.js';
 import { unreadCount, selectFolder } from './inbox_model.js';
 import { createKeymap, isTextField } from './keymap.js';
@@ -144,6 +145,7 @@ function renderNav(state) {
   nav.append(sectionsView.root);
 }
 
+createLayout($('app'), document.querySelector('.topbar'));
 const inboxView = createInboxView({ root: $('list'), toast, hint });
 const sectionsView = createSectionsView({
   onOpen: (name) => { inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
