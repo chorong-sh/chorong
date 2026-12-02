@@ -5,7 +5,7 @@ import { el, btn } from './dom.js';
 import { openSheet } from './sheet.js';
 import {
   OTHER, channelList, layoutSections, normalizeConfig, addSection, renameSection, removeSection,
-  toggleCollapsed, moveChannel, initials, hue,
+  toggleCollapsed, moveChannel, initials, hue, hideChannel, unhideChannel, splitHidden,
 } from './sections_model.js';
 
 const KEY = 'sections';
@@ -47,9 +47,10 @@ export function createSectionsView({ onOpen, current = () => '' }) {
   const root = el('div', { class: 'channels', 'aria-label': 'Channels' });
   let cfg = loadConfig();
   let state = null;
+  let showHidden = false;
   const update = (next) => { cfg = next; saveConfig(cfg); render(); };
 
-  function channelRow(c, sections) {
+  function channelButton(c) {
     const open = btn('', () => onOpen(c.name), 'channel', {
       'aria-current': current() === c.name ? 'true' : false, title: c.name,
     });
@@ -58,6 +59,10 @@ export function createSectionsView({ onOpen, current = () => '' }) {
       el('span', { class: 'channel-name', text: c.name }),
       c.unread ? el('span', { class: 'channel-count', text: String(c.unread), 'aria-label': `${c.unread} unread` })
         : c.open ? el('span', { class: 'channel-open muted', text: String(c.open), 'aria-label': `${c.open} open` }) : '');
+    return open;
+  }
+
+  function channelRow(c, sections) {
     const targets = [...cfg.sections.map((s) => ({ id: s.id, name: s.name })), { id: OTHER, name: 'Other' }];
     const here = sections.find((s) => s.channels.some((x) => x.name === c.name))?.id;
     const moves = targets.filter((t) => t.id !== here)
@@ -67,7 +72,18 @@ export function createSectionsView({ onOpen, current = () => '' }) {
         const next = addSection(cfg, name);
         update(moveChannel(next, c.name, next.sections.at(-1).id));
       } }) });
-    return el('li', { class: 'channel-row' }, open, menuButton(`Move ${c.name}`, moves));
+    moves.push({ label: 'Hide channel', run: () => update(hideChannel(cfg, c.name, c.latest)) });
+    return el('li', { class: 'channel-row' }, channelButton(c), menuButton(`Channel ${c.name} actions`, moves));
+  }
+
+  function hiddenBlock(hidden) {
+    if (!hidden.length) return [];
+    const toggle = btn(`${showHidden ? '▾' : '▸'} ${hidden.length} hidden`, () => { showHidden = !showHidden; render(); }, 'section-toggle hidden-toggle', {
+      'aria-expanded': String(showHidden),
+    });
+    const rows = showHidden ? [el('ul', {}, ...hidden.map((c) => el('li', { class: 'channel-row hidden-channel' }, channelButton(c),
+      menuButton(`Channel ${c.name} actions`, [{ label: 'Unhide', run: () => update(unhideChannel(cfg, c.name)) }]))))] : [];
+    return [el('section', { class: 'side-section', 'aria-label': 'Hidden channels' }, el('div', { class: 'section-head' }, toggle), ...rows)];
   }
 
   function sectionBlock(s, sections) {
@@ -87,9 +103,11 @@ export function createSectionsView({ onOpen, current = () => '' }) {
 
   function render() {
     if (!state) return;
-    const sections = layoutSections(channelList(state.items), cfg);
+    const { visible, hidden } = splitHidden(channelList(state.items), cfg);
+    const sections = layoutSections(visible, cfg);
     root.replaceChildren(...sections.map((s) => sectionBlock(s, sections)),
-      btn('+ New section', () => nameSheet({ title: 'New section', withPrefix: true, onSave: (n, p) => update(addSection(cfg, n, p)) }), 'add-section'));
+      btn('+ New section', () => nameSheet({ title: 'New section', withPrefix: true, onSave: (n, p) => update(addSection(cfg, n, p)) }), 'add-section'),
+      ...hiddenBlock(hidden));
   }
 
   return {

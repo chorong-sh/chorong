@@ -38,6 +38,12 @@ export function channelList(items, now = Date.now()) {
 // hand-edited or older value can never break the sidebar.
 export function normalizeConfig(raw) {
   const out = emptyConfig();
+  const hidden = new Map();
+  for (const h of Array.isArray(raw?.hidden) ? raw.hidden : []) {
+    if (!h || typeof h.name !== 'string' || !h.name || !ms(h.at)) continue;
+    if (ms(h.at) > ms(hidden.get(h.name)?.at)) hidden.set(h.name, { name: h.name, at: h.at });
+  }
+  if (hidden.size) out.hidden = [...hidden.values()];
   if (!raw || !Array.isArray(raw.sections)) return out;
   const seen = new Set();
   for (const s of raw.sections) {
@@ -110,6 +116,27 @@ export function moveChannel(config, channel, id) {
     if (s.id === id) s.channels.push(channel);
   }
   return cfg;
+}
+
+// hideChannel hides a channel until it has activity newer than at, its
+// latest activity when hidden, so a new ask from it is never buried.
+export function hideChannel(config, name, at) {
+  const cfg = normalizeConfig(config);
+  return normalizeConfig({ ...cfg, hidden: [...(cfg.hidden ?? []).filter((h) => h.name !== name), { name, at }] });
+}
+
+export function unhideChannel(config, name) {
+  const cfg = normalizeConfig(config);
+  return normalizeConfig({ ...cfg, hidden: (cfg.hidden ?? []).filter((h) => h.name !== name) });
+}
+
+// splitHidden separates channels still hidden from the ones to show.
+export function splitHidden(channels, config) {
+  const at = new Map((normalizeConfig(config).hidden ?? []).map((h) => [h.name, ms(h.at)]));
+  const visible = [];
+  const hidden = [];
+  for (const c of channels) (at.has(c.name) && ms(c.latest) <= at.get(c.name) ? hidden : visible).push(c);
+  return { visible, hidden };
 }
 
 // initials gives a channel avatar its two letters, ignoring a leading
