@@ -614,6 +614,13 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 [data-skin="air"] .row .when { order: 2; margin-left: 0; font-size: .75rem; }
 [data-skin="air"] .row .pill { order: 1; }
 [data-skin="air"] .row .cls-D { visibility: hidden; }
+/* Each sidebar section is one frosted card: its header row and its
+   channels inside, collapsing to the header alone. Sidebar buttons drop the
+   frosted fill, which drew every header and channel as a pill of its own. */
+[data-skin="air"] .side-section { margin-top: .5rem; padding: .3rem .3rem .35rem; border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--glass); }
+[data-skin="air"] .side-section .section-head { padding: 0 .1rem; }
+[data-skin="air"] .channel, [data-skin="air"] .section-toggle, [data-skin="air"] .side-more { -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-skin="air"] .channel-row .side-more { background: transparent; }
 /* The current row, channel or post is a tint a step darker than hover. */
 :root[data-skin="air"] { --hover-tint: color-mix(in srgb, var(--text) 4%, transparent); --current-tint: color-mix(in srgb, var(--text) 8%, transparent); }
 [data-skin="air"] .row:hover, [data-skin="air"] .channel:hover { background: var(--hover-tint); box-shadow: none; }
