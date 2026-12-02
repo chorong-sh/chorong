@@ -99,17 +99,20 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
         btn('Decline', () => declineSheet(card), 'danger')));
   }
 
-  function optionsPanel(it) {
-    const box = el('section', { class: 'options', 'aria-label': 'Options' });
+  // optionChips docks an item's options above the composer as chips. With
+  // text in the composer a chip answers with that text as its note.
+  function optionChips(it) {
+    const row = el('div', { class: 'option-chips', role: 'group', 'aria-label': 'Options' });
     for (const o of it.options) {
-      const main = btn('', () => { for (const b of box.querySelectorAll('button')) b.disabled = true; submitAnswer(it, o.key); }, 'option');
-      main.append(el('span', { class: 'key mono', text: o.key }), el('span', { class: 'label', text: o.label }));
-      if (o.recommended) main.append(el('span', { class: 'pill rec', text: 'Recommended' }));
-      main.setAttribute('aria-label', `${o.key}: ${o.label}${o.recommended ? ' (recommended)' : ''}`);
-      const note = btn('+ note', () => startPending(it, o.key), 'note-btn', { 'aria-label': `Answer ${o.key} with a note` });
-      box.append(el('div', { class: 'option-row' }, main, note));
+      const chip = btn('', () => {
+        if (cur.refs.ta.value.trim()) { cur.pending = { item: it, value: o.key }; send(false); return; }
+        for (const b of row.querySelectorAll('button')) b.disabled = true;
+        submitAnswer(it, o.key);
+      }, 'option' + (o.recommended ? ' primary' : ''), { 'aria-label': `${o.key}: ${o.label}${o.recommended ? ' (recommended)' : ''}` });
+      chip.append(el('kbd', { class: 'key mono', text: o.key }), el('span', { class: 'label', text: o.label }));
+      row.append(chip);
     }
-    return box;
+    return [el('p', { class: 'muted option-hint', text: 'Type a note first to attach it' }), row];
   }
 
   function closedOutcomeCard(card) {
@@ -343,7 +346,9 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     if (card) parts.push(approvalCard(card));
     const closed = closedCard(it);
     if (closed) parts.push(closedOutcomeCard(closed));
-    if (it.kind === 'relay' && it.state === 'open' && it.options?.length && effectiveClass(it) !== 'approval') parts.push(optionsPanel(it));
+    const docked = it.kind === 'relay' && it.state === 'open' && it.options?.length && effectiveClass(it) !== 'approval';
+    cur.refs.dock.replaceChildren(...(docked ? optionChips(it) : []));
+    cur.refs.dock.hidden = !docked;
     if (it.kind === 'type-in' && it.state === 'open' && it.typeText) parts.push(typeInPanel(it));
     const w = routeWarning(it);
     if (w) parts.push(el('p', { class: 'muted', text: w }));
@@ -521,7 +526,8 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     const actions = el('div', { class: 'reply-actions' }, send_, archiveBtn, discardBtn);
     const pill = btn('New message ↓', () => { toBottom(); pill.hidden = true; }, 'new-pill');
     pill.hidden = true;
-    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, ta, actions);
+    const dock = el('div', { class: 'reply-options', hidden: true });
+    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, dock, ta, actions);
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
     ta.addEventListener('input', () => {
       cur.sync.edit(ta.value);
@@ -530,7 +536,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     });
     form.addEventListener('focusin', updateReplyChrome);
     form.addEventListener('focusout', () => setTimeout(() => { if (cur) updateReplyChrome(); }, 0));
-    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner, pill };
+    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner, pill, dock };
   }
 
   function refreshHints() {
@@ -617,7 +623,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
 
   function answerOption(index) {
     if (!cur) return;
-    const buttons = cur.refs.body.querySelectorAll('.options button.option');
+    const buttons = cur.refs.dock.querySelectorAll('button.option');
     if (buttons.length) {
       const target = buttons[index - 1];
       if (target && !target.disabled) target.click();
