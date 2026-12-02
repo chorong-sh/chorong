@@ -5,7 +5,7 @@ import { createStore, parseRoute, freshness, busDown } from './store.js';
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { createInboxView } from './inbox_view.js';
-import { createThreadView } from './thread_view.js';
+import { createThreadView, emptyPane } from './thread_view.js';
 import { createComposeView } from './compose_view.js';
 import { createStatusView } from './status_view.js';
 import { createContactsView } from './contacts_view.js';
@@ -239,7 +239,7 @@ function renderDetail(state) {
   if (route.name === 'item') { threadView.render(state, route); return; }
   threadView.leave();
   if (secondary[route.name]) { secondary[route.name].render(state, route); return; }
-  main.replaceChildren(el('p', { class: 'muted', text: 'Select an item.' }));
+  main.replaceChildren(emptyPane());
 }
 
 const TITLES = { inbox: 'Inbox', folder: 'Folders', item: 'Thread', compose: 'Compose',

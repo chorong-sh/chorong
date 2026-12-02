@@ -187,3 +187,14 @@ test('archiving or answering the open thread asks to advance; a failed one does 
     Object.assign(globalThis, { document: saved.document, window: saved.window, requestAnimationFrame: saved.raf, location: saved.location, fetch: saved.fetch });
   }
 });
+
+test('the empty reading pane says what to do, with the palette key as a hint', async () => {
+  const prev = globalThis.document;
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }) };
+  try {
+    const { emptyPane } = await import('./thread_view.js');
+    const pane = emptyPane();
+    assert.match(pane.allText(), /Pick a thread/);
+    assert.equal(find(pane, (n) => (n.attrs.class ?? '').split(' ').includes('key-hint-text')).length, 1, 'the palette line hides with the shortcut hints');
+  } finally { globalThis.document = prev; }
+});

@@ -277,3 +277,18 @@ func TestAirLayoutIsScoped(t *testing.T) {
 		}
 	}
 }
+
+// Air shows a class badge only for classes other than decision, keeps
+// cards one level deep, and the empty pane's palette line is a key hint.
+func TestAirCleanups(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"[data-air] .thread-head .cls.is-decision { display: none; }",
+		"[data-air] .approval-card .verbatim, [data-air] .msg .verbatim { border: 0; box-shadow: none; }",
+		":root[data-key-hints=\"off\"] .key-hint-text { display: none; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

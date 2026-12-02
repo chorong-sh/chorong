@@ -220,11 +220,19 @@ export function createInboxView({ root, toast, hint = () => '', triage = () => f
   // triageHeader is the folders menu, then the tabs with counts (inbox) or
   // the folder's name.
   function triageHeader(folder, tabs) {
-    const [more, menu] = moreMenu({ id: 'triage-folders', label: 'Folders', dataK: 'triage:menu', actions: FOLDERS.map(([id, label]) => ({
-      text: label, label: `Open ${label}`, run: () => { location.hash = id === 'inbox' ? '#/inbox' : '#/folder/' + id; },
-    })) });
+    const cap = (c) => c[0].toUpperCase() + c.slice(1);
+    const [more, menu] = moreMenu({ id: 'triage-folders', label: 'Folders and filters', dataK: 'triage:menu', actions: [
+      ...FOLDERS.map(([id, label]) => ({ text: label, label: `Open ${label}`, run: () => { location.hash = id === 'inbox' ? '#/inbox' : '#/folder/' + id; } })),
+      ...CLASS_CHIPS.map(([, cls]) => ({ text: (filter.classes.has(cls) ? '✓ ' : '') + cap(cls), label: `Only ${cap(cls)}`,
+        run: () => { filter.classes = new Set(filter.classes.has(cls) ? [] : [cls]); render(); } })),
+    ] });
     more.textContent = '☰';
     const head = [el('span', { class: 'triage-menu' }, more, menu)];
+    for (const cls of filter.classes) {
+      const x = el('button', { type: 'button', class: 'class-filter', 'aria-label': `Clear filter ${cap(cls)}` }, cap(cls) + ' ×');
+      x.addEventListener('click', () => { filter.classes.clear(); render(); });
+      head.push(x);
+    }
     if (!tabs) return [...head, el('h2', { class: 'triage-folder', text: FOLDERS.find(([id]) => id === folder)?.[1] ?? folder })];
     const bar = el('div', { class: 'triage-tabs', role: 'tablist', 'aria-label': 'Inbox' });
     for (const tb of tabs) {
@@ -250,7 +258,7 @@ export function createInboxView({ root, toast, hint = () => '', triage = () => f
     const focused = document.activeElement?.closest?.('[data-k]');
     const focusKey = root.contains(focused) ? focused.dataset.k : null;
 
-    const tv = tri && folder === 'inbox' ? triageView(state.items, { tab: filter.tab, query: filter.query, agent: filter.agent }) : null;
+    const tv = tri && folder === 'inbox' ? triageView(state.items, { tab: filter.tab, query: filter.query, agent: filter.agent, classes: [...filter.classes] }) : null;
     tabs = tv?.tabs ?? [];
     if (tv) {
       filter.tab = tv.tab;

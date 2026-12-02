@@ -27,6 +27,12 @@ async function copy(text, toast, what) {
   try { await navigator.clipboard.writeText(text); toast(`Copied ${what}`); } catch { toast('Could not copy'); }
 }
 
+// emptyPane is the reading pane with no thread open. The palette line is a
+// key hint, so the Show shortcut hints setting hides it.
+export const emptyPane = () => el('div', { class: 'empty-pane' },
+  el('p', { text: 'Pick a thread from the list to read and answer it.' }),
+  el('p', { class: 'muted key-hint-text', text: 'Cmd+K or Ctrl+K opens commands: tabs, folders, channels and actions.' }));
+
 // advance(id) is called after the open thread was answered, archived or
 // snoozed, so a triage list can open its next row.
 export function createThreadView({ root, toast, hint = () => '', advance = () => {} }) {
@@ -242,6 +248,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
   function header(it) {
     const cls = badgeOf(it);
     const pills = [pill(it.state)];
+    const decision = effectiveClass(it) === 'decision';
     const dl = it.deadline ? deadlineLabel(it.deadline, Date.now()) : '';
     if (dl) pills.push(pill(dl, dl.startsWith('overdue') ? 'bad' : ''));
     if (it.snoozedUntil && Date.parse(it.snoozedUntil) > Date.now()) {
@@ -275,7 +282,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     const title = triageRow(it).subject;
     return el('header', { class: 'thread-head' },
       el('a', { class: 'back', href: '#/inbox', 'aria-label': 'Back to inbox', text: '←' }),
-      el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
+      el('span', { class: 'cls cls-' + cls + (decision ? ' is-decision' : ''), text: cls, title: effectiveClass(it) }),
       el('span', { class: 'mono id', text: it.id }),
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       ...(it.worker ? [pill(`Working on it: ${it.worker}`, 'warn')] : []),

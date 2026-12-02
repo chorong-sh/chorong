@@ -326,3 +326,14 @@ test('nextRow: the row after the one I acted on, else the one before, in the ord
   assert.equal(nextRow(['a', 'c'], ['a', 'c'], 'x'), 'a', 'unknown: the top row');
   assert.equal(nextRow([], [], 'x'), null);
 });
+
+test('triageView narrows by class, and the tab counts follow', async () => {
+  const { triageView } = await import('./inbox_model.js');
+  const now = Date.parse(T(100));
+  const items = [
+    item('D-1', { messages: [ask(1)] }),
+    item('A-2', { class: 'approval', messages: [ask(2)] }),
+  ];
+  const v = triageView(items, { tab: 'needs', classes: ['approval'] }, now);
+  assert.deepEqual([v.tabs[0].count, v.rows.map((it) => it.id)], [1, ['A-2']]);
+});

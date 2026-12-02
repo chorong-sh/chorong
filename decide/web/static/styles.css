@@ -659,3 +659,16 @@ dialog.sheet.palette { width: min(36rem, 92vw); margin: 12vh auto auto; padding:
 .palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-group { font-size: .75rem; color: var(--muted); }
 .palette-empty { padding: .75rem; font-size: .875rem; }
+
+/* Air cleanups: one card level, quiet badges, an empty pane that helps. */
+:root[data-key-hints="off"] .key-hint-text { display: none; }
+.empty-pane { max-width: 28rem; margin: 18vh auto 0; text-align: center; }
+.empty-pane p { margin: .35rem 0; }
+.class-filter { min-height: 28px; padding: 0 .6rem; border-radius: 999px; font-size: .75rem; white-space: nowrap; }
+[data-air] .thread-head .cls.is-decision { display: none; }
+[data-air] .approval-card, [data-air] .type-in, [data-air] .closed-card {
+  padding: .25rem 0 .25rem 1rem; border: 0; border-left: 3px solid var(--c-A); border-radius: 0; background: transparent; box-shadow: none;
+}
+[data-air] .type-in, [data-air] .closed-card { border-left-color: var(--border); }
+[data-air] .approval-card .verbatim, [data-air] .msg .verbatim { border: 0; box-shadow: none; }
+[data-air] .verbatim { border-radius: 10px; }

@@ -278,12 +278,12 @@ export const TRIAGE_TABS = [['needs', 'Needs you'], ['fyi', 'FYI'], ['other', 'O
 // the agent, notes, closed but unread).
 export const triageTab = (it, now = Date.now()) => (needsMe(it, now) ? 'needs' : isFyi(it, now) ? 'fyi' : 'other');
 
-// triageView is the inbox (narrowed by search and channel) as tabs with
+// triageView is the inbox (narrowed by search, channel and class) as tabs with
 // counts, and the rows of the picked tab in inbox order.
-export function triageView(items, { tab = 'needs', query = '', agent = '' } = {}, now = Date.now()) {
+export function triageView(items, { tab = 'needs', query = '', agent = '', classes = [] } = {}, now = Date.now()) {
   const pick = TRIAGE_TABS.some(([id]) => id === tab) ? tab : 'needs';
   const base = selectFolder(items, 'inbox', now)
-    .filter((it) => (!agent || ownedBy(it, agent)) && matchesQuery(it, query));
+    .filter((it) => (!agent || ownedBy(it, agent)) && (!classes.length || classes.includes(effectiveClass(it))) && matchesQuery(it, query));
   const byTab = new Map(TRIAGE_TABS.map(([id]) => [id, []]));
   for (const it of base) byTab.get(triageTab(it, now)).push(it);
   return {

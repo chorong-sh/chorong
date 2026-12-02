@@ -86,3 +86,22 @@ test('triage: nextAfter follows the tab order I saw, even after the row left', a
     assert.equal(view.nextAfter('D-003'), 'D-001');
   } finally { globalThis.document = prev; }
 });
+
+test('triage: the menu filters by class, and a chip shows and clears the filter', async () => {
+  const prev = globalThis.document;
+  try {
+    const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+    const { root } = await triage([
+      { id: 'D-001', question: 'Ship?', owner: 'ruff', state: 'open', createdAt: t(60) },
+      { id: 'A-002', class: 'approval', question: 'Post?', owner: 'pm', state: 'open', createdAt: t(20) },
+    ]);
+    const act = (label) => find(root, 'act').find((b) => b.attrs['aria-label'] === label);
+    act('Only Approval').on.click();
+    assert.deepEqual(find(root, 'trow').map((r) => r.attrs.href), ['#/item/A-002']);
+    const [chip] = find(root, 'class-filter');
+    assert.match(chip.allText(), /Approval/);
+    chip.on.click();
+    assert.deepEqual(find(root, 'trow').map((r) => r.attrs.href), ['#/item/A-002', '#/item/D-001']);
+    assert.equal(find(root, 'class-filter').length, 0);
+  } finally { globalThis.document = prev; }
+});
