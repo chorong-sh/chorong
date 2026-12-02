@@ -73,7 +73,7 @@ function setAutoArchive(on) {
 }
 // Shortcut hints: shown unless turned off, per browser. The shortcuts work
 // either way.
-const KEY_HINTS_DEFAULT = true;
+const KEY_HINTS_DEFAULT = false;
 function getKeyHints() {
   try { const v = localStorage.getItem('keyHints'); if (v === 'on' || v === 'off') return v === 'on'; } catch { /* private mode */ }
   return KEY_HINTS_DEFAULT;
