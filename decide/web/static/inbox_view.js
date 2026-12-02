@@ -9,6 +9,9 @@ import {
   draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
+import { answerPlan } from './thread_model.js';
+import { feedPosts } from './feed_model.js';
+import { renderFeed } from './feed_view.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
@@ -187,6 +190,18 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     return li;
   }
 
+  let feedAgent = '';
+  async function answerFromFeed(it, key) {
+    try {
+      const res = await api.answer(it.id, answerPlan(it, key).body);
+      toast(res.notifyError ? `Answered ${it.id}, but notifying the agent failed: ${res.notifyError}` : `Answered ${it.id}: ${key}`);
+    } catch (e) {
+      const msg = e?.data?.error;
+      toast(api.conflict(e) ? `Not sent: ${msg}. Review and try again.` : (msg || 'Could not send. Try again.'));
+      render();
+    }
+  }
+
   function render() {
     if (!state) return;
     const folder = folderOf(route);
@@ -212,6 +227,20 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       agentBar.append(x);
     }
 
+    const folderName = FOLDERS.find(([id]) => id === folder)?.[1] ?? folder;
+    // A picked channel reads as a chat feed instead of grouped rows.
+    if (filter.agent && !filter.classes.size && !filter.query.trim()) {
+      const posts = feedPosts(state.items, filter.agent, folder);
+      body.replaceChildren(posts.length
+        ? renderFeed(posts, { onAnswer: answerFromFeed, current: route.name === 'item' ? route.arg : '' })
+        : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
+      if (feedAgent !== filter.agent) {
+        feedAgent = filter.agent;
+        body.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'end' });
+      }
+      return;
+    }
+    feedAgent = '';
     const sections = [];
     if (view.grouped) {
       for (const g of view.groups) {
@@ -223,7 +252,6 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     }
     if (!sections.length) {
       const narrowed = filter.classes.size || filter.query.trim();
-      const folderName = FOLDERS.find(([id]) => id === folder)?.[1] ?? folder;
       const text = narrowed ? 'No matches.'
         : filter.agent ? `Nothing from ${filter.agent} in ${folderName}.` : 'Nothing here.';
       sections.push(el('p', { class: 'empty', text }));

@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { feedPosts } from './feed_model.js';
+
+const now = Date.parse('2026-01-01T12:00:00Z');
+const ago = (s) => new Date(now - s * 1000).toISOString();
+const base = { kind: 'relay', state: 'open', class: 'decision', owner: 'infra' };
+
+test('feedPosts: one agent, current folder, oldest first like a chat', () => {
+  const items = [
+    { ...base, id: 'D-2', question: 'second', createdAt: ago(60) },
+    { ...base, id: 'D-1', question: 'first', createdAt: ago(600) },
+    { ...base, id: 'D-3', owner: 'other', question: 'not mine', createdAt: ago(30) },
+    { ...base, id: 'D-4', state: 'done', question: 'closed', createdAt: ago(10) },
+  ];
+  assert.deepEqual(feedPosts(items, 'infra', 'inbox', now).map((p) => p.item.id), ['D-1', 'D-2']);
+});
+
+test('feedPosts: inline choices only for open relay decisions, never approvals', () => {
+  const opts = [{ key: 'a', label: 'A' }, { key: 'b', label: 'B', recommended: true }];
+  const items = [
+    { ...base, id: 'D-1', options: opts, createdAt: ago(5) },
+    { ...base, id: 'A-1', class: 'approval', options: [{ key: 'yes', label: 'Ship' }], createdAt: ago(4) },
+    { ...base, id: 'N-1', class: 'note', kind: '', createdAt: ago(3) },
+    { ...base, id: 'Q-1', class: 'fact', freeText: true, createdAt: ago(2) },
+  ];
+  const byId = Object.fromEntries(feedPosts(items, 'infra', 'inbox', now).map((p) => [p.item.id, p]));
+  assert.deepEqual(byId['D-1'].choices, opts);
+  assert.equal(byId['A-1'].choices.length, 0);
+  assert.equal(byId['A-1'].approval, true);
+  assert.equal(byId['N-1'].choices.length, 0);
+  assert.equal(byId['Q-1'].choices.length, 0);
+  assert.equal(byId['Q-1'].freeText, true);
+});
+
+test('feedPosts: replies count messages after the question', () => {
+  const items = [{ ...base, id: 'D-1', createdAt: ago(9), messages: [
+    { author: 'infra', time: ago(9), text: 'q' }, { author: 'infra', time: ago(8), text: 'more' }, { author: 'human', time: ago(7), text: 'ok' },
+  ] }];
+  const [p] = feedPosts(items, 'infra', 'inbox', now);
+  assert.equal(p.replies, 2);
+  assert.equal(p.last, ago(7));
+});
+
+test('feedPosts: no agent means no feed', () => {
+  assert.deepEqual(feedPosts([{ ...base, id: 'D-1', createdAt: ago(1) }], '', 'inbox', now), []);
+});

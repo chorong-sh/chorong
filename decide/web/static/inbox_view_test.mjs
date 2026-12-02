@@ -145,7 +145,11 @@ test('class chips and row badges read as words, with the full class name for scr
 
 test('a picked channel with nothing in the folder says so by name', async () => {
   const prevDoc = globalThis.document;
-  globalThis.document = { createElement: (tag) => new FakeEl(tag), activeElement: null };
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    activeElement: null,
+  };
   try {
     const { createInboxView } = await import('./inbox_view.js');
     const root = new FakeEl('div');

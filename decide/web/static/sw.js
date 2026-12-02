@@ -12,6 +12,7 @@ const SHELL = [
   '/static/text_render.js', '/static/thread_model.js', '/static/draft_sync.js', '/static/sheet.js', '/static/flag_sheet.js', '/static/handoff_sheet.js', '/static/thread_view.js',
   '/static/compose_model.js', '/static/compose_view.js', '/static/status_model.js', '/static/status_view.js', '/static/asks_model.js', '/static/asks_view.js', '/static/contacts_model.js', '/static/contacts_view.js', '/static/push_model.js', '/static/settings_view.js', '/static/more_menu.js',
   '/static/sections_model.js', '/static/sections_view.js',
+  '/static/feed_model.js', '/static/feed_view.js', '/static/text_view.js',
   '/static/icons/icon.svg', '/static/icons/icon-maskable.svg',
 ];
 
