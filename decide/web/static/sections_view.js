@@ -57,8 +57,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
     open.append(
       el('span', { class: 'avatar', 'data-hue': String(hue(c.name)), 'aria-hidden': 'true', text: initials(c.name) }),
       el('span', { class: 'channel-name', text: c.name }),
-      c.unread ? el('span', { class: 'channel-count', text: String(c.unread), 'aria-label': `${c.unread} unread` })
-        : c.open ? el('span', { class: 'channel-open muted', text: String(c.open), 'aria-label': `${c.open} open` }) : '');
+      c.needs ? el('span', { class: 'channel-count', text: String(c.needs), 'aria-label': `${c.needs} waiting on you` }) : '');
     return open;
   }
 

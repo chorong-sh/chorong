@@ -165,3 +165,33 @@ test('a picked channel with nothing in the folder says so by name', async () => 
     globalThis.document = prevDoc;
   }
 });
+
+test('answered-and-reported threads sit in a collapsed FYI group', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    activeElement: null,
+  };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+    view.render({ items: [
+      { id: 'D-001', class: 'decision', question: 'Done it?', owner: 'ada', state: 'open', createdAt: t(60), answer: { key: 'a' },
+        messages: [{ author: 'ada', time: t(60), text: 'q', options: [{ key: 'a', label: 'A' }] },
+          { author: 'human', time: t(50), text: 'a: A', optionKey: 'a' }, { author: 'ada', time: t(40), text: 'PR opened' }] },
+      { id: 'D-002', class: 'decision', question: 'Pick?', owner: 'ada', state: 'open', createdAt: t(30) },
+    ], drafts: [] }, { name: 'inbox', arg: '' });
+    const groups = [];
+    root.walk((n) => { if (n.tagName === 'DETAILS') groups.push(n); });
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].attrs.open, undefined, 'collapsed by default');
+    assert.match(groups[0].allText(), /FYI · 1/);
+    assert.match(groups[0].allText(), /D-001/);
+    assert.doesNotMatch(groups[0].allText(), /D-002/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

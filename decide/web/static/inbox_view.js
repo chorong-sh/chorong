@@ -244,8 +244,14 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const sections = [];
     if (view.grouped) {
       for (const g of view.groups) {
+        const rows = el('ul', {}, ...g.entries.map((e) => rowFor(e, folder, drafts)));
+        if (g.group === 'fyi') {
+          // Threads I answered whose agent only reported back: out of the way.
+          sections.push(el('details', { class: 'fyi-group' }, el('summary', { class: 'group-head', text: `FYI · ${g.entries.length}` }), rows));
+          continue;
+        }
         const head = el('div', { class: 'group-head' }, el('h2', { text: `${g.label} (${g.entries.length})` }));
-        sections.push(el('section', {}, head, el('ul', {}, ...g.entries.map((e) => rowFor(e, folder, drafts)))));
+        sections.push(el('section', {}, head, rows));
       }
     } else if (view.rows.length) {
       sections.push(el('ul', {}, ...view.rows.map((it) => rowFor({ item: it, approvals: [], approvalWaiting: false }, folder, drafts))));

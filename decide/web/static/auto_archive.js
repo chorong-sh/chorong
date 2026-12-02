@@ -1,4 +1,5 @@
-// Archives closed items the user has already read, so they leave the inbox.
+// Archives closed and FYI items the user has already read, so they leave
+// the inbox.
 // Each item is tried once per last-message time: the server refuses when a
 // newer message arrived, and that newer message makes it a fresh attempt.
 import { autoArchivable, lastStamp } from './inbox_model.js';
@@ -12,7 +13,7 @@ export function createAutoArchiver({ enabled, archive, toast }) {
       for (const it of todo) tried.add(it.id + '@' + lastStamp(it));
       const done = await Promise.all(todo.map((it) => archive(it.id, lastStamp(it)).then(() => true, () => false)));
       const n = done.filter(Boolean).length;
-      if (n) toast(n === 1 ? `Archived ${todo[done.indexOf(true)].id}, a closed item you had read` : `Archived ${n} closed items you had read`);
+      if (n) toast(n === 1 ? `Archived ${todo[done.indexOf(true)].id}, which you had read` : `Archived ${n} items you had read`);
     },
   };
 }

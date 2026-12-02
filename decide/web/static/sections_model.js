@@ -4,7 +4,7 @@
 // A config is { sections: [{ id, name, channels: [owner...], prefix?, collapsed? }] }.
 // A channel belongs to the first section that lists it, else the first
 // section whose prefix it starts with, else to the trailing "Other".
-import { selectFolder, hasUnread, lastStamp } from './inbox_model.js';
+import { selectFolder, needsMe, lastStamp } from './inbox_model.js';
 
 export const OTHER = 'other';
 export const emptyConfig = () => ({ sections: [] });
@@ -12,13 +12,12 @@ export const emptyConfig = () => ({ sections: [] });
 const ms = (t) => Date.parse(t) || 0;
 
 // channelList returns one entry per owner of any item, latest activity first;
-// open and unread count inbox items only:
-// { name, open, unread, latest }.
+// needs counts inbox threads waiting on me: { name, needs, latest }.
 export function channelList(items, now = Date.now()) {
   const byName = new Map();
   const channel = (it) => {
     const name = it.owner || '(unknown)';
-    if (!byName.has(name)) byName.set(name, { name, open: 0, unread: 0, latest: '' });
+    if (!byName.has(name)) byName.set(name, { name, needs: 0, latest: '' });
     return byName.get(name);
   };
   for (const it of items) {
@@ -28,8 +27,7 @@ export function channelList(items, now = Date.now()) {
   }
   for (const it of selectFolder(items, 'inbox', now)) {
     const c = channel(it);
-    c.open++;
-    if (hasUnread(it)) c.unread++;
+    if (needsMe(it, now)) c.needs++;
   }
   return [...byName.values()].sort((a, b) => ms(b.latest) - ms(a.latest) || a.name.localeCompare(b.name));
 }

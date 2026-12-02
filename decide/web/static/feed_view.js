@@ -15,14 +15,25 @@ const openHref = (id) => '#/item/' + encodeURIComponent(id);
 // onAnswer(item, optionKey) answers a decision from its post.
 export function renderFeed(posts, { onAnswer, current = '' }) {
   const list = el('ol', { class: 'feed' });
+  // Threads I answered whose agent only reported back fold away on top.
+  const fyi = posts.filter((p) => p.fyi);
+  if (fyi.length) {
+    list.append(el('li', { class: 'feed-fyi' }, el('details', { class: 'fyi-group' },
+      el('summary', { text: `FYI · ${fyi.length}` }), el('ol', { class: 'feed' }, ...fyi.map(postNode)))));
+  }
   let lastDay = '';
-  for (const p of posts) {
-    const it = p.item;
-    const day = dayLabel(it.createdAt);
+  for (const p of posts.filter((x) => !x.fyi)) {
+    const day = dayLabel(p.item.createdAt);
     if (day !== lastDay) {
       list.append(el('li', { class: 'feed-day', role: 'separator', text: day }));
       lastDay = day;
     }
+    list.append(postNode(p));
+  }
+  return list;
+
+  function postNode(p) {
+    const it = p.item;
     const cls = badgeOf(it);
     const head = el('div', { class: 'post-head' },
       el('strong', { text: it.owner }),
@@ -55,9 +66,8 @@ export function renderFeed(posts, { onAnswer, current = '' }) {
     const meta = el('div', { class: 'post-meta' },
       el('a', { href: openHref(it.id), text: p.replies ? `${p.replies} ${p.replies === 1 ? 'reply' : 'replies'}` : 'Open thread' }),
       ...(p.replies ? [el('span', { class: 'muted', text: `last ${hhmm(p.last)}` })] : []));
-    list.append(el('li', { class: 'post', 'aria-current': current === it.id ? 'true' : false, 'data-id': it.id },
+    return el('li', { class: 'post', 'aria-current': current === it.id ? 'true' : false, 'data-id': it.id },
       el('span', { class: 'avatar post-avatar', 'data-hue': String(hue(it.owner)), 'aria-hidden': 'true', text: initials(it.owner) }),
-      el('div', { class: 'post-main' }, head, bubble, meta)));
+      el('div', { class: 'post-main' }, head, bubble, meta));
   }
-  return list;
 }
