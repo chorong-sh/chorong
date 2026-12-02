@@ -3,6 +3,7 @@
 // page's CSP keeps third-party URLs from loading, and a link never fetches.
 import { el, linked } from './dom.js';
 import { uiTree } from './ui_model.js';
+import { boardTable, chartNodes } from './panel_view.js';
 
 // Body headings sit under the page's own h1 to h3.
 const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
@@ -18,6 +19,9 @@ function render(n) {
     case 'Divider': return el('hr', { class: 'ui-divider', 'data-axis': n.props.axis });
     case 'Image': return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
       text: '🖼 ' + (n.props.description || n.props.url) });
+    case 'Table': return el('div', { class: 'ui-table' },
+      boardTable(n.props.columns, n.props.rows, (r) => r, () => ({ tabindex: false })));
+    case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));
   }
   return null;
 }

@@ -103,11 +103,33 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Card`    | `child` (one id) |
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https), `description` |
+| `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
+| `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
 
 The `h1`, `h2` and `h3` Text variants are a decide extension: the A2UI
 basic catalog has no heading variant, and another A2UI renderer shows an
 unknown variant as `body`, so a heading still reads as plain text there.
 decide web renders them as small headings below the page's own.
+
+`Table` and `Chart` are decide extensions too: the dashboard panel kinds of
+the same names ([panels](panels.md)) as components, checked by the same
+rules plus the bounds above. decide web draws a `Table` as a table that
+scrolls sideways when wide, and a `Chart` as the panel sparkline with a
+summary line (latest, min, max, limit, projection). Another A2UI renderer
+shows them as unknown components, and the TUI, push and `--json` readers
+show only the text, so the text must carry what they hold: name the rows
+that matter (`#44152 green, #44125 red`) or the headline numbers (`47%
+now, limit 80%, crossing it around Dec 9`), not just "see the table".
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["prs", "disk"]},
+  {"id": "prs", "component": "Table", "columns": ["PR", "CI", "Age (d)"],
+   "rows": [["#44152", "green", 2], ["#44125", "red", 5]]},
+  {"id": "disk", "component": "Chart", "unit": "%", "limit": 80,
+   "series": [{"t": "2026-12-01T00:00:00Z", "v": 41}, {"t": "2026-12-02T00:00:00Z", "v": 47}]}
+]}
+```
 
 Values are literals: data bindings (an object in place of a value) and child templates
 are refused, since an item has no data model. Every component must be

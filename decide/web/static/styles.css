@@ -157,7 +157,7 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .text .para { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .text .bullets { margin: .25rem 0; padding-left: 1.25rem; list-style: disc; overflow-wrap: anywhere; }
 .text .bullets li { margin: .1rem 0; }
-.ui-body { display: grid; gap: .5rem; margin: .25rem 0; overflow-wrap: anywhere; }
+.ui-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: .25rem 0; overflow-wrap: anywhere; }
 .ui-col, .ui-row { display: flex; gap: .5rem; }
 .ui-col { flex-direction: column; }
 .ui-row { flex-wrap: wrap; align-items: baseline; }
@@ -177,6 +177,10 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-card { padding: .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .ui-divider { width: 100%; margin: .25rem 0; border: 0; border-top: 1px solid var(--border); }
 .ui-divider[data-axis="vertical"] { width: auto; align-self: stretch; margin: 0 .25rem; border-top: 0; border-left: 1px solid var(--border); }
+.ui-table .board th, .ui-table .board td { padding: .25rem .6rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-table .board thead th { font-size: .75rem; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.ui-table .board tbody th { font-weight: 500; }
+.ui-chart { margin: 0; }
 pre.code { margin: .25rem 0; overflow-x: auto; white-space: pre; }
 .divider { display: flex; align-items: center; gap: .5rem; color: var(--accent); font-size: .8rem; padding: .5rem 0; justify-content: center; }
 .verbatim { margin: .5rem 0; padding: 0; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }

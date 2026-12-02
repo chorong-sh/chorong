@@ -161,3 +161,77 @@ func TestBadUIIsRefusedAndNothingIsStored(t *testing.T) {
 		t.Fatalf("messages = %d after a refused reply, want 1", len(got.Messages))
 	}
 }
+
+// Table and Chart are decide extensions that reuse the dashboard panel kinds.
+const uiTableChart = `{"components": [
+  {"id": "root", "component": "Column", "children": ["t", "c"]},
+  {"id": "t", "component": "Table", "columns": ["PR", "CI", "Age"], "rows": [["#44152", "green", 2], ["#44125", "red", null], ["#44100", true, 1.5]]},
+  {"id": "c", "component": "Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 41}, {"t": "2026-12-02T00:00:00Z", "v": 47.5}],
+   "unit": "%", "limit": 80, "projection": {"to": 80, "at": "2026-12-09T00:00:00Z"}}
+]}`
+
+func TestValidateUIAcceptsTableAndChart(t *testing.T) {
+	if err := ValidateUI(json.RawMessage(uiTableChart)); err != nil {
+		t.Fatalf("ValidateUI(table and chart) = %v", err)
+	}
+}
+
+func TestValidateUIRejectsBadTablesAndCharts(t *testing.T) {
+	root := func(c string) json.RawMessage { return uiWith(`{"id": "root", "component": ` + c + `}`) }
+	cols := func(n int) string {
+		b, _ := json.Marshal(make([]string, n))
+		return string(b)
+	}
+	rows := func(n int) string {
+		r := make([][]int, n)
+		for i := range r {
+			r[i] = []int{i}
+		}
+		b, _ := json.Marshal(r)
+		return string(b)
+	}
+	points := func(n int) string {
+		var p []string
+		for i := 0; i < n; i++ {
+			p = append(p, fmt.Sprintf(`{"t": "2026-12-01T00:%02d:%02dZ", "v": %d}`, (i/60)%60, i%60, i))
+		}
+		return "[" + strings.Join(p, ",") + "]"
+	}
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"table no columns":     {root(`"Table", "rows": []`), []string{"table", `"columns"`}},
+		"table no rows":        {root(`"Table", "columns": ["a"]`), []string{"table", `"rows"`}},
+		"table zero columns":   {root(`"Table", "columns": [], "rows": []`), []string{"columns", "at least 1"}},
+		"table many columns":   {root(`"Table", "columns": ` + cols(MaxUITableColumns+1) + `, "rows": []`), []string{"columns", fmt.Sprint(MaxUITableColumns)}},
+		"table many rows":      {root(`"Table", "columns": ["a"], "rows": ` + rows(MaxUITableRows+1)), []string{"rows", fmt.Sprint(MaxUITableRows)}},
+		"table column binding": {root(`"Table", "columns": [{"path": "/x"}], "rows": []`), []string{"table"}},
+		"table row object":     {root(`"Table", "columns": ["a"], "rows": [{"a": 1}]`), []string{"table"}},
+		"table row width":      {root(`"Table", "columns": ["a", "b"], "rows": [["x", "y"], ["x", "y", "z"]]`), []string{"rows[1]", "3 cells", "want 2"}},
+		"table cell object":    {root(`"Table", "columns": ["a", "b"], "rows": [["x", {"html": "<b>"}]]`), []string{"rows[0][1]", "scalar"}},
+		"table cell list":      {root(`"Table", "columns": ["a"], "rows": [[[1, 2]]]`), []string{"rows[0][0]", "scalar"}},
+		"chart no series":      {root(`"Chart"`), []string{"chart", `"series"`}},
+		"chart empty series":   {root(`"Chart", "series": []`), []string{"series", "at least 1"}},
+		"chart many points":    {root(`"Chart", "series": ` + points(MaxUIChartPoints+1)), []string{"series", fmt.Sprint(MaxUIChartPoints)}},
+		"chart value string":   {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": "41"}]`), []string{"chart"}},
+		"chart value huge":     {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1e400}]`), []string{"chart"}},
+		"chart missing t":      {root(`"Chart", "series": [{"v": 1}]`), []string{"series[0]", `"t"`}},
+		"chart limit string":   {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "limit": "80"`), []string{"chart"}},
+		"chart projection at":  {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "projection": {"to": 2, "at": "soon"}`), []string{"projection.at", "RFC 3339"}},
+		"chart unit object":    {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "unit": {"x": 1}`), []string{"chart"}},
+		"unknown names both":   {root(`"Sheet"`), []string{`"Sheet"`, "Table, Chart"}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}

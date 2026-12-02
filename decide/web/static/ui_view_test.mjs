@@ -70,3 +70,29 @@ test('heading variants render as h3 to h5 so a body never outranks the page head
   assert.deepEqual(col.children.map((n) => [n.tagName, n.attrs['data-variant'], n.attrs.class]),
     [['H3', 'h1', 'ui-text'], ['H4', 'h2', 'ui-text'], ['H5', 'h3', 'ui-text']]);
 });
+
+test('renderUI draws a Table as a real table and a Chart as the panel sparkline with a summary', async () => {
+  const prev = globalThis.document;
+  globalThis.document = {
+    createElement: (t) => new FakeEl(t),
+    createElementNS: (_ns, t) => new FakeEl(t),
+    createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }),
+  };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI({ components: [
+      { id: 'root', component: 'Column', children: ['t', 'c'] },
+      { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['<b>#1</b>', 'green'], ['#2', 'red']] },
+      { id: 'c', component: 'Chart', series: [{ t: '2026-12-01T00:00:00Z', v: 41 }, { t: '2026-12-02T00:00:00Z', v: 47 }], unit: '%', limit: 80 },
+    ] });
+    const nodes = all(root);
+    const wrap = nodes.find((n) => (n.attrs?.class ?? '').split(' ').includes('ui-table'));
+    assert.ok(wrap, 'the table sits in a scrolling wrapper');
+    const table = nodes.find((n) => n.tagName === 'TABLE');
+    assert.deepEqual(all(table).filter((n) => n.tagName === 'TH' && n.attrs.scope === 'col').map((n) => n.textContent), ['PR', 'CI']);
+    assert.equal(all(table).filter((n) => n.tagName === 'TR').length, 3, 'a header row and two data rows');
+    assert.ok(all(table).some((n) => n.textContent === '<b>#1</b>'), 'cells stay text');
+    assert.ok(nodes.some((n) => n.tagName === 'SVG' || n.tagName === 'svg'.toUpperCase()), 'the chart is an SVG');
+    assert.ok(nodes.some((n) => /latest 47%/.test(n.textContent ?? '') && /limit 80%/.test(n.textContent)), 'with a summary line');
+  } finally { globalThis.document = prev; }
+});

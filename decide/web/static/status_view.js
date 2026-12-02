@@ -1,28 +1,12 @@
 // Status board: built-in sections and dashboard panels rendered from the
-// shared panel model, read-only, live over SSE. Text is set with textContent
-// and SVG nodes use createElementNS + setAttribute only.
+// shared panel model, read-only, live over SSE.
 import { el } from './dom.js';
 import {
-  buildDashboardPanels, gaugeModel, tableSlice, formatUnknownText, chartModel,
+  buildDashboardPanels, gaugeModel, tableSlice, formatUnknownText,
 } from './status_model.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function svgEl(tag, attrs = {}, ...kids) {
-  const n = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v !== false && v != null) n.setAttribute(k, String(v));
-  }
-  n.append(...kids);
-  return n;
-}
+import { svgEl, boardTable as table, chartNodes } from './panel_view.js';
 
 export function createStatusView({ root }) {
-  const table = (headers, rows, cells, rowAttrs = () => ({})) => el('div', { class: 'table-wrap' }, el('table', { class: 'board' },
-    el('thead', {}, el('tr', {}, ...headers.map((h) => el('th', { scope: 'col', text: h })))),
-    el('tbody', {}, ...rows.map((r) => el('tr', { class: r.stale ? 'dim' : '', tabindex: '0', ...rowAttrs(r) },
-      ...cells(r).map((c, i) => el(i === 0 ? 'th' : 'td', i === 0 ? { scope: 'row', text: c } : { text: c })))))));
-
   const boardRows = () => [...root.querySelectorAll('tbody tr')];
   function move(delta) {
     const rows = boardRows();
@@ -76,35 +60,8 @@ export function createStatusView({ root }) {
       );
       return [el('div', { class: 'panel-gauge' }, svg, el('span', { class: 'gauge-val mono', text: label }))];
     }
-    case 'Chart': {
-      const cm = chartModel(p.data);
-      if (cm.empty) return [el('p', { class: 'muted', text: '(no data)' })];
-      const w = 240;
-      const h = 60;
-      const pad = 4;
-      const px = (x) => (pad + x * (w - 2 * pad)).toFixed(1);
-      const py = (y) => (pad + y * (h - 2 * pad)).toFixed(1);
-      const pts = cm.points.map((pt) => `${px(pt.x)},${py(pt.y)}`).join(' ');
-      const shapes = [];
-      if (cm.limitY !== null) {
-        const ly = py(cm.limitY);
-        shapes.push(svgEl('line', { class: 'chart-limit', x1: pad, x2: w - pad, y1: ly, y2: ly }));
-      }
-      if (cm.projection) {
-        const last = cm.points[cm.points.length - 1];
-        shapes.push(svgEl('line', {
-          class: 'chart-proj',
-          x1: px(last.x), y1: py(last.y),
-          x2: px(cm.projection.x), y2: py(cm.projection.y),
-        }));
-      }
-      shapes.push(svgEl('polyline', { class: 'chart-line', fill: 'none', points: pts }));
-      const svg = svgEl('svg', { class: 'chart-svg', viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': `${p.title} chart` }, ...shapes);
-      const parts = [`latest ${cm.latest}${cm.unit} (min ${cm.min}, max ${cm.max})`];
-      if (cm.limit !== null) parts.push(`limit ${cm.limit}${cm.unit}`);
-      if (cm.projection) parts.push(`projected ${cm.projection.to}${cm.unit} at ${cm.projection.at}`);
-      return [svg, el('p', { class: 'panel-meta', text: parts.join(' · ') })];
-    }
+    case 'Chart':
+      return chartNodes(p.data, `${p.title} chart`);
     case 'Table': {
       const sl = tableSlice(p.data);
       if (!sl.columns.length) return [el('p', { class: 'muted', text: '(empty table)' })];

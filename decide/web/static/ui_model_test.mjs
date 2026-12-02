@@ -77,3 +77,42 @@ test('uiTree keeps the h1 to h3 heading variants, a decide extension', () => {
     assert.deepEqual(uiTree(body(text('root', 'Title', { variant: v }))), { type: 'Text', props: { text: 'Title', variant: v }, children: [] });
   }
 });
+
+const pt = (i, v = i) => ({ t: `2026-12-01T00:00:${String(i % 60).padStart(2, '0')}Z`, v });
+
+test('uiTree keeps Table and Chart, decide extensions over the panel kinds', () => {
+  const t = uiTree(body(
+    { id: 'root', component: 'Column', children: ['t', 'c'] },
+    { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['#1', 'green'], ['#2', null], [3, true]] },
+    { id: 'c', component: 'Chart', series: [pt(0, 41), pt(1, 47.5)], unit: '%', limit: 80, projection: { to: 80, at: '2026-12-09T00:00:00Z' } },
+  ));
+  const [table, chart] = t.children;
+  assert.deepEqual(table.props, { columns: ['PR', 'CI'], rows: [['#1', 'green'], ['#2', ''], ['3', 'true']] });
+  assert.equal(chart.type, 'Chart');
+  assert.deepEqual(chart.props.data.series.map((p) => p.v), [41, 47.5]);
+  assert.equal(chart.props.data.limit, 80);
+});
+
+test('uiTree refuses malformed or oversized Tables and Charts, so the text shows instead', () => {
+  const one = (c) => uiTree(body({ id: 'root', ...c }));
+  const cols = (n) => Array.from({ length: n }, (_, i) => 'c' + i);
+  const bad = {
+    'no columns': { component: 'Table', rows: [] },
+    'zero columns': { component: 'Table', columns: [], rows: [] },
+    'many columns': { component: 'Table', columns: cols(LIMITS.tableColumns + 1), rows: [] },
+    'column object': { component: 'Table', columns: [{ path: '/x' }], rows: [] },
+    'row not list': { component: 'Table', columns: ['a'], rows: [{ a: 1 }] },
+    'row width': { component: 'Table', columns: ['a', 'b'], rows: [['x']] },
+    'cell object': { component: 'Table', columns: ['a'], rows: [[{ toString: 'x' }]] },
+    'many rows': { component: 'Table', columns: ['a'], rows: Array.from({ length: LIMITS.tableRows + 1 }, () => ['x']) },
+    'no series': { component: 'Chart' },
+    'empty series': { component: 'Chart', series: [] },
+    'many points': { component: 'Chart', series: Array.from({ length: LIMITS.chartPoints + 1 }, (_, i) => pt(i)) },
+    'value string': { component: 'Chart', series: [{ t: '2026-12-01T00:00:00Z', v: '41' }] },
+    'value infinite': { component: 'Chart', series: [{ t: '2026-12-01T00:00:00Z', v: Infinity }] },
+    'missing t': { component: 'Chart', series: [{ v: 1 }] },
+    'limit string': { component: 'Chart', series: [pt(0)], limit: '80' },
+    'bad projection': { component: 'Chart', series: [pt(0)], projection: { to: 'x', at: 'soon' } },
+  };
+  for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
+});

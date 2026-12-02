@@ -17,11 +17,19 @@ const (
 	MaxUIBytes      = 32 << 10
 	MaxUIComponents = 200
 	MaxUIDepth      = 8
+
+	// Table and Chart bounds, so one body cannot hold a whole export.
+	MaxUITableColumns = 12
+	MaxUITableRows    = 100
+	MaxUIChartPoints  = 500
 )
 
 // UIComponents lists the components a body may use, in the order errors
 // name them.
-var UIComponents = []string{"Text", "Column", "Row", "List", "Card", "Divider", "Image"}
+// Table and Chart are decide extensions: the dashboard panel kinds of the
+// same names, as components. Other A2UI renderers show them as unknown, so
+// the plain text must carry their content.
+var UIComponents = []string{"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Table", "Chart"}
 
 var (
 	// h1, h2 and h3 are a decide extension to the basic catalog's Text
@@ -91,7 +99,7 @@ func validateUI(raw json.RawMessage) error {
 		if _, dup := nodes[*n.ID]; dup {
 			return fmt.Errorf("%s: duplicate id %q", where, *n.ID)
 		}
-		if err := checkUINode(n); err != nil {
+		if err := checkUINode(n, c); err != nil {
 			return fmt.Errorf("%s: %w", where, err)
 		}
 		nodes[*n.ID] = n
@@ -136,7 +144,7 @@ func validateUI(raw json.RawMessage) error {
 	return nil
 }
 
-func checkUINode(n uiNode) error {
+func checkUINode(n uiNode, raw json.RawMessage) error {
 	if n.Component == nil {
 		return fmt.Errorf(`missing "component"; want one of %s`, strings.Join(UIComponents, ", "))
 	}
@@ -168,8 +176,51 @@ func checkUINode(n uiNode) error {
 			return fmt.Errorf(`"url" must be an absolute http(s) URL, found %q`, u)
 		}
 		return nil
+	case "Table":
+		return checkUITable(raw)
+	case "Chart":
+		return checkUIChart(raw)
 	}
 	return fmt.Errorf("unknown component %q; want one of %s", *n.Component, strings.Join(UIComponents, ", "))
+}
+
+// checkUITable runs the Table panel validator, then the body's bounds and
+// one cell per column in every row.
+func checkUITable(raw json.RawMessage) error {
+	if err := validatePanelTable(raw); err != nil {
+		return fmt.Errorf("table: %w", err)
+	}
+	var t PanelTableData
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return fmt.Errorf("table: %w", err)
+	}
+	if n := len(t.Columns); n < 1 || n > MaxUITableColumns {
+		return fmt.Errorf("table: %d columns, want at least 1 and at most %d", n, MaxUITableColumns)
+	}
+	if n := len(t.Rows); n > MaxUITableRows {
+		return fmt.Errorf("table: %d rows, want at most %d", n, MaxUITableRows)
+	}
+	for i, row := range t.Rows {
+		if len(row) != len(t.Columns) {
+			return fmt.Errorf("table: rows[%d] has %d cells, want %d (one per column)", i, len(row), len(t.Columns))
+		}
+	}
+	return nil
+}
+
+// checkUIChart runs the Chart panel validator, then the body's bounds.
+func checkUIChart(raw json.RawMessage) error {
+	if err := validatePanelChart(raw); err != nil {
+		return fmt.Errorf("chart: %w", err)
+	}
+	var c PanelChartData
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return fmt.Errorf("chart: %w", err)
+	}
+	if n := len(c.Series); n < 1 || n > MaxUIChartPoints {
+		return fmt.Errorf("chart: %d points in \"series\", want at least 1 and at most %d", n, MaxUIChartPoints)
+	}
+	return nil
 }
 
 // uiKids lists the ids a component points at, in order.
