@@ -286,6 +286,7 @@ input.check { width: 1.4rem; min-height: 1.4rem; }
 }
 
 /* Keyboard shortcuts: hints (desktop only), chord indicator, active message, ? overlay. */
+:root[data-key-hints="off"] .key-hint, :root[data-key-hints="off"] button.option .key { display: none; }
 .key-hint { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .key-hint {

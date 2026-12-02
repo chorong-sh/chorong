@@ -61,6 +61,23 @@ function setAutoArchive(on) {
   if (on && started) autoArchiver.sweep(store.state.items ?? []);
 }
 
+// Shortcut hints: shown unless turned off, per browser. The shortcuts work
+// either way.
+const KEY_HINTS_DEFAULT = true;
+function getKeyHints() {
+  try { const v = localStorage.getItem('keyHints'); if (v === 'on' || v === 'off') return v === 'on'; } catch { /* private mode */ }
+  return KEY_HINTS_DEFAULT;
+}
+function setKeyHints(on) {
+  try { localStorage.setItem('keyHints', on ? 'on' : 'off'); } catch { /* private mode */ }
+  applyKeyHints(on);
+}
+function applyKeyHints(on) {
+  if (on) document.documentElement.removeAttribute('data-key-hints');
+  else document.documentElement.setAttribute('data-key-hints', 'off');
+}
+applyKeyHints(getKeyHints());
+
 let connState = 'offline';
 const store = createStore();
 let started = false;
@@ -169,7 +186,7 @@ const contactsView = createContactsView({
 });
 const asksView = createAsksView({ root: $('main'), toast });
 const settingsView = createSettingsView({
-  root: $('main'), toast, themes: THEMES, getTheme, setTheme,
+  root: $('main'), toast, themes: THEMES, getTheme, setTheme, getKeyHints, setKeyHints,
   autoArchive: { get: getAutoArchive, set: setAutoArchive },
   connection: () => connState,
   signOut: async () => { try { await api.logout(); } catch { /* ignore */ } showLogin(); },

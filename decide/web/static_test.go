@@ -305,3 +305,13 @@ func TestChromeIsReadyForAnIOSHomeScreenApp(t *testing.T) {
 		}
 	}
 }
+
+// Turning shortcut hints off in Settings hides every hint chip and the key
+// on answer options; the shortcuts keep working.
+func TestKeyHintsCanBeHidden(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	want := ":root[data-key-hints=\"off\"] .key-hint, :root[data-key-hints=\"off\"] button.option .key { display: none; }"
+	if !strings.Contains(css, want) {
+		t.Errorf("styles.css is missing %q", want)
+	}
+}
