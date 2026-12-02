@@ -48,6 +48,8 @@ go_library(
         "static/layout_view.js",
         "static/manifest.webmanifest",
         "static/more_menu.js",
+        "static/palette_model.js",
+        "static/palette_view.js",
         "static/push_model.js",
         "static/sections_model.js",
         "static/sections_view.js",

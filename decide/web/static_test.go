@@ -48,6 +48,8 @@ func TestStaticAssets(t *testing.T) {
 		{"/static/layout_model.js", "text/javascript"},
 		{"/static/layout_view.js", "text/javascript"},
 		{"/static/more_menu.js", "text/javascript"},
+		{"/static/palette_model.js", "text/javascript"},
+		{"/static/palette_view.js", "text/javascript"},
 		{"/static/auto_archive.js", "text/javascript"},
 		{"/static/styles.css", "text/css"},
 		{"/static/icons/icon.svg", "image/svg+xml"},

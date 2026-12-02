@@ -14,7 +14,10 @@ import { createAsksView } from './asks_view.js';
 import { createSectionsView } from './sections_view.js';
 import { createLayout } from './layout_view.js';
 import { openAskCount } from './asks_model.js';
-import { unreadCount, selectFolder } from './inbox_model.js';
+import { unreadCount, selectFolder, FOLDERS } from './inbox_model.js';
+import { buildCommands, isPaletteKey } from './palette_model.js';
+import { openPalette } from './palette_view.js';
+import { channelList } from './sections_model.js';
 import { createKeymap, isTextField } from './keymap.js';
 import { createAutoArchiver } from './auto_archive.js';
 import { toggleHelp, isHelpOpen, closeHelp } from './help_sheet.js';
@@ -386,6 +389,41 @@ function dispatchAction(action, target) {
   default:
   }
 }
+
+// The Cmd+K / Ctrl+K palette reaches tabs, folders, views, channels and the
+// open thread's actions, from anywhere, even while typing.
+function paletteCommands() {
+  const state = store.state;
+  const it = route.name === 'item' ? state.items.find((x) => x.id === route.arg) : null;
+  return buildCommands({
+    tabs: inboxView.tabs(), folders: FOLDERS, channels: channelList(state.items).map((c) => c.name), asks: state.asksEnabled, hint,
+    item: it && { id: it.id, open: it.state === 'open', options: it.kind === 'relay' ? it.options : [] },
+  });
+}
+function runCommand(c) {
+  const [kind, arg] = [c.id.slice(0, c.id.indexOf(':')), c.id.slice(c.id.indexOf(':') + 1)];
+  switch (kind) {
+  case 'answer': threadView.answerOption(c.index); break;
+  case 'item':
+    if (arg === 'archive') threadView.archive();
+    else if (arg === 'snooze') threadView.snooze();
+    else if (arg === 'flag') threadView.flag();
+    else threadView.focusReply();
+    break;
+  case 'tab': inboxView.setAgent(''); inboxView.setTab(arg); location.hash = '#/inbox'; break;
+  case 'folder': location.hash = arg === 'inbox' ? '#/inbox' : '#/folder/' + arg; break;
+  case 'view': location.hash = '#/' + arg; break;
+  case 'channel': inboxView.setAgent(arg); location.hash = '#/inbox'; render(); break;
+  default:
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (!started || !isPaletteKey(e) || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  keymap?.clearChord();
+  openPalette({ commands: paletteCommands(), run: runCommand });
+});
 
 document.addEventListener('keydown', (e) => {
   if (!started || !keymap) return;

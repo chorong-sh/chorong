@@ -33,6 +33,7 @@ export function createInboxView({ root, toast, hint = () => '', triage = () => f
   // The triage tab's row ids now and before the last change, for nextAfter.
   let order = [];
   let prevOrder = [];
+  let tabs = [];
 
   // Header is built once so typing in search keeps focus across updates.
   const search = el('input', { type: 'search', id: 'search', placeholder: 'Search', 'aria-label': 'Search items', autocomplete: 'off' });
@@ -250,6 +251,7 @@ export function createInboxView({ root, toast, hint = () => '', triage = () => f
     const focusKey = root.contains(focused) ? focused.dataset.k : null;
 
     const tv = tri && folder === 'inbox' ? triageView(state.items, { tab: filter.tab, query: filter.query, agent: filter.agent }) : null;
+    tabs = tv?.tabs ?? [];
     if (tv) {
       filter.tab = tv.tab;
       const ids = tv.rows.map((it) => it.id);
@@ -394,5 +396,8 @@ export function createInboxView({ root, toast, hint = () => '', triage = () => f
     clearFilters,
     // nextAfter is the triage row to open after acting on id, or null.
     nextAfter(id) { return nextRow(order, prevOrder, id); },
+    // tabs are the triage tabs with counts as last shown ([] outside triage).
+    tabs() { return tabs; },
+    setTab(id) { filter.tab = id; render(); },
   };
 }

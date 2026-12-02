@@ -648,3 +648,14 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 @media (prefers-reduced-transparency: reduce) {
   [data-air] .nav .channels, [data-air] .msg.mine:not(.pending-answer) { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* Cmd+K / Ctrl+K command palette. */
+dialog.sheet.palette { width: min(36rem, 92vw); margin: 12vh auto auto; padding: .5rem; border-radius: 14px; }
+.palette-input { min-height: 44px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; font-size: 1rem; }
+.palette-input:focus { outline: none; }
+.palette-list { list-style: none; margin: .35rem 0 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.palette-item { display: flex; align-items: center; gap: .75rem; min-height: 38px; padding: 0 .75rem; border-radius: 8px; cursor: pointer; font-size: .875rem; }
+.palette-item[aria-selected="true"] { background: var(--surface); }
+.palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-group { font-size: .75rem; color: var(--muted); }
+.palette-empty { padding: .75rem; font-size: .875rem; }
