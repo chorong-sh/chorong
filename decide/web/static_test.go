@@ -217,7 +217,7 @@ func TestReplyBoxSitsOnThePaneBottom(t *testing.T) {
 		"  .detail:has(.reply) { padding-bottom: 0; }",
 		".reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem;",
 		"  .reply { bottom: 0; padding-bottom: 1rem; }",
-		`  [data-skin="air"] .reply { border-radius: 0 0 21px 21px; }`,
+		`  [data-skin="air"] .reply { border-radius: 0 0 calc(var(--pane-radius, 22px) - 1px) calc(var(--pane-radius, 22px) - 1px); }`,
 		".reply-text:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }",
 	} {
 		if !strings.Contains(css, want) {
