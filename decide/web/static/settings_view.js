@@ -19,7 +19,7 @@ const env = () => ({
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-export function createSettingsView({ root, toast, themes, getTheme, setTheme, connection, signOut }) {
+export function createSettingsView({ root, toast, themes, getTheme, setTheme, skins = [], getSkin, setSkin, connection, signOut }) {
   let active = false;
   let authRequired = false;
   const push = { support: null, reg: null, sub: null, view: null, hubOn: true, form: formFromSub(null), msg: '', busy: false, loaded: false };
@@ -148,15 +148,20 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, co
   }
 
   function build() {
-    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Theme' });
-    const draw = () => seg.replaceChildren(...themes.map((t) => btn(t[0].toUpperCase() + t.slice(1),
-      () => { setTheme(t); draw(); }, '', { 'aria-pressed': String(t === getTheme()) })));
-    draw();
+    const segment = (label, values, get, set) => {
+      const seg = el('div', { class: 'seg', role: 'group', 'aria-label': label });
+      const draw = () => seg.replaceChildren(...values.map((v) => btn(v[0].toUpperCase() + v.slice(1),
+        () => { set(v); draw(); }, '', { 'aria-pressed': String(v === get()) })));
+      draw();
+      return [el('p', { class: 'muted seg-label', text: label }), seg];
+    };
+    const seg = segment('Theme', themes, getTheme, setTheme);
+    const style = skins.length ? segment('Style', skins, getSkin, setSkin) : [];
     pushBox = el('section', { 'aria-label': 'Notifications' });
     connNode = el('p', { role: 'status' });
     const session = el('section', { 'aria-label': 'Session' }, el('h3', { text: 'Session' }), connNode);
     if (authRequired) session.append(el('p', {}, btn('Sign out', signOut)));
-    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), seg, pushBox, session);
+    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), ...seg, ...style, pushBox, session);
     drawPush();
   }
 

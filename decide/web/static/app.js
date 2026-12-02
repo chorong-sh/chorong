@@ -42,6 +42,22 @@ function applyTheme(t) {
 }
 applyTheme(getTheme());
 
+// Style: classic | glass, persisted per browser. Independent of the theme.
+const SKINS = ['classic', 'glass'];
+function getSkin() {
+  try { const s = localStorage.getItem('skin'); if (SKINS.includes(s)) return s; } catch { /* private mode */ }
+  return 'classic';
+}
+function setSkin(s) {
+  try { localStorage.setItem('skin', s); } catch { /* private mode */ }
+  applySkin(s);
+}
+function applySkin(s) {
+  if (s === 'classic') document.documentElement.removeAttribute('data-skin');
+  else document.documentElement.setAttribute('data-skin', s);
+}
+applySkin(getSkin());
+
 let connState = 'offline';
 const store = createStore();
 let started = false;
@@ -136,7 +152,7 @@ const contactsView = createContactsView({
 });
 const asksView = createAsksView({ root: $('main'), toast });
 const settingsView = createSettingsView({
-  root: $('main'), toast, themes: THEMES, getTheme, setTheme,
+  root: $('main'), toast, themes: THEMES, getTheme, setTheme, skins: SKINS, getSkin, setSkin,
   connection: () => connState,
   signOut: async () => { try { await api.logout(); } catch { /* ignore */ } showLogin(); },
 });
