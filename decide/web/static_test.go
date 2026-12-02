@@ -225,3 +225,24 @@ func TestReplyBoxSitsOnThePaneBottom(t *testing.T) {
 		}
 	}
 }
+
+// The installed app's title bar follows the page background in both OS
+// schemes instead of a fixed blue.
+func TestThemeColorFollowsThePage(t *testing.T) {
+	h := tokenHandler(t)
+	page := do(h, req{method: "GET", path: "/"}).Body.String()
+	for _, want := range []string{
+		`<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">`,
+		`<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1117">`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html is missing %q", want)
+		}
+	}
+	manifest := do(h, req{method: "GET", path: "/manifest.webmanifest"}).Body.String()
+	for _, s := range []string{page, manifest} {
+		if strings.Contains(s, "#1f6feb") {
+			t.Error("the blue theme color is still set")
+		}
+	}
+}
