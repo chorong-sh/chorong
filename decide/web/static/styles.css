@@ -285,7 +285,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .ask-links { display: flex; flex-wrap: wrap; gap: .5rem; font-size: .85rem; }
 .seg-label { margin: .5rem 0 .25rem; font-size: .85rem; }
 
-/* Glass style (Settings > Style): grayscale frosted panes and macOS-like controls.
+/* Glass style (Settings > Style): grayscale frosted panes and glass controls.
    Opt-in through data-skin="glass"; it reuses the tokens above where it can. */
 :root[data-skin="glass"] {
   --bg: #f4f4f5; --surface: rgba(255, 255, 255, .78); --text: #18181a; --muted: #6b6b70;
@@ -294,8 +294,8 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   --c-A: #7c5cd6; --c-D: #3d6fd9; --c-Q: #b7861a; --c-T: #2f8f57; --c-R: #c4622d; --c-I: #2b8a9e; --c-N: #8a8a90;
   --glass: rgba(255, 255, 255, .58); --glass-edge: rgba(255, 255, 255, .75);
   --pane-shadow: 0 10px 30px rgba(0, 0, 0, .12), inset 0 1px 0 rgba(255, 255, 255, .7);
-  --btn-bg: #ffffff; --btn-edge: rgba(0, 0, 0, .12); --btn-sheen: rgba(255, 255, 255, .65);
-  --btn-shadow: 0 .5px 1.5px rgba(0, 0, 0, .16); --btn-active: #e8e8ea; --primary-bg: linear-gradient(#7d7d82, #6c6c71);
+  --btn-bg: rgba(255, 255, 255, .5); --btn-edge: rgba(255, 255, 255, .9); --btn-sheen: rgba(255, 255, 255, .65);
+  --btn-shadow: none; --btn-active: rgba(255, 255, 255, .85); --primary-bg: rgba(28, 28, 32, .72);
   --well: rgba(242, 242, 244, .85);
   --primary-top: #4a4a50; --primary-edge: rgba(0, 0, 0, .6);
   --bg-1: #e9e9ec; --bg-2: #f7f7f8; --bg-3: #d9d9dd;
@@ -308,8 +308,8 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
     --c-A: #a58bf0; --c-D: #7aa2f7; --c-Q: #e0b354; --c-T: #6cc890; --c-R: #ef9a62; --c-I: #6cc4d6; --c-N: #8a8a90;
     --glass: rgba(30, 30, 33, .55); --glass-edge: rgba(255, 255, 255, .10);
     --pane-shadow: 0 12px 34px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
-    --btn-bg: rgba(255, 255, 255, .13); --btn-edge: rgba(255, 255, 255, .05); --btn-sheen: rgba(255, 255, 255, .10);
-    --btn-shadow: inset 0 .5px 0 rgba(255, 255, 255, .14), 0 1px 1.5px rgba(0, 0, 0, .35); --btn-active: rgba(255, 255, 255, .2); --primary-bg: linear-gradient(#8c8c91, #77777c);
+    --btn-bg: rgba(255, 255, 255, .07); --btn-edge: rgba(255, 255, 255, .16); --btn-sheen: rgba(255, 255, 255, .10);
+    --btn-shadow: none; --btn-active: rgba(255, 255, 255, .18); --primary-bg: rgba(236, 236, 240, .82);
     --well: rgba(12, 12, 14, .6);
     --primary-top: #ffffff; --primary-edge: rgba(255, 255, 255, .5);
     --bg-1: #1c1c1f; --bg-2: #2e2e33; --bg-3: #121214;
@@ -322,8 +322,8 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   --c-A: #a58bf0; --c-D: #7aa2f7; --c-Q: #e0b354; --c-T: #6cc890; --c-R: #ef9a62; --c-I: #6cc4d6; --c-N: #8a8a90;
   --glass: rgba(30, 30, 33, .55); --glass-edge: rgba(255, 255, 255, .10);
   --pane-shadow: 0 12px 34px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
-  --btn-bg: rgba(255, 255, 255, .13); --btn-edge: rgba(255, 255, 255, .05); --btn-sheen: rgba(255, 255, 255, .10);
-    --btn-shadow: inset 0 .5px 0 rgba(255, 255, 255, .14), 0 1px 1.5px rgba(0, 0, 0, .35); --btn-active: rgba(255, 255, 255, .2); --primary-bg: linear-gradient(#8c8c91, #77777c);
+  --btn-bg: rgba(255, 255, 255, .07); --btn-edge: rgba(255, 255, 255, .16); --btn-sheen: rgba(255, 255, 255, .10);
+    --btn-shadow: none; --btn-active: rgba(255, 255, 255, .18); --primary-bg: rgba(236, 236, 240, .82);
   --well: rgba(12, 12, 14, .6);
   --primary-top: #ffffff; --primary-edge: rgba(255, 255, 255, .5);
   --bg-1: #1c1c1f; --bg-2: #2e2e33; --bg-3: #121214;
@@ -362,16 +362,16 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 1px 3px rgba(0, 0, 0, .35);
 }
 
-/* macOS-like controls: flat fills, hairline edges, a graphite default button. */
+/* Glass controls: translucent frosted fills and hairline edges, no depth. */
 [data-skin="glass"] button {
-  border-color: var(--btn-edge); border-radius: 7px; background: var(--btn-bg); box-shadow: var(--btn-shadow);
+  border-color: var(--btn-edge); border-radius: 8px; background: var(--btn-bg); box-shadow: none;
+  -webkit-backdrop-filter: blur(12px) saturate(150%); backdrop-filter: blur(12px) saturate(150%);
 }
 [data-skin="glass"] button:active:not(:disabled) { background: var(--btn-active); }
 [data-skin="glass"] button[type="submit"], [data-skin="glass"] button.primary,
 [data-skin="glass"] .chip[aria-pressed="true"], [data-skin="glass"] .seg button[aria-pressed="true"],
 [data-skin="glass"] .rec-row[aria-pressed="true"] {
-  color: #fff; border-color: rgba(0, 0, 0, .15); background: var(--primary-bg);
-  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .25), 0 .5px 1.5px rgba(0, 0, 0, .25);
+  color: var(--accent-text); border-color: transparent; background: var(--primary-bg); box-shadow: none;
 }
 [data-skin="glass"] button[type="submit"]:active:not(:disabled), [data-skin="glass"] button.primary:active:not(:disabled) { filter: brightness(.92); }
 @media (hover: hover) and (pointer: fine) {
