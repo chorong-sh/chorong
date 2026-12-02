@@ -112,12 +112,13 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .act { min-height: 44px; padding: 0 .6rem; font-size: .8rem; }
 .row-more { min-width: 44px; padding: 0; font-size: 1.1rem; line-height: 1; }
 .row-menu { position: fixed; inset: auto; margin: 0; padding: .3rem; min-width: 10rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
-.row-menu:popover-open { display: grid; gap: .2rem; }
+.row-menu:popover-open { display: grid; gap: .2rem; pointer-events: auto; }
 .row-menu .act { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; text-align: left; border: 0; background: transparent; }
 .row-menu .act:hover, .row-menu .act:focus-visible { background: var(--surface); }
 @media (hover: hover) and (pointer: fine) {
   .row-actions { position: absolute; top: 0; right: 0; bottom: 0; padding-left: 2rem; background: linear-gradient(to right, transparent, var(--bg) 2rem); opacity: 0; pointer-events: none; }
-  .row-wrap:hover .row-actions, .row-wrap:focus-within .row-actions { opacity: 1; pointer-events: auto; }
+  .row-wrap:hover .row-actions, .row-wrap:focus-within .row-actions,
+  .row-actions:has(.row-menu:popover-open) { opacity: 1; pointer-events: auto; }
   .row-more { min-width: 32px; min-height: 32px; }
   .row-menu .act { min-height: 32px; }
 }
@@ -385,6 +386,12 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 [data-skin="glass"] button.danger { color: var(--text); }
 [data-skin="glass"] .chip { border-radius: 999px; }
 [data-skin="glass"] .contact-main, [data-skin="glass"] .contact .star { background: transparent; box-shadow: none; }
+[data-skin="glass"] .row-menu {
+  border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
+}
+[data-skin="glass"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="glass"] .row-menu .act:hover, [data-skin="glass"] .row-menu .act:focus-visible { background: var(--btn-bg); box-shadow: var(--btn-shadow); }
 
 /* Fields. */
 [data-skin="glass"] input, [data-skin="glass"] textarea, [data-skin="glass"] select {
