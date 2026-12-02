@@ -167,7 +167,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     el('span', { class: 'row-bottom' }, el('span', { class: 'q', text: snippet(it) }), ...pills));
     const li = el('li', { class: 'row-wrap', 'data-id': it.id });
     li.append(link);
-    // Row actions live in one menu behind a ⋯ button, so they never take
+    // Row actions live in one menu behind a ⋮ button, so they never take
     // row width. Sheets they open return focus to that button.
     const moreKey = `${it.id}:More`;
     const menuId = 'row-menu-' + it.id;
@@ -189,7 +189,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const more = el('button', {
       type: 'button', class: 'act row-more', 'aria-label': `More actions ${it.id}`, 'aria-haspopup': 'menu',
       popovertarget: menuId, 'data-k': moreKey,
-    }, '⋯');
+    }, '⋮');
     menu.addEventListener('toggle', (e) => {
       if (e.newState !== 'open') return;
       const r = more.getBoundingClientRect();
