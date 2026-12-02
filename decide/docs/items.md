@@ -65,6 +65,58 @@ written"), while the author's own question, reply, or note text around it
 is still checked. In `--json`, verbatim text is in `messages[].verbatim`
 (and the item's `verbatim`), not in `text`.
 
+### Rich bodies (A2UI)
+
+`ask` and `reply` take `--ui-file <path>`: an optional rich body in the
+[A2UI](https://a2ui.org/specification/v1.0-a2ui/) v1.0 component format,
+which decide web renders in place of the text. The question or reply text
+is still required and shape checked; it is the fallback every other client
+(TUI, push, `--json` readers) shows, and the web shows it too when it
+cannot render the body.
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["title", "card", "steps"]},
+  {"id": "title", "component": "Text", "text": "Disk alert on node-7"},
+  {"id": "card", "component": "Card", "child": "row"},
+  {"id": "row", "component": "Row", "children": ["k", "v"], "justify": "spaceBetween"},
+  {"id": "k", "component": "Text", "text": "Usage", "variant": "caption"},
+  {"id": "v", "component": "Text", "text": "91%"},
+  {"id": "steps", "component": "List", "children": ["s1", "s2"]},
+  {"id": "s1", "component": "Text", "text": "Rotate logs"},
+  {"id": "s2", "component": "Text", "text": "Re-run compaction"}
+]}
+```
+
+```sh
+decide ask --ui-file disk.json "Clean up node-7?"
+```
+
+The body is a flat list; children are referenced by id, and one component
+has id `root`. Only this subset of the basic catalog is accepted:
+
+| Component | Properties decide reads |
+| --------- | ----------------------- |
+| `Text`    | `text` (required), `variant` `body` or `caption` |
+| `Column`, `Row` | `children` (a list of ids), `justify`, `align` |
+| `List`    | `children`, `direction` `vertical` or `horizontal` |
+| `Card`    | `child` (one id) |
+| `Divider` | `axis` `horizontal` or `vertical` |
+| `Image`   | `url` (absolute http or https), `description` |
+
+Values are literals: data bindings (an object in place of a value) and child templates
+are refused, since an item has no data model. Every component must be
+reachable from `root` exactly once. A body is at most 32 KiB, 200
+components and 8 levels deep. Anything else (an unknown component such as
+`Button`, a bad enum, a `javascript:` URL) exits 2 with what was expected
+and what was found, and nothing is stored. Answer options stay decide's
+own (`--option`), not A2UI buttons.
+
+The web never loads a body's image: an `Image` shows as a link with its
+description, so a body cannot make the page fetch a third-party URL. Text
+is plain text with http(s) URLs as links; it is never parsed as HTML or
+Markdown. In `--json` the body is in the item's `ui` and `messages[].ui`.
+
 ## Item classes
 
 `decide ask` takes `--class <name|prefix>`. A single shared counter

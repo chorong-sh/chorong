@@ -63,6 +63,8 @@ go_library(
         "static/text_view.js",
         "static/thread_model.js",
         "static/thread_view.js",
+        "static/ui_model.js",
+        "static/ui_view.js",
     ],
     importpath = "github.com/chorong-sh/chorong/decide/web",
     visibility = ["//visibility:public"],

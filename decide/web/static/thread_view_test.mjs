@@ -103,3 +103,18 @@ test('agent message actions sit behind a ⋮ menu, not in the message head', asy
     'no message action may show outside the menu');
   assert.equal(find(root, (n) => label(n) === 'More actions for message 2').length, 0, 'my own messages get no menu');
 });
+
+test('a message with a rich body shows it, and a bad body falls back to the text', async () => {
+  const now = new Date().toISOString();
+  const good = { components: [{ id: 'root', component: 'Text', text: 'Rich hello', variant: 'caption' }] };
+  const bad = { components: [{ id: 'root', component: 'Button', child: 'x' }] };
+  const root = await renderThread({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'Plain hello', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Plain hello', ui: good }, { author: 'ada', time: now, text: 'Plain fallback', ui: bad }] });
+  const [first, second] = find(root, (n) => (n.attrs.class ?? '').split(' ').includes('msg'));
+  const cls = (n, c) => find(n, (x) => (x.attrs.class ?? '').split(' ').includes(c));
+  assert.equal(cls(first, 'ui-body').length, 1);
+  assert.match(first.allText(), /Rich hello/);
+  assert.doesNotMatch(first.allText(), /Plain hello/, 'the rich body replaces the text');
+  assert.equal(cls(second, 'ui-body').length, 0);
+  assert.match(second.allText(), /Plain fallback/);
+});

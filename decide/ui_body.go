@@ -1,0 +1,257 @@
+package decide
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+// A rich body is an optional A2UI (a2ui.org, v1.0 basic catalog) component
+// list on an item or message: {"components": [{"id", "component", ...}]},
+// flat, children referenced by id, one component with id "root". The
+// question or message text stays the plain fallback every client shows.
+// Values are literals only: decide has no data model to bind to.
+const (
+	MaxUIBytes      = 32 << 10
+	MaxUIComponents = 200
+	MaxUIDepth      = 8
+)
+
+// UIComponents lists the components a body may use, in the order errors
+// name them.
+var UIComponents = []string{"Text", "Column", "Row", "List", "Card", "Divider", "Image"}
+
+var (
+	uiTextVariants   = []string{"body", "caption"}
+	uiListDirections = []string{"vertical", "horizontal"}
+	uiDividerAxes    = []string{"horizontal", "vertical"}
+)
+
+// uiNode is one component with the properties decide reads. Other
+// properties (justify, align, @accessibility, ...) are kept but not checked.
+type uiNode struct {
+	ID        *string         `json:"id"`
+	Component *string         `json:"component"`
+	Text      json.RawMessage `json:"text"`
+	Variant   json.RawMessage `json:"variant"`
+	Children  json.RawMessage `json:"children"`
+	Child     json.RawMessage `json:"child"`
+	Direction json.RawMessage `json:"direction"`
+	Axis      json.RawMessage `json:"axis"`
+	URL       json.RawMessage `json:"url"`
+}
+
+// ValidateUI checks a rich body. Empty means no body. Errors say what was
+// expected and what was found.
+func ValidateUI(raw json.RawMessage) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	if err := validateUI(raw); err != nil {
+		return fmt.Errorf("decide ui: %w", err)
+	}
+	return nil
+}
+
+func validateUI(raw json.RawMessage) error {
+	if len(raw) > MaxUIBytes {
+		return fmt.Errorf("body is %d bytes, want at most %d bytes", len(raw), MaxUIBytes)
+	}
+	if !json.Valid(raw) {
+		return fmt.Errorf("body is not valid JSON")
+	}
+	var body struct {
+		Components *[]json.RawMessage `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || bytes.TrimSpace(raw)[0] != '{' {
+		return fmt.Errorf(`want an object {"components": [...]}, found %s`, jsonKind(raw))
+	}
+	if body.Components == nil {
+		return fmt.Errorf(`missing "components": want {"components": [{"id": "root", ...}]}`)
+	}
+	comps := *body.Components
+	if len(comps) > MaxUIComponents {
+		return fmt.Errorf("%d components, want at most %d components", len(comps), MaxUIComponents)
+	}
+	nodes := map[string]uiNode{}
+	order := []string{}
+	for i, c := range comps {
+		var n uiNode
+		if err := json.Unmarshal(c, &n); err != nil {
+			return fmt.Errorf("components[%d]: want an object, found %s", i, jsonKind(c))
+		}
+		if n.ID == nil || *n.ID == "" {
+			return fmt.Errorf(`components[%d]: missing "id" (a non-empty string)`, i)
+		}
+		where := fmt.Sprintf("components[%d] (id %q)", i, *n.ID)
+		if _, dup := nodes[*n.ID]; dup {
+			return fmt.Errorf("%s: duplicate id %q", where, *n.ID)
+		}
+		if err := checkUINode(n); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		nodes[*n.ID] = n
+		order = append(order, *n.ID)
+	}
+	if _, ok := nodes["root"]; !ok {
+		return fmt.Errorf(`no component with id "root"; want one as the top of the body`)
+	}
+	parent := map[string]string{}
+	seen := map[string]bool{"root": true}
+	var walk func(id string, depth int) error
+	walk = func(id string, depth int) error {
+		if depth > MaxUIDepth {
+			return fmt.Errorf("nesting depth exceeds %d at %q", MaxUIDepth, id)
+		}
+		for _, kid := range uiKids(nodes[id]) {
+			if _, ok := nodes[kid]; !ok {
+				return fmt.Errorf("component %q refers to child %q, which does not exist", id, kid)
+			}
+			if kid == "root" {
+				return fmt.Errorf("component %q lists %q as a child: the children form a loop", id, "root")
+			}
+			if p, ok := parent[kid]; ok {
+				return fmt.Errorf("component %q has more than one parent (%q and %q)", kid, p, id)
+			}
+			parent[kid] = id
+			seen[kid] = true
+			if err := walk(kid, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk("root", 1); err != nil {
+		return err
+	}
+	for _, id := range order {
+		if !seen[id] {
+			return fmt.Errorf("component %q is not reachable from %q", id, "root")
+		}
+	}
+	return nil
+}
+
+func checkUINode(n uiNode) error {
+	if n.Component == nil {
+		return fmt.Errorf(`missing "component"; want one of %s`, strings.Join(UIComponents, ", "))
+	}
+	switch *n.Component {
+	case "Text":
+		if _, err := uiString(n.Text, "text", true); err != nil {
+			return err
+		}
+		return uiEnum(n.Variant, "variant", uiTextVariants)
+	case "Column", "Row":
+		_, err := uiIDs(n.Children)
+		return err
+	case "List":
+		if _, err := uiIDs(n.Children); err != nil {
+			return err
+		}
+		return uiEnum(n.Direction, "direction", uiListDirections)
+	case "Card":
+		_, err := uiString(n.Child, "child", true)
+		return err
+	case "Divider":
+		return uiEnum(n.Axis, "axis", uiDividerAxes)
+	case "Image":
+		u, err := uiString(n.URL, "url", true)
+		if err != nil {
+			return err
+		}
+		if !httpURL(u) {
+			return fmt.Errorf(`"url" must be an absolute http(s) URL, found %q`, u)
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown component %q; want one of %s", *n.Component, strings.Join(UIComponents, ", "))
+}
+
+// uiKids lists the ids a component points at, in order.
+func uiKids(n uiNode) []string {
+	if *n.Component == "Card" {
+		s, _ := uiString(n.Child, "child", true)
+		return []string{s}
+	}
+	ids, _ := uiIDs(n.Children)
+	return ids
+}
+
+func uiString(raw json.RawMessage, field string, required bool) (string, error) {
+	if len(raw) == 0 {
+		if required {
+			return "", fmt.Errorf("missing %q (a string)", field)
+		}
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", fmt.Errorf("%q must be a literal string, found %s (data bindings are not supported)", field, jsonKind(raw))
+	}
+	return s, nil
+}
+
+func uiIDs(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var ids []string
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		return nil, fmt.Errorf(`"children" must be a list of component ids, found %s (templates are not supported)`, jsonKind(raw))
+	}
+	return ids, nil
+}
+
+func uiEnum(raw json.RawMessage, field string, allowed []string) error {
+	s, err := uiString(raw, field, false)
+	if err != nil || s == "" {
+		return err
+	}
+	for _, a := range allowed {
+		if s == a {
+			return nil
+		}
+	}
+	return fmt.Errorf("%q is %q, want one of %s", field, s, strings.Join(allowed, ", "))
+}
+
+func httpURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// jsonKind names a JSON value's type for error messages.
+func jsonKind(raw json.RawMessage) string {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 {
+		return "nothing"
+	}
+	switch t[0] {
+	case '{':
+		return "an object"
+	case '[':
+		return "a list"
+	case '"':
+		return "a string"
+	case 't', 'f':
+		return "a boolean"
+	case 'n':
+		return "null"
+	}
+	return "a number"
+}
+
+// compactUI stores a body without insignificant whitespace.
+func compactUI(raw json.RawMessage) json.RawMessage {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return raw
+	}
+	return b.Bytes()
+}
