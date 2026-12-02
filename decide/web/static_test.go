@@ -219,3 +219,31 @@ func TestGlassSkinIsScopedAndThemed(t *testing.T) {
 		t.Error("app.js does not offer the classic and glass styles")
 	}
 }
+
+// A floating compose button sits on top of the reply box's right end on
+// desktop, so compose lives in the top bar instead.
+func TestComposeIsInTheTopBar(t *testing.T) {
+	body := do(tokenHandler(t), req{method: "GET", path: "/"}).Body.String()
+	head := body[strings.Index(body, `<header class="topbar">`):strings.Index(body, "</header>")]
+	if !strings.Contains(head, `<a class="icon-btn" href="#/compose" aria-label="Compose">+</a>`) {
+		t.Errorf("top bar has no compose link:\n%s", head)
+	}
+	if strings.Contains(body, `class="fab"`) {
+		t.Error("index.html still has the floating compose button")
+	}
+}
+
+// The pane's bottom padding below a sticky reply box lets messages scroll
+// through underneath it, so the box looks cut off: the reply box sits on the
+// pane's bottom edge and carries that padding itself.
+func TestReplyBoxSitsOnThePaneBottom(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"  .detail:has(.reply) { padding-bottom: 0; }",
+		"  .reply { bottom: 0; padding-bottom: .75rem; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
