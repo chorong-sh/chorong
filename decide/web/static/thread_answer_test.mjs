@@ -66,6 +66,7 @@ async function openThread(item) {
   const calls = [];
   globalThis.document = {
     createElement: (tag) => new FakeEl(tag),
+    createElementNS: (ns, tag) => new FakeEl(tag),
     createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
     addEventListener: () => {},
     activeElement: null,
@@ -92,22 +93,33 @@ const ask = () => ({ id: 'D-1', kind: 'relay', state: 'open', class: 'decision',
   options: [{ key: 'q', label: 'Queue it', recommended: true }, { key: 'h', label: 'Hold' }] });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-test('options dock above the composer as chips, not as rows over the question', async () => {
+test('options show as a pending answer bubble at the end of the thread', async () => {
   const t = await openThread(ask());
   try {
     const [form] = t.root.querySelectorAll('form.reply');
-    const [body] = t.root.querySelectorAll('div.thread-body');
-    assert.equal(body.querySelectorAll('button.option').length, 0, 'no options above the question');
+    assert.equal(form.querySelectorAll('button.option').length, 0, 'no options in the composer');
     assert.equal(t.root.querySelectorAll('button.note-btn').length, 0, 'no per-option note buttons');
-    const chips = form.querySelectorAll('button.option');
-    assert.deepEqual(chips.map((b) => b.attrs['aria-label']), ['q: Queue it (recommended)', 'h: Hold']);
-    assert.ok(chips[0].className.split(' ').includes('primary'), 'the recommended chip is primary');
-    assert.ok(!chips[1].className.split(' ').includes('primary'));
-    assert.match(form.allText(), /Type a note first to attach it/);
+    const [list] = t.root.querySelectorAll('ol.messages');
+    const last = list.children.at(-1);
+    assert.ok(last.className.split(' ').includes('mine') && last.className.split(' ').includes('pending-answer'),
+      'the last message is my pending answer');
+    assert.match(last.allText(), /Your answer/);
+    const rows = last.querySelectorAll('button.option');
+    assert.deepEqual(rows.map((b) => b.attrs['aria-label']), ['Answer q: Queue it (recommended)', 'Answer h: Hold']);
+    assert.match(rows[0].allText(), /Recommended/);
+    assert.doesNotMatch(rows[1].allText(), /Recommended/);
   } finally { t.restore(); }
 });
 
-test('a chip answers at once with an empty composer', async () => {
+test('an answered question shows no pending answer', async () => {
+  const t = await openThread({ ...ask(), state: 'answered', answer: { key: 'q', label: 'Queue it' } });
+  try {
+    assert.equal(t.root.querySelectorAll('li.pending-answer').length, 0);
+    assert.equal(t.root.querySelectorAll('button.option').length, 0);
+  } finally { t.restore(); }
+});
+
+test('a row answers at once with an empty composer', async () => {
   const t = await openThread(ask());
   try {
     t.root.querySelectorAll('button.option')[1].click();
@@ -119,7 +131,7 @@ test('a chip answers at once with an empty composer', async () => {
   } finally { t.restore(); }
 });
 
-test('a chip sends the composer text as the answer note', async () => {
+test('a row sends the composer text as the answer note', async () => {
   const t = await openThread(ask());
   try {
     t.root.querySelectorAll('textarea.reply-text')[0].value = 'after CI is green';
@@ -132,7 +144,7 @@ test('a chip sends the composer text as the answer note', async () => {
   } finally { t.restore(); }
 });
 
-test('option keys still answer through the docked chips', async () => {
+test('option keys still answer through the rows', async () => {
   const t = await openThread(ask());
   try {
     t.view.answerOption(2);
