@@ -41,6 +41,7 @@ go_library(
         "static/index.html",
         "static/keymap.js",
         "static/manifest.webmanifest",
+        "static/more_menu.js",
         "static/push_model.js",
         "static/settings_view.js",
         "static/sheet.js",

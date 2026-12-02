@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.attrs = {};
+    this.dataset = {};
+    this.className = '';
+    this.textContent = '';
+    this.value = '';
+    this.hidden = false;
+    this.style = {};
+    this.scrollHeight = 40;
+    const self = this;
+    this.classList = {
+      toggle(c, on) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c);
+        self.className = [...set].join(' ');
+      },
+    };
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k === 'class') this.className = String(v);
+  }
+  addEventListener() {}
+  focus() {}
+  scrollIntoView() {}
+  contains(node) { return node === this || this.children.some((c) => c.contains?.(node)); }
+  get childNodes() { return this.children; }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n === '' || n == null) continue;
+      this.children.push(typeof n === 'string' ? { textContent: n, children: [], className: '', tagName: '#TEXT' } : n);
+    }
+  }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  walk(fn) { fn(this); for (const c of this.children) { if (c.walk) c.walk(fn); else fn(c); } }
+  querySelectorAll(sel) {
+    const out = [];
+    this.walk((n) => {
+      if (sel === 'button' && n.tagName === 'BUTTON') out.push(n);
+    });
+    return out;
+  }
+  allText() {
+    const parts = [];
+    this.walk((n) => { if (n.textContent) parts.push(n.textContent); });
+    return parts.join(' ');
+  }
+}
+
+async function renderThread(item) {
+  const saved = { document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame, location: globalThis.location };
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    addEventListener: () => {},
+    activeElement: null,
+    visibilityState: 'visible',
+  };
+  globalThis.window = { addEventListener: () => {}, innerHeight: 800 };
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.location = { origin: 'http://localhost', hash: '#/item/' + item.id };
+  try {
+    const { createThreadView } = await import('./thread_view.js');
+    const root = new FakeEl('div');
+    createThreadView({ root, toast: () => {}, hint: () => '' })
+      .render({ items: [item], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: item.id });
+    return root;
+  } finally {
+    globalThis.document = saved.document;
+    globalThis.window = saved.window;
+    globalThis.requestAnimationFrame = saved.raf;
+    globalThis.location = saved.location;
+  }
+}
+
+const find = (root, pred) => { const out = []; root.walk((n) => { if (n.attrs && pred(n)) out.push(n); }); return out; };
+const label = (n) => n.attrs['aria-label'];
+
+test('agent message actions sit behind a ⋮ menu, not in the message head', async () => {
+  const now = new Date().toISOString();
+  const root = await renderThread({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'Check?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Check?' }, { author: 'human', time: now, text: 'ok' }] });
+
+  const [more] = find(root, (n) => label(n) === 'More actions for message 1');
+  assert.ok(more, 'expected a ⋮ button for the agent message');
+  assert.equal(more.tagName, 'BUTTON');
+  assert.equal(more.attrs['aria-haspopup'], 'menu');
+
+  const [menu] = find(root, (n) => n.attrs.id === more.attrs.popovertarget);
+  assert.ok(menu, 'the ⋮ button must target its menu');
+  assert.equal(menu.attrs.popover, 'auto');
+  assert.equal(menu.attrs.role, 'menu');
+  assert.deepEqual(menu.children.map(label), ['Thumbs up message 1', 'Flag message 1']);
+  assert.ok(menu.children.every((b) => b.attrs.role === 'menuitem'));
+
+  assert.equal(find(root, (n) => /^(Thumbs up|Flag) message/.test(label(n) ?? '') && n.attrs.role !== 'menuitem').length, 0,
+    'no message action may show outside the menu');
+  assert.equal(find(root, (n) => label(n) === 'More actions for message 2').length, 0, 'my own messages get no menu');
+});

@@ -15,6 +15,7 @@ import { loadLocalDraft, saveLocalDraft, busDown } from './store.js';
 import { openSheet } from './sheet.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
+import { moreMenu } from './more_menu.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
 
 // renderText turns message text into DOM: text and code blocks, with
@@ -280,9 +281,12 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   function messageItem(it, m, idx) {
     const mark = deliveryMark(it, m);
     const agentMsg = m.author !== 'human' && m.author !== 'system';
-    const msgActions = agentMsg ? [el('span', { class: 'msg-actions' },
-      btn('👍', () => goodTarget(it, idx), 'msg-good-btn', { 'aria-label': `Thumbs up message ${idx + 1}` }),
-      btn('Flag', () => flagTarget(it, idx), 'msg-flag-btn', { 'aria-label': `Flag message ${idx + 1}` }))] : [];
+    const n = idx + 1;
+    const msgActions = agentMsg ? [el('span', { class: 'msg-actions' }, ...moreMenu({
+      id: `msg-menu-${it.id}-${n}`, label: `More actions for message ${n}`, actions: [
+        { text: '👍', label: `Thumbs up message ${n}`, run: () => goodTarget(it, idx) },
+        { text: 'Flag', label: `Flag message ${n}`, run: () => flagTarget(it, idx) },
+      ] }))] : [];
     const head = el('div', { class: 'msg-head' },
       el('span', { class: 'who', text: m.by || m.author }),
       el('time', { text: hhmm(m.time) }),
