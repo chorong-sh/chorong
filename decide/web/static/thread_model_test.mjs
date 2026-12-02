@@ -449,3 +449,20 @@ test('web thread render: snapshots for closed, archived, withdrawn, and literal 
   assert.equal(wdRoot.querySelectorAll('.closed-card-head')[0].allText(), `↩️\nWithdrawn by ada\n·\n${hhmm(T(9))}`);
   assert.equal(wdRoot.querySelectorAll('.closed-card-body')[0].textContent, 'Cancelled before merge\nSee #123');
 });
+
+test('nearBottom: within 80px of the end counts as at the bottom', async () => {
+  const { nearBottom } = await import('./thread_model.js');
+  assert.equal(nearBottom({ scrollTop: 520, scrollHeight: 1000, clientHeight: 400 }), true);
+  assert.equal(nearBottom({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
+  assert.equal(nearBottom({ scrollTop: 519, scrollHeight: 1000, clientHeight: 400 }), false);
+  assert.equal(nearBottom({ scrollTop: 0, scrollHeight: 300, clientHeight: 400 }), true, 'nothing to scroll');
+});
+
+test('scrollAfterUpdate: my send sticks, a new message sticks only at the bottom, else a pill', async () => {
+  const { scrollAfterUpdate } = await import('./thread_model.js');
+  assert.equal(scrollAfterUpdate({ sentByMe: true, atBottom: false, newMessages: 1 }), 'bottom');
+  assert.equal(scrollAfterUpdate({ sentByMe: false, atBottom: true, newMessages: 1 }), 'bottom');
+  assert.equal(scrollAfterUpdate({ sentByMe: false, atBottom: false, newMessages: 2 }), 'pill');
+  assert.equal(scrollAfterUpdate({ sentByMe: false, atBottom: false, newMessages: 0 }), 'stay');
+  assert.equal(scrollAfterUpdate({ sentByMe: false, atBottom: true, newMessages: 0 }), 'stay', 'a read mark or draft sync must not move the view');
+});

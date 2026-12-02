@@ -177,6 +177,7 @@ button.option .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 }
 .reply-text { width: 100%; resize: none; min-height: 44px; max-height: 40vh; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); transition: height .12s ease; }
 .reply.collapsed .reply-actions { display: none; }
+.new-pill { position: absolute; top: -2.75rem; left: 50%; transform: translateX(-50%); min-height: 32px; padding: 0 .9rem; border-radius: 999px; font-size: .85rem; background: var(--accent); color: var(--accent-text); border-color: transparent; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
 .reply-actions, .row-btns { display: flex; gap: .5rem; flex-wrap: wrap; }
 .pending-chip { display: flex; align-items: center; gap: .5rem; background: var(--surface); border-radius: 999px; padding: 0 .5rem 0 .75rem; font-size: .85rem; }
 .pending-chip .x { min-width: 44px; padding: 0; }

@@ -199,3 +199,20 @@ export function threadText(it) {
 // item that has none yet.
 export const messagesOf = (it) => it.messages?.length ? it.messages
   : [{ author: it.owner, time: it.createdAt, text: it.question ?? '', verbatim: it.verbatim }];
+
+// --- chat-style scrolling ---
+const BOTTOM_SLACK = 80;
+
+// nearBottom says whether a scroll position is within BOTTOM_SLACK px of
+// its end, so the reader is following the conversation.
+export const nearBottom = ({ scrollTop, scrollHeight, clientHeight }) =>
+  scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK;
+
+// scrollAfterUpdate decides what a re-render does to the scroll position:
+// 'bottom' after my own send or when a message arrives while I follow the
+// end, 'pill' when one arrives while I read further up, else 'stay'.
+export function scrollAfterUpdate({ sentByMe, atBottom, newMessages }) {
+  if (sentByMe) return 'bottom';
+  if (newMessages <= 0) return 'stay';
+  return atBottom ? 'bottom' : 'pill';
+}

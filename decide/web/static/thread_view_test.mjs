@@ -103,3 +103,43 @@ test('agent message actions sit behind a ⋮ menu, not in the message head', asy
     'no message action may show outside the menu');
   assert.equal(find(root, (n) => label(n) === 'More actions for message 2').length, 0, 'my own messages get no menu');
 });
+
+test('the thread follows new messages like a chat, and shows a pill when I have scrolled up', async () => {
+  const saved = { document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame, location: globalThis.location, gcs: globalThis.getComputedStyle };
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    addEventListener: () => {}, activeElement: null, visibilityState: 'visible',
+  };
+  globalThis.window = { addEventListener: () => {}, innerHeight: 800 };
+  globalThis.requestAnimationFrame = (fn) => fn();
+  globalThis.location = { origin: 'http://localhost', hash: '#/item/D-1' };
+  globalThis.getComputedStyle = () => ({ overflowY: 'auto' });
+  try {
+    const { createThreadView } = await import('./thread_view.js');
+    const root = new FakeEl('main');
+    Object.assign(root, { scrollTop: 0, scrollHeight: 2000, clientHeight: 500 });
+    const view = createThreadView({ root, toast: () => {}, hint: () => '' });
+    const now = Date.now();
+    const msg = (i) => ({ author: 'ada', time: new Date(now - (10 - i) * 60e3).toISOString(), text: 'm' + i });
+    const item = (n) => ({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'q', createdAt: new Date(now - 3600e3).toISOString(),
+      readAt: new Date(now).toISOString(), messages: Array.from({ length: n }, (_, i) => msg(i)) });
+    const show = (n) => view.render({ items: [item(n)], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: 'D-1' });
+    const pill = () => find(root, (n) => (n.attrs.class ?? '').split(' ').includes('new-pill'))[0];
+
+    show(2);
+    assert.equal(root.scrollTop, 2000, 'a read thread opens at the bottom');
+
+    root.scrollTop = 100;
+    show(3);
+    assert.equal(root.scrollTop, 100, 'reading further up is not yanked down');
+    assert.equal(pill().hidden, false);
+
+    root.scrollTop = 1450;
+    show(4);
+    assert.equal(root.scrollTop, 2000, 'following the end sticks to the bottom');
+    assert.equal(pill().hidden, true);
+  } finally {
+    Object.assign(globalThis, { document: saved.document, window: saved.window, requestAnimationFrame: saved.raf, location: saved.location, getComputedStyle: saved.gcs });
+  }
+});
