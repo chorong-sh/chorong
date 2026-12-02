@@ -19,7 +19,15 @@ const env = () => ({
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-export function createSettingsView({ root, toast, themes, getTheme, setTheme, skins = [], getSkin, setSkin, autoArchive, connection, signOut }) {
+// checkRow is a labeled checkbox bound to a get/set pair.
+export function checkRow(id, label, get, set) {
+  const box = el('input', { type: 'checkbox', id, class: 'check' });
+  box.checked = get();
+  box.addEventListener('change', () => set(box.checked));
+  return el('label', { class: 'check-row', for: id }, box, ' ' + label);
+}
+
+export function createSettingsView({ root, toast, themes, getTheme, setTheme, skins = [], getSkin, setSkin, autoArchive, getKeyHints, setKeyHints, connection, signOut }) {
   let active = false;
   let authRequired = false;
   const push = { support: null, reg: null, sub: null, view: null, hubOn: true, form: formFromSub(null), msg: '', busy: false, loaded: false };
@@ -167,7 +175,8 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, sk
     const inbox = el('section', { 'aria-label': 'Inbox' }, el('h3', { text: 'Inbox' }),
       el('label', { class: 'check-row', for: 'auto-archive' }, auto, ' Archive closed items once read'),
       el('p', { class: 'muted', text: 'An item the agent closed, or one you answered that the agent only reported back on, leaves the inbox after you have read it. A newer message keeps it.' }));
-    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), ...seg, ...style, inbox, pushBox, session);
+    const hints = checkRow('key-hints', 'Show shortcut hints', getKeyHints, setKeyHints);
+    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), ...seg, ...style, hints, inbox, pushBox, session);
     drawPush();
   }
 
