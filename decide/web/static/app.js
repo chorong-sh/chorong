@@ -15,6 +15,7 @@ import { createLayout } from './layout_view.js';
 import { openAskCount } from './asks_model.js';
 import { unreadCount, selectFolder } from './inbox_model.js';
 import { createKeymap, isTextField } from './keymap.js';
+import { createAutoArchiver } from './auto_archive.js';
 import { toggleHelp, isHelpOpen, closeHelp } from './help_sheet.js';
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +46,18 @@ function applyTheme(t) {
 }
 applyTheme(getTheme());
 window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => syncThemeColor());
+
+// Archiving closed items once read is per browser and off unless turned on.
+const AUTO_ARCHIVE_DEFAULT = false;
+function getAutoArchive() {
+  try { const v = localStorage.getItem('autoArchive'); if (v === '1' || v === '0') return v === '1'; } catch { /* private mode */ }
+  return AUTO_ARCHIVE_DEFAULT;
+}
+const autoArchiver = createAutoArchiver({ enabled: getAutoArchive, archive: api.archive, toast });
+function setAutoArchive(on) {
+  try { localStorage.setItem('autoArchive', on ? '1' : '0'); } catch { /* private mode */ }
+  if (on && started) autoArchiver.sweep(store.state.items ?? []);
+}
 
 let connState = 'offline';
 const store = createStore();
@@ -148,6 +161,7 @@ const contactsView = createContactsView({
 const asksView = createAsksView({ root: $('main'), toast });
 const settingsView = createSettingsView({
   root: $('main'), toast, themes: THEMES, getTheme, setTheme,
+  autoArchive: { get: getAutoArchive, set: setAutoArchive },
   connection: () => connState,
   signOut: async () => { try { await api.logout(); } catch { /* ignore */ } showLogin(); },
 });
@@ -185,7 +199,11 @@ function render() {
   renderDetail(state);
 }
 
-store.subscribe((state, conn) => { connState = conn; render(); });
+store.subscribe((state, conn) => {
+  connState = conn;
+  render();
+  if (started) autoArchiver.sweep(state.items ?? []);
+});
 
 window.addEventListener('hashchange', () => {
   route = parseRoute(location.hash);

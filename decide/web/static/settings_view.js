@@ -1,4 +1,4 @@
-// Settings: theme, Web Push (subscribe, per-class filters, quiet hours,
+// Settings: theme, auto-archive of read closed items, Web Push (subscribe, per-class filters, quiet hours,
 // test), and session. Built once per entry so live updates never reset a
 // form. Push endpoints and keys are passed to the API and never shown.
 import * as api from './api.js';
@@ -24,7 +24,7 @@ export const quietLabel = (m) => (m ? `${m} min` : 'Off');
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-export function createSettingsView({ root, toast, themes, getTheme, setTheme, connection, signOut }) {
+export function createSettingsView({ root, toast, themes, getTheme, setTheme, autoArchive, connection, signOut }) {
   let active = false;
   let authRequired = false;
   const push = { support: null, reg: null, sub: null, view: null, hubOn: true, form: formFromSub(null), msg: '', busy: false, loaded: false };
@@ -165,7 +165,7 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, co
         draw();
       } catch { toast('Could not save. Try again.'); }
     }, '', { 'aria-pressed': String(m === current) })));
-    box.append(el('h3', { text: 'Inbox' }), el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
+    box.append(el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
       el('p', { class: 'muted', text: 'A thread that does not need you (a report after your answer, a closed thread, a note) is archived once it has had no new message for this long. Threads waiting on your answer never are. The server does this, so it works with no browser open.' }));
     api.settings().then((st) => {
       current = st?.autoArchiveQuietMinutes ?? null;
@@ -184,7 +184,14 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, co
     connNode = el('p', { role: 'status' });
     const session = el('section', { 'aria-label': 'Session' }, el('h3', { text: 'Session' }), connNode);
     if (authRequired) session.append(el('p', {}, btn('Sign out', signOut)));
-    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), seg, quietArchiveBox(), pushBox, session);
+    const auto = el('input', { type: 'checkbox', id: 'auto-archive', class: 'check' });
+    auto.checked = autoArchive.get();
+    auto.addEventListener('change', () => autoArchive.set(auto.checked));
+    const inbox = el('section', { 'aria-label': 'Inbox' }, el('h3', { text: 'Inbox' }),
+      el('label', { class: 'check-row', for: 'auto-archive' }, auto, ' Archive closed items once read'),
+      el('p', { class: 'muted', text: 'An item the agent closed leaves the inbox after you have read it. A newer message keeps it.' }),
+      quietArchiveBox());
+    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), seg, inbox, pushBox, session);
     drawPush();
   }
 
