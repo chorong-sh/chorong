@@ -13,13 +13,24 @@ const openHref = (id) => '#/item/' + encodeURIComponent(id);
 
 // renderFeed returns the feed element for posts from feedPosts.
 // onAnswer(item, optionKey) answers a decision from its post.
+// fyiGroup wraps FYI threads in a details group, open unless this browser
+// closed it last time.
+export function fyiGroup(count, body, summaryClass = '') {
+  let open = true;
+  try { open = localStorage.getItem('fyiOpen') !== '0'; } catch { /* private mode */ }
+  const d = el('details', { class: 'fyi-group', open }, el('summary', { class: summaryClass, text: `FYI · ${count}` }), body);
+  d.addEventListener('toggle', () => {
+    try { localStorage.setItem('fyiOpen', d.open ? '1' : '0'); } catch { /* private mode */ }
+  });
+  return d;
+}
+
 export function renderFeed(posts, { onAnswer, current = '' }) {
   const list = el('ol', { class: 'feed' });
-  // Threads I answered whose agent only reported back fold away on top.
+  // Threads I answered whose agent only reported back sit on top.
   const fyi = posts.filter((p) => p.fyi);
   if (fyi.length) {
-    list.append(el('li', { class: 'feed-fyi' }, el('details', { class: 'fyi-group' },
-      el('summary', { text: `FYI · ${fyi.length}` }), el('ol', { class: 'feed' }, ...fyi.map(postNode)))));
+    list.append(el('li', { class: 'feed-fyi' }, fyiGroup(fyi.length, el('ol', { class: 'feed' }, ...fyi.map(postNode)))));
   }
   let lastDay = '';
   for (const p of posts.filter((x) => !x.fyi)) {

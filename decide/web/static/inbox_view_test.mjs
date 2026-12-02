@@ -166,7 +166,7 @@ test('a picked channel with nothing in the folder says so by name', async () => 
   }
 });
 
-test('answered-and-reported threads sit in a collapsed FYI group', async () => {
+test('answered-and-reported threads sit in an FYI group, open unless I closed it', async () => {
   const prevDoc = globalThis.document;
   globalThis.document = {
     createElement: (tag) => new FakeEl(tag),
@@ -187,11 +187,22 @@ test('answered-and-reported threads sit in a collapsed FYI group', async () => {
     const groups = [];
     root.walk((n) => { if (n.tagName === 'DETAILS') groups.push(n); });
     assert.equal(groups.length, 1);
-    assert.equal(groups[0].attrs.open, undefined, 'collapsed by default');
+    assert.equal(groups[0].attrs.open, '', 'open by default');
     assert.match(groups[0].allText(), /FYI · 1/);
     assert.match(groups[0].allText(), /D-001/);
     assert.doesNotMatch(groups[0].allText(), /D-002/);
+
+    globalThis.localStorage = { getItem: (k) => (k === 'fyiOpen' ? '0' : null), setItem() {} };
+    view.render({ items: [
+      { id: 'D-001', class: 'decision', question: 'Done it?', owner: 'ada', state: 'open', createdAt: t(60), answer: { key: 'a' },
+        messages: [{ author: 'ada', time: t(60), text: 'q', options: [{ key: 'a', label: 'A' }] },
+          { author: 'human', time: t(50), text: 'a: A', optionKey: 'a' }, { author: 'ada', time: t(40), text: 'PR opened' }] },
+    ], drafts: [] }, { name: 'inbox', arg: '' });
+    const closed = [];
+    root.walk((n) => { if (n.tagName === 'DETAILS') closed.push(n); });
+    assert.equal(closed[0].attrs.open, undefined, 'a closed choice is remembered');
   } finally {
     globalThis.document = prevDoc;
+    delete globalThis.localStorage;
   }
 });

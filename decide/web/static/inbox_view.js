@@ -11,7 +11,7 @@ import {
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
 import { feedPosts } from './feed_model.js';
-import { renderFeed } from './feed_view.js';
+import { renderFeed, fyiGroup } from './feed_view.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
@@ -246,8 +246,8 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       for (const g of view.groups) {
         const rows = el('ul', {}, ...g.entries.map((e) => rowFor(e, folder, drafts)));
         if (g.group === 'fyi') {
-          // Threads I answered whose agent only reported back: out of the way.
-          sections.push(el('details', { class: 'fyi-group' }, el('summary', { class: 'group-head', text: `FYI · ${g.entries.length}` }), rows));
+          // Threads I answered whose agent only reported back, grouped at the end.
+          sections.push(fyiGroup(g.entries.length, rows, 'group-head'));
           continue;
         }
         const head = el('div', { class: 'group-head' }, el('h2', { text: `${g.label} (${g.entries.length})` }));
