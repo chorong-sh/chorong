@@ -246,3 +246,20 @@ func TestThemeColorFollowsThePage(t *testing.T) {
 		}
 	}
 }
+
+// Confirmations are a centered dialog with compact, right-aligned buttons
+// on desktop and stay a bottom sheet on a phone; nothing is clipped.
+func TestSheetsAreCenteredDialogsOnDesktop(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`dialog.sheet { max-height: calc(100dvh - 1rem - env(safe-area-inset-top, 0px)); overflow-y: auto; }`,
+		`  dialog.sheet:not(.side) { margin: auto; border-radius: 14px; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem);`,
+		`  .sheet-stack.sheet-compact { flex-direction: row; justify-content: flex-end; margin: 1rem 0 0; }`,
+		`  .sheet-stack.sheet-compact .sheet-cancel { order: -1;`,
+		`dialog.sheet :focus-visible { outline: none;`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

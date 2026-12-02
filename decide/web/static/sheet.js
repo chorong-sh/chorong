@@ -9,7 +9,7 @@ import { el } from './dom.js';
 export function openSheet({ title, body = [], actions, cancelLabel = 'Cancel', restoreFocus, className = '' }) {
   const dlg = el('dialog', { class: ('sheet ' + className).trim(), 'aria-labelledby': 'sheet-title' });
   const close = () => dlg.close();
-  const cancel = el('button', { type: 'button', text: cancelLabel });
+  const cancel = el('button', { type: 'button', class: 'sheet-cancel', text: cancelLabel });
   cancel.addEventListener('click', close);
   const buttons = actions.map((a) => {
     const b = el('button', { type: 'button', text: a.label, class: a.primary ? 'primary' : (a.danger ? 'danger' : '') });
@@ -26,7 +26,9 @@ export function openSheet({ title, body = [], actions, cancelLabel = 'Cancel', r
     return b;
   });
   dlg.append(el('h2', { id: 'sheet-title', text: title }), ...body,
-    el('div', { class: 'sheet-actions sheet-stack' }, ...buttons, cancel));
+    // A confirmation (one or two actions) gets compact buttons on desktop;
+    // a longer list of actions stays a stacked menu.
+    el('div', { class: 'sheet-actions sheet-stack' + (actions.length <= 2 ? ' sheet-compact' : '') }, ...buttons, cancel));
   dlg.addEventListener('close', () => { dlg.remove(); restoreFocus?.(); });
   document.body.append(dlg);
   dlg.showModal();

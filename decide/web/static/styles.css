@@ -123,6 +123,16 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 @media (min-width: 840px) { .toast { bottom: 1rem; } }
 dialog.sheet { border: 1px solid var(--border); border-radius: 12px 12px 0 0; background: var(--bg); color: var(--text); width: min(32rem, 100%); max-width: 100%; margin: auto auto 0; padding: 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
 dialog.sheet::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.sheet { max-height: calc(100dvh - 1rem - env(safe-area-inset-top, 0px)); overflow-y: auto; }
+dialog.sheet :focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+dialog.sheet input:focus-visible, dialog.sheet textarea:focus-visible { border-color: var(--accent); }
+@media (min-width: 840px) {
+  dialog.sheet:not(.side) { margin: auto; border-radius: 14px; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.25rem; box-shadow: 0 20px 50px rgba(0, 0, 0, .28); }
+  .sheet-stack.sheet-compact { flex-direction: row; justify-content: flex-end; margin: 1rem 0 0; }
+  .sheet-stack.sheet-compact button { width: auto; min-height: 32px; padding: 0 1rem; }
+  .sheet-stack.sheet-compact .sheet-cancel { order: -1; border-color: transparent; background: transparent; box-shadow: none; }
+  .sheet-stack.sheet-compact button.primary, .sheet-stack.sheet-compact button.danger { border-radius: 999px; }
+}
 dialog.sheet h2 { margin: 0 0 .75rem; font-size: 1.1rem; }
 .sheet-presets, .sheet-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .75rem; }
 dialog.sheet label { display: block; margin-bottom: .25rem; }
