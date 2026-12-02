@@ -120,7 +120,7 @@ test('each row shows one more-actions button that opens a menu of its actions', 
   }
 });
 
-test('class chips and row badges read as short words, with the full class name for screen readers', async () => {
+test('class chips and row badges read as words, with the full class name for screen readers', async () => {
   const prevDoc = globalThis.document;
   globalThis.document = { createElement: (tag) => new FakeEl(tag), activeElement: null };
   try {
@@ -131,12 +131,12 @@ test('class chips and row badges read as short words, with the full class name f
     view.render({ items: [{ id: 'A-001', class: 'approval', question: 'Ship?', owner: 'ada', state: 'open', createdAt: now }], drafts: [] },
       { name: 'inbox', arg: '' });
     const chips = root.querySelectorAll('button').filter((b) => b.className === 'chip');
-    assert.deepEqual(chips.map((b) => b.textContent), ['All', 'Appr', 'Dec', 'Fact', 'Task', 'Req', 'Inb', 'Note']);
+    assert.deepEqual(chips.map((b) => b.textContent), ['All', 'Approval', 'Decision', 'Fact', 'Task', 'Request', 'Inbound', 'Note']);
     assert.equal(chips[1].attrs['aria-label'], 'Class approval');
     assert.equal(chips[1].attrs.title, 'approval');
     const badges = [];
     root.walk((n) => { if (n.className?.split?.(/\s+/).includes('cls')) badges.push(n); });
-    assert.equal(badges[0].textContent, 'Appr');
+    assert.equal(badges[0].textContent, 'Approval');
     assert.ok(badges[0].className.includes('cls-A'), 'the color class keeps the letter');
   } finally {
     globalThis.document = prevDoc;
