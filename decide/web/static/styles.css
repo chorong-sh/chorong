@@ -108,11 +108,19 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .pill { flex: none; font-size: .7rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 .5rem; color: var(--muted); }
 .pill.warn { background: var(--warn-bg); color: var(--text); }
 .pill.bad { color: var(--danger); border-color: var(--danger); }
-.row-actions { display: flex; align-items: center; gap: .25rem; }
+.row-actions { display: flex; align-items: center; }
 .act { min-height: 44px; padding: 0 .6rem; font-size: .8rem; }
+.row-more { min-width: 44px; padding: 0; font-size: 1.1rem; line-height: 1; }
+.row-menu { position: fixed; inset: auto; margin: 0; padding: .3rem; min-width: 10rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.row-menu:popover-open { display: grid; gap: .2rem; pointer-events: auto; }
+.row-menu .act { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; text-align: left; border: 0; background: transparent; }
+.row-menu .act:hover, .row-menu .act:focus-visible { background: var(--surface); }
 @media (hover: hover) and (pointer: fine) {
   .row-actions { position: absolute; top: 0; right: 0; bottom: 0; padding-left: 2rem; background: linear-gradient(to right, transparent, var(--bg) 2rem); opacity: 0; pointer-events: none; }
-  .row-wrap:hover .row-actions, .row-wrap:focus-within .row-actions { opacity: 1; pointer-events: auto; }
+  .row-wrap:hover .row-actions, .row-wrap:focus-within .row-actions,
+  .row-actions:has(.row-menu:popover-open) { opacity: 1; pointer-events: auto; }
+  .row-more { min-width: 32px; min-height: 32px; }
+  .row-menu .act { min-height: 32px; }
 }
 .toast { position: fixed; left: 1rem; right: 1rem; bottom: calc(var(--nav-h) + 5rem + env(safe-area-inset-bottom, 0px)); margin: 0 auto; max-width: 28rem; background: var(--text); color: var(--bg); padding: .75rem 1rem; border-radius: 8px; z-index: 6; }
 @media (min-width: 840px) { .toast { bottom: 1rem; } }
