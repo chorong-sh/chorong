@@ -11,18 +11,25 @@ export const emptyConfig = () => ({ sections: [] });
 
 const ms = (t) => Date.parse(t) || 0;
 
-// channelList returns one entry per owner of an inbox item, newest first:
+// channelList returns one entry per owner of any item, latest activity first;
+// open and unread count inbox items only:
 // { name, open, unread, latest }.
 export function channelList(items, now = Date.now()) {
   const byName = new Map();
-  for (const it of selectFolder(items, 'inbox', now)) {
+  const channel = (it) => {
     const name = it.owner || '(unknown)';
-    const c = byName.get(name) ?? { name, open: 0, unread: 0, latest: '' };
-    c.open++;
-    if (hasUnread(it)) c.unread++;
+    if (!byName.has(name)) byName.set(name, { name, open: 0, unread: 0, latest: '' });
+    return byName.get(name);
+  };
+  for (const it of items) {
+    const c = channel(it);
     const t = lastStamp(it);
     if (ms(t) > ms(c.latest)) c.latest = t;
-    byName.set(name, c);
+  }
+  for (const it of selectFolder(items, 'inbox', now)) {
+    const c = channel(it);
+    c.open++;
+    if (hasUnread(it)) c.unread++;
   }
   return [...byName.values()].sort((a, b) => ms(b.latest) - ms(a.latest) || a.name.localeCompare(b.name));
 }

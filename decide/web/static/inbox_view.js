@@ -226,12 +226,13 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       agentBar.append(x);
     }
 
+    const folderName = FOLDERS.find(([id]) => id === folder)?.[1] ?? folder;
     // A picked channel reads as a chat feed instead of grouped rows.
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
       const posts = feedPosts(state.items, filter.agent, folder);
       body.replaceChildren(posts.length
         ? renderFeed(posts, { onAnswer: answerFromFeed, current: route.name === 'item' ? route.arg : '' })
-        : el('p', { class: 'empty', text: 'Nothing here.' }));
+        : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
       if (feedAgent !== filter.agent) {
         feedAgent = filter.agent;
         body.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'end' });
@@ -249,8 +250,10 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       sections.push(el('ul', {}, ...view.rows.map((it) => rowFor({ item: it, approvals: [], approvalWaiting: false }, folder, drafts))));
     }
     if (!sections.length) {
-      const active = filter.classes.size || filter.query.trim() || filter.agent;
-      sections.push(el('p', { class: 'empty', text: active ? 'No matches.' : 'Nothing here.' }));
+      const narrowed = filter.classes.size || filter.query.trim();
+      const text = narrowed ? 'No matches.'
+        : filter.agent ? `Nothing from ${filter.agent} in ${folderName}.` : 'Nothing here.';
+      sections.push(el('p', { class: 'empty', text }));
     }
     body.replaceChildren(...sections);
     if (focusKey) root.querySelector(`[data-k="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
