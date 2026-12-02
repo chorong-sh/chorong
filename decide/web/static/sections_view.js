@@ -72,7 +72,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
 
   function sectionBlock(s, sections) {
     const head = el('div', { class: 'section-head' },
-      btn(`${s.collapsed ? '▸' : '▾'} ${s.name}`, () => update(toggleCollapsed(cfg, s.id)), 'section-toggle', {
+      btn(`${s.collapsed ? '▸' : '▾'} ${s.name}${s.collapsed && s.channels.length ? ` · ${s.channels.length}` : ''}`, () => update(toggleCollapsed(cfg, s.id)), 'section-toggle', {
         'aria-expanded': String(!s.collapsed),
       }));
     if (s.id !== OTHER) {
