@@ -315,3 +315,14 @@ test('triageRow is one line: sender, the question as subject, the newest message
     { name: 'Ruff', subject: 'Ship it?', preview: '' }, 'no preview that repeats the subject');
   assert.equal(triageRow(item('D-3', { question: '', verbatim: 'Post this', messages: [] })).subject, 'Post this');
 });
+
+test('nextRow: the row after the one I acted on, else the one before, in the order I saw', async () => {
+  const { nextRow } = await import('./inbox_model.js');
+  assert.equal(nextRow(['a', 'b', 'c'], [], 'b'), 'c');
+  assert.equal(nextRow(['a', 'b', 'c'], [], 'c'), 'b', 'the last row steps back');
+  assert.equal(nextRow(['b'], [], 'b'), null, 'nothing left');
+  assert.equal(nextRow(['a', 'c'], ['a', 'b', 'c'], 'b'), 'c', 'already gone from the list: use the order before');
+  assert.equal(nextRow(['a'], ['a', 'b', 'c'], 'b'), 'a', 'skip rows that left meanwhile');
+  assert.equal(nextRow(['a', 'c'], ['a', 'c'], 'x'), 'a', 'unknown: the top row');
+  assert.equal(nextRow([], [], 'x'), null);
+});

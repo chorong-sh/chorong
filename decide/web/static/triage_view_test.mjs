@@ -69,3 +69,20 @@ test('triage: picking a tab shows its rows, and the menu reaches the folders', a
     assert.match(menu.allText(), /Snoozed.*Answered.*Done.*Withdrawn/);
   } finally { globalThis.document = prev; }
 });
+
+test('triage: nextAfter follows the tab order I saw, even after the row left', async () => {
+  const prev = globalThis.document;
+  try {
+    const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+    const items = [
+      { id: 'D-001', question: 'One?', owner: 'ruff', state: 'open', createdAt: t(10) },
+      { id: 'D-002', question: 'Two?', owner: 'ruff', state: 'open', createdAt: t(20) },
+      { id: 'D-003', question: 'Three?', owner: 'ruff', state: 'open', createdAt: t(30) },
+    ];
+    const { view } = await triage(items);
+    assert.equal(view.nextAfter('D-002'), 'D-003');
+    view.render({ items: items.filter((it) => it.id !== 'D-002'), drafts: [] }, { name: 'item', arg: 'D-002' });
+    assert.equal(view.nextAfter('D-002'), 'D-003');
+    assert.equal(view.nextAfter('D-003'), 'D-001');
+  } finally { globalThis.document = prev; }
+});

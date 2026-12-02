@@ -303,3 +303,15 @@ export function triageRow(it) {
   const preview = firstLine(last?.text || last?.verbatim);
   return { name: it.owner ?? '', subject, preview: preview === subject ? '' : preview };
 }
+
+// nextRow picks where to go after acting on id: the next row in the order
+// it was shown, else the row before it, skipping rows no longer listed.
+// current is the tab's rows now; previous the rows before the last change,
+// for when id has already left the list.
+export function nextRow(current, previous, id) {
+  const base = current.includes(id) ? current : previous.includes(id) ? previous : null;
+  if (!base) return current[0] ?? null;
+  const live = (x) => x !== id && current.includes(x);
+  const i = base.indexOf(id);
+  return base.slice(i + 1).find(live) ?? base.slice(0, i).reverse().find(live) ?? null;
+}

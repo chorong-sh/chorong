@@ -158,3 +158,32 @@ test('the thread follows new messages like a chat, and shows a pill when I have 
     Object.assign(globalThis, { document: saved.document, window: saved.window, requestAnimationFrame: saved.raf, location: saved.location, getComputedStyle: saved.gcs });
   }
 });
+
+test('archiving or answering the open thread asks to advance; a failed one does not', async () => {
+  const saved = { document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame, location: globalThis.location, fetch: globalThis.fetch };
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    addEventListener: () => {}, activeElement: null, visibilityState: 'visible',
+  };
+  globalThis.window = { addEventListener: () => {}, innerHeight: 800 };
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.location = { origin: 'http://localhost', hash: '#/item/D-1' };
+  let ok = true;
+  globalThis.fetch = async () => ({ ok, status: ok ? 200 : 500, json: async () => ({}) });
+  try {
+    const { createThreadView } = await import('./thread_view.js');
+    const advanced = [];
+    const view = createThreadView({ root: new FakeEl('main'), toast: () => {}, hint: () => '', advance: (id) => advanced.push(id) });
+    const now = new Date().toISOString();
+    view.render({ items: [{ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'q', createdAt: now, options: [{ key: 'y', label: 'Yes' }] }],
+      drafts: [], display: {}, busHealth: null }, { name: 'item', arg: 'D-1' });
+    await view.archive();
+    assert.deepEqual(advanced, ['D-1']);
+    ok = false;
+    await view.archive();
+    assert.deepEqual(advanced, ['D-1'], 'a failed archive stays on the thread');
+  } finally {
+    Object.assign(globalThis, { document: saved.document, window: saved.window, requestAnimationFrame: saved.raf, location: saved.location, fetch: saved.fetch });
+  }
+});

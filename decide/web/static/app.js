@@ -205,7 +205,13 @@ const sectionsView = createSectionsView({
   onOpen: (name) => { setChannelsOpen(false); inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
   current: () => inboxView.agent(),
 });
-const threadView = createThreadView({ root: $('main'), toast, hint });
+// In Air, answering, archiving or snoozing the open thread opens the next
+// row of the same tab (or the list when the tab is empty).
+const threadView = createThreadView({ root: $('main'), toast, hint, advance: (id) => {
+  if (skin !== 'air' || inboxView.agent() || route.name !== 'item' || route.arg !== id) return;
+  const next = inboxView.nextAfter(id);
+  location.hash = next ? '#/item/' + encodeURIComponent(next) : '#/inbox';
+} });
 
 const composeView = createComposeView({ root: $('main'), toast, hint });
 const statusView = createStatusView({ root: $('main') });
