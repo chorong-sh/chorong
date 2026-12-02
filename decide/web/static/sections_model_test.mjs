@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   channelList, normalizeConfig, layoutSections, addSection, renameSection, removeSection,
-  toggleCollapsed, moveChannel, initials, hue, OTHER,
+  toggleCollapsed, moveChannel, initials, hue, OTHER, hideChannel, unhideChannel, splitHidden,
 } from './sections_model.js';
 
 const now = Date.parse('2026-01-01T12:00:00Z');
@@ -84,4 +84,31 @@ test('initials and hue are stable', () => {
   assert.equal(initials(''), '?');
   assert.equal(hue('pm'), hue('pm'));
   assert.ok(hue('pm') >= 0 && hue('pm') < 8);
+});
+
+test('normalizeConfig keeps valid hidden channels, one per name', () => {
+  assert.deepEqual(normalizeConfig({ hidden: [{ name: 'old', at: ago(60) }] }), { sections: [], hidden: [{ name: 'old', at: ago(60) }] });
+  assert.deepEqual(normalizeConfig({ sections: [], hidden: [
+    { name: 'a', at: ago(5) }, { name: 'a', at: ago(1) }, { name: '', at: ago(1) }, { name: 'b', at: 'nope' },
+    { name: 'c' }, null, 'd', { name: 3, at: ago(1) },
+  ] }), { sections: [], hidden: [{ name: 'a', at: ago(1) }] });
+  assert.deepEqual(normalizeConfig({ sections: [], hidden: 'x' }), { sections: [] });
+});
+
+test('hideChannel records the latest activity; unhideChannel drops it', () => {
+  let cfg = hideChannel(null, 'old', ago(60));
+  assert.deepEqual(cfg.hidden, [{ name: 'old', at: ago(60) }]);
+  cfg = hideChannel(cfg, 'old', ago(30));
+  assert.deepEqual(cfg.hidden, [{ name: 'old', at: ago(30) }]);
+  cfg = hideChannel(cfg, 'stale', ago(90));
+  assert.deepEqual(unhideChannel(cfg, 'old').hidden, [{ name: 'stale', at: ago(90) }]);
+  assert.deepEqual(unhideChannel(unhideChannel(cfg, 'old'), 'stale'), { sections: [] });
+});
+
+test('splitHidden hides a channel until it has activity newer than when it was hidden', () => {
+  const ch = [{ name: 'quiet', latest: ago(100) }, { name: 'back', latest: ago(10) }, { name: 'live', latest: ago(5) }];
+  const cfg = { sections: [], hidden: [{ name: 'quiet', at: ago(100) }, { name: 'back', at: ago(50) }, { name: 'gone', at: ago(1) }] };
+  const { visible, hidden } = splitHidden(ch, cfg);
+  assert.deepEqual(visible.map((c) => c.name), ['back', 'live']);
+  assert.deepEqual(hidden.map((c) => c.name), ['quiet']);
 });
