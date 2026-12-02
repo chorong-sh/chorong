@@ -45,3 +45,14 @@ test('feedPosts: replies count messages after the question', () => {
 test('feedPosts: no agent means no feed', () => {
   assert.deepEqual(feedPosts([{ ...base, id: 'D-1', createdAt: ago(1) }], '', 'inbox', now), []);
 });
+
+test('bubbleClickOpens: a plain click opens the thread; controls and text selection do not', async () => {
+  const { bubbleClickOpens } = await import('./feed_model.js');
+  const target = (inside) => ({ closest: (sel) => (inside && sel.split(',').map((s) => s.trim()).includes(inside) ? {} : null) });
+  assert.equal(bubbleClickOpens(target(null), ''), true);
+  for (const tag of ['a', 'button', 'input', 'textarea', 'select', 'summary', 'label']) {
+    assert.equal(bubbleClickOpens(target(tag), ''), false, `${tag} keeps its own click`);
+  }
+  assert.equal(bubbleClickOpens(target(null), 'selected words'), false, 'ending a selection must not open the thread');
+  assert.equal(bubbleClickOpens({}, ''), true, 'a text node target has no closest');
+});
