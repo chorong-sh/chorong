@@ -84,6 +84,19 @@ export function approvalCardFor(items, it) {
   return best;
 }
 
+// approvalStep moves the approval bubble between idle, confirming an approve
+// or a decline, and sent. Only confirm sends, and only while confirming, so
+// an approval always takes a second, deliberate click on the exact text.
+export function approvalStep(s, ev) {
+  if (s.mode === 'sent') return s;
+  if (ev === 'cancel') return { mode: 'idle' };
+  if (ev === 'approve' || ev === 'decline') return s.mode === 'idle' ? { mode: ev } : s;
+  if (ev === 'confirm' && (s.mode === 'approve' || s.mode === 'decline')) {
+    return { mode: 'sent', value: s.mode === 'approve' ? 'yes' : 'no' };
+  }
+  return s;
+}
+
 export const isOpenQuestion = (it) => !!it && it.kind === 'relay' && it.state === 'open'
   && ((it.options?.length ?? 0) > 0 || !!it.freeText);
 

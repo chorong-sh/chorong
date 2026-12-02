@@ -486,3 +486,17 @@ test('answerPlan and replyPlan carry input values only when there are some', () 
   assert.deepEqual(replyPlan(it, 'why', { pending: { item: it, value: 'a' }, values: { force: true } }).body.values, { force: true });
   assert.equal('values' in replyPlan({ ...it, freeText: false }, 'hi', { values: { force: true } }).body, false, 'a plain reply sends no values');
 });
+
+test('approvalStep needs a second, deliberate click to send', async () => {
+  const { approvalStep } = await import('./thread_model.js');
+  const idle = { mode: 'idle' };
+  assert.deepEqual(approvalStep(idle, 'confirm'), idle, 'nothing sends from idle');
+  const approving = approvalStep(idle, 'approve');
+  assert.deepEqual(approving, { mode: 'approve' });
+  assert.deepEqual(approvalStep(approving, 'cancel'), idle);
+  assert.deepEqual(approvalStep(approving, 'decline'), approving, 'a confirm stays put until confirmed or cancelled');
+  assert.deepEqual(approvalStep(approving, 'confirm'), { mode: 'sent', value: 'yes' });
+  assert.deepEqual(approvalStep(approvalStep(idle, 'decline'), 'confirm'), { mode: 'sent', value: 'no' });
+  const sent = { mode: 'sent', value: 'yes' };
+  for (const ev of ['approve', 'decline', 'cancel', 'confirm']) assert.deepEqual(approvalStep(sent, ev), sent);
+});

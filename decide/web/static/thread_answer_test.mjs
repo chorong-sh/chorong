@@ -152,3 +152,71 @@ test('option keys still answer through the rows', async () => {
     assert.equal(t.calls[0]?.[1].value, 'h');
   } finally { t.restore(); }
 });
+
+const approval = () => ({ id: 'A-1', kind: 'relay', state: 'open', class: 'approval', owner: 'ada', question: 'Deploy?', createdAt: now,
+  verbatim: 'kubectl rollout restart deploy/api', messages: [{ author: 'ada', time: now, text: 'Deploy?' }],
+  options: [{ key: 'yes', label: 'Approve' }, { key: 'no', label: 'Decline' }] });
+const bubble = (t) => t.root.querySelectorAll('li.pending-answer')[0];
+const byText = (node, text) => node.querySelectorAll('button').find((b) => b.allText().trim() === text);
+
+test('an approval asks in my pending answer bubble, not in a card above the thread', async () => {
+  const t = await openThread(approval());
+  try {
+    assert.equal(t.root.querySelectorAll('section.approval-card').length, 0, 'no approval card');
+    const [list] = t.root.querySelectorAll('ol.messages');
+    assert.equal(list.children.at(-1), bubble(t), 'the bubble ends the thread');
+    assert.equal(bubble(t).querySelectorAll('figure.verbatim').length, 1, 'the exact text is in the bubble');
+    assert.match(bubble(t).allText(), /kubectl rollout restart deploy\/api/);
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Approve', 'Edit', 'Decline']);
+    assert.equal(t.root.allText().split('Deploy?').length - 1, 1, 'the question shows once, as the agent message');
+  } finally { t.restore(); }
+});
+
+test('approve confirms in place; cancel goes back and sends nothing', async () => {
+  const t = await openThread(approval());
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    byText(bubble(t), 'Approve').click();
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Confirm Approve', 'Cancel']);
+    assert.match(bubble(t).allText(), /authorizes the exact text/);
+    byText(bubble(t), 'Cancel').click();
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Approve', 'Edit', 'Decline']);
+    byText(bubble(t), 'Approve').click();
+    byText(bubble(t), 'Confirm Approve').click();
+    await flush();
+    assert.equal(t.calls.length, 0, 'a click right after Approve (a double click) is ignored');
+    clock += 1000;
+    byText(bubble(t), 'Confirm Approve').click();
+    await flush();
+    assert.equal(t.calls.length, 1);
+    assert.equal(t.calls[0][0], '/api/v1/items/A-1/answer');
+    assert.equal(t.calls[0][1].value, 'yes');
+  } finally { Date.now = realNow; t.restore(); }
+});
+
+test('decline confirms in place too, and Escape cancels', async () => {
+  const t = await openThread(approval());
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    byText(bubble(t), 'Decline').click();
+    for (const fn of bubble(t).on?.keydown ?? []) fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.ok(byText(bubble(t), 'Decline'), 'Escape went back');
+    byText(bubble(t), 'Decline').click();
+    clock += 1000;
+    byText(bubble(t), 'Confirm Decline').click();
+    await flush();
+    assert.equal(t.calls[0]?.[1].value, 'no');
+  } finally { Date.now = realNow; t.restore(); }
+});
+
+test('approval keys act on the bubble buttons', async () => {
+  const t = await openThread(approval());
+  try {
+    t.view.answerOption(1);
+    assert.ok(byText(bubble(t), 'Confirm Approve'));
+  } finally { t.restore(); }
+});
