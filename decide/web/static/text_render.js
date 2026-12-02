@@ -57,8 +57,34 @@ const indented = (l) => /^(?: {4}|\t)\s*\S/.test(l);
 
 const dedent = (l) => l.replace(/^(?: {4}|\t)/, '');
 
-// parseBlocks splits text into {type:'text', text} and
-// {type:'code', text, lang} blocks. Fenced blocks end at the closing fence
+const BULLET = /^ {0,3}[-*•] +(\S.*)$/;
+
+// splitLists turns runs of "- " / "* " lines in a paragraph into list
+// blocks and keeps the lines around them as text blocks.
+function splitLists(text, out) {
+  let lines = [];
+  let items = [];
+  const flushText = () => {
+    const t = lines.join('\n').replace(/^\n+|\n+$/g, '');
+    if (t) out.push({ type: 'text', text: t });
+    lines = [];
+  };
+  const flushList = () => {
+    if (items.length) out.push({ type: 'list', items });
+    items = [];
+  };
+  for (const l of text.split('\n')) {
+    const m = BULLET.exec(l);
+    if (m) { flushText(); items.push(m[1]); continue; }
+    flushList();
+    lines.push(l);
+  }
+  flushList();
+  flushText();
+}
+
+// parseBlocks splits text into {type:'text', text}, {type:'list', items}
+// and {type:'code', text, lang} blocks. Fenced blocks end at the closing fence
 // or the end of the text. An indented block needs a blank line (or the
 // start of the text) before it, so an indented continuation line inside a
 // paragraph stays text.
@@ -68,7 +94,7 @@ export function parseBlocks(text) {
   let para = [];
   const flush = () => {
     const t = para.join('\n').replace(/^\n+|\n+$/g, '');
-    if (t) blocks.push({ type: 'text', text: t });
+    if (t) splitLists(t, blocks);
     para = [];
   };
   let i = 0;
