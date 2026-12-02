@@ -61,7 +61,7 @@ function applySkin(s) {
 }
 applySkin(getSkin());
 // Archiving closed items once read is per browser and off unless turned on.
-const AUTO_ARCHIVE_DEFAULT = true;
+const AUTO_ARCHIVE_DEFAULT = false;
 function getAutoArchive() {
   try { const v = localStorage.getItem('autoArchive'); if (v === '1' || v === '0') return v === '1'; } catch { /* private mode */ }
   return AUTO_ARCHIVE_DEFAULT;
