@@ -26,6 +26,7 @@ go_library(
         "static/app.js",
         "static/asks_model.js",
         "static/asks_view.js",
+        "static/auto_archive.js",
         "static/compose_model.js",
         "static/compose_view.js",
         "static/contacts_model.js",

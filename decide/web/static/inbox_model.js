@@ -110,6 +110,13 @@ export function inboxEntries(items, classes = []) {
 // hasUnread is ledger hasUnread: the unread flag, or an agent message
 // newer than the last read or human message. An item with no messages
 // has its ask as the owner's message.
+// readCovers says whether the item was read at or after its last message.
+export const readCovers = (it) => hasTime(it.readAt) && ms(it.readAt) >= ms(lastStamp(it));
+
+// autoArchivable lists closed items still in the inbox that were read after
+// their last message, so archiving them hides nothing new.
+export const autoArchivable = (items) => items.filter((it) => it.state === 'done-unread' && !it.unread && readCovers(it));
+
 export function hasUnread(it) {
   if (it.unread) return true;
   const msgs = it.messages?.length ? it.messages

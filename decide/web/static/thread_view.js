@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { parseBlocks, linkify } from './text_render.js';
-import { badgeOf, classLabel, effectiveClass, hasUnread, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
+import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
@@ -354,8 +354,12 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       if (act === 'bottom') { toBottom(); cur.refs.pill.hidden = true; } else if (act === 'pill') cur.refs.pill.hidden = false;
     }
     cur.shown = count;
-    if (hasUnread(it) && (it.messages?.length ?? 0) > cur.markedCount) {
+    // A closed item counts as read once opened, even when its last message
+    // is mine, so the auto-archive sweep can take it out of the inbox.
+    const closedUnread = it.state === 'done-unread' && !readCovers(it) && !cur.markedClosed;
+    if (closedUnread || (hasUnread(it) && (it.messages?.length ?? 0) > cur.markedCount)) {
       cur.markedCount = it.messages?.length ?? 0;
+      cur.markedClosed = it.state === 'done-unread';
       api.markRead(it.id).catch(() => {});
     }
     syncRemoteDraft();
@@ -534,7 +538,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const key = 'reply:' + id;
     const refs = { head: el('header', { class: 'thread-head' }), body: el('div', { class: 'thread-body' }) };
     cur = {
-      id, item: it, refs, pending: null, route: '', notice: '', sendError: null, markedCount: 0,
+      id, item: it, refs, pending: null, route: '', notice: '', sendError: null, markedCount: 0, markedClosed: false,
       dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false,
     };
     const idx = openAtIndex(it);
