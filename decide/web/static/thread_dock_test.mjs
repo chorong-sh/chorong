@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.attrs = {};
+    this.dataset = {};
+    this.className = '';
+    this.textContent = '';
+    this.value = '';
+    this.hidden = false;
+    this.style = {};
+    this.scrollHeight = 40;
+    const self = this;
+    this.classList = {
+      toggle(c, on) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c);
+        self.className = [...set].join(' ');
+      },
+    };
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k === 'class') this.className = String(v);
+  }
+  addEventListener(type, fn) { (this.on ??= {})[type] = [...(this.on?.[type] ?? []), fn]; }
+  click() { if (!this.disabled) for (const fn of this.on?.click ?? []) fn({ preventDefault() {}, target: this }); }
+  focus() {}
+  scrollIntoView() {}
+  contains(node) { return node === this || this.children.some((c) => c.contains?.(node)); }
+  get childNodes() { return this.children; }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n === '' || n == null) continue;
+      this.children.push(typeof n === 'string' ? { textContent: n, children: [], className: '', tagName: '#TEXT' } : n);
+    }
+  }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  walk(fn) { fn(this); for (const c of this.children) { if (c.walk) c.walk(fn); else fn(c); } }
+  querySelectorAll(sel) {
+    const out = [];
+    this.walk((n) => {
+      const last = sel.trim().split(/\s+/).pop();
+      const [tag, cls] = last.includes('.') ? last.split('.') : [last, ''];
+      const tagOk = !tag || n.tagName === tag.toUpperCase();
+      const clsOk = !cls || (n.className ?? '').split(/\s+/).includes(cls);
+      if (n.tagName !== '#TEXT' && tagOk && clsOk) out.push(n);
+    });
+    return out;
+  }
+  allText() {
+    const parts = [];
+    this.walk((n) => { if (n.textContent) parts.push(n.textContent); });
+    return parts.join(' ');
+  }
+}
+
+// openThread renders one open relay item and returns its root and the API
+// calls it made: [path, body].
+async function openThread(item) {
+  const keys = ['document', 'window', 'requestAnimationFrame', 'location', 'fetch'];
+  const saved = Object.fromEntries(keys.map((k) => [k, globalThis[k]]));
+  const calls = [];
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    addEventListener: () => {},
+    activeElement: null,
+    visibilityState: 'visible',
+  };
+  globalThis.window = { addEventListener: () => {}, innerHeight: 800 };
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.location = { origin: 'http://localhost', hash: '#/item/' + item.id };
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === 'POST' && !url.endsWith('/read')) calls.push([url, JSON.parse(init.body ?? '{}')]);
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const { createThreadView } = await import('./thread_view.js');
+  const root = new FakeEl('div');
+  const view = createThreadView({ root, toast: () => {}, hint: () => '' });
+  view.render({ items: [item], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: item.id });
+  const restore = () => { for (const k of keys) globalThis[k] = saved[k]; };
+  return { root, view, calls, restore };
+}
+
+const now = new Date().toISOString();
+const ask = () => ({ id: 'D-1', kind: 'relay', state: 'open', class: 'decision', owner: 'ada', question: 'Ship?', createdAt: now,
+  messages: [{ author: 'ada', time: now, text: 'Ship?' }],
+  options: [{ key: 'q', label: 'Queue it', recommended: true }, { key: 'h', label: 'Hold' }] });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('options dock above the composer as chips, not as rows over the question', async () => {
+  const t = await openThread(ask());
+  try {
+    const [form] = t.root.querySelectorAll('form.reply');
+    const [body] = t.root.querySelectorAll('div.thread-body');
+    assert.equal(body.querySelectorAll('button.option').length, 0, 'no options above the question');
+    assert.equal(t.root.querySelectorAll('button.note-btn').length, 0, 'no per-option note buttons');
+    const chips = form.querySelectorAll('button.option');
+    assert.deepEqual(chips.map((b) => b.attrs['aria-label']), ['q: Queue it (recommended)', 'h: Hold']);
+    assert.ok(chips[0].className.split(' ').includes('primary'), 'the recommended chip is primary');
+    assert.ok(!chips[1].className.split(' ').includes('primary'));
+    assert.match(form.allText(), /Type a note first to attach it/);
+  } finally { t.restore(); }
+});
+
+test('a chip answers at once with an empty composer', async () => {
+  const t = await openThread(ask());
+  try {
+    t.root.querySelectorAll('button.option')[1].click();
+    await flush();
+    assert.equal(t.calls.length, 1);
+    assert.equal(t.calls[0][0], '/api/v1/items/D-1/answer');
+    assert.equal(t.calls[0][1].value, 'h');
+    assert.equal('note' in t.calls[0][1], false);
+  } finally { t.restore(); }
+});
+
+test('a chip sends the composer text as the answer note', async () => {
+  const t = await openThread(ask());
+  try {
+    t.root.querySelectorAll('textarea.reply-text')[0].value = 'after CI is green';
+    t.root.querySelectorAll('button.option')[0].click();
+    await flush();
+    assert.equal(t.calls.length, 1);
+    assert.equal(t.calls[0][0], '/api/v1/items/D-1/answer');
+    assert.equal(t.calls[0][1].value, 'q');
+    assert.equal(t.calls[0][1].note, 'after CI is green');
+  } finally { t.restore(); }
+});
+
+test('option keys still answer through the docked chips', async () => {
+  const t = await openThread(ask());
+  try {
+    t.view.answerOption(2);
+    await flush();
+    assert.equal(t.calls[0]?.[1].value, 'h');
+  } finally { t.restore(); }
+});
