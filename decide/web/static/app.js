@@ -220,7 +220,7 @@ function renderDetail(state) {
   if (route.name === 'item') { threadView.render(state, route); return; }
   threadView.leave();
   if (secondary[route.name]) { secondary[route.name].render(state, route); return; }
-  main.replaceChildren(el('p', { class: 'muted', text: 'Select an item.' }));
+  main.replaceChildren(el('p', { class: 'muted empty-pane', text: 'Pick a thread from the list to read and answer it.' }));
 }
 
 const TITLES = { inbox: 'Inbox', folder: 'Folders', item: 'Thread', compose: 'Compose',

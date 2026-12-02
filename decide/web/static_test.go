@@ -336,3 +336,22 @@ func TestAirSkinIsScopedAndThemed(t *testing.T) {
 		t.Error(`styles.css still styles data-skin="glass"; the style is named air`)
 	}
 }
+
+// Air keeps the layout and changes only how its parts look: floating panes,
+// one-line borderless rows, pill actions and a dark pill primary button.
+func TestAirSkinDesign(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`  [data-skin="air"] .app { gap: 1rem; padding: 1rem; }`,
+		`[data-skin="air"] .row-wrap { border-bottom: 0; }`,
+		`[data-skin="air"] .row-wrap .row { flex-direction: row; align-items: center; }`,
+		`[data-skin="air"] .row-top, [data-skin="air"] .row-bottom { display: contents; }`,
+		`[data-skin="air"] .row[aria-current="true"] { background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }`,
+		`[data-skin="air"] .group-head .count::before, [data-skin="air"] .group-head .count::after { content: none; }`,
+		`[data-skin="air"] .thread-head .cls-D { display: none; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
