@@ -46,7 +46,7 @@ applyTheme(getTheme());
 const SKINS = ['classic', 'glass'];
 function getSkin() {
   try { const s = localStorage.getItem('skin'); if (SKINS.includes(s)) return s; } catch { /* private mode */ }
-  return 'classic';
+  return 'glass';
 }
 function setSkin(s) {
   try { localStorage.setItem('skin', s); } catch { /* private mode */ }
