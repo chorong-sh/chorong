@@ -95,6 +95,25 @@ export function renameSection(config, id, name) {
   return cfg;
 }
 
+// setPrefix sets section id's auto-add rule; blank clears it.
+export function setPrefix(config, id, prefix) {
+  const cfg = normalizeConfig(config);
+  const p = String(prefix ?? '').trim();
+  for (const s of cfg.sections) {
+    if (s.id !== id) continue;
+    if (p) s.prefix = p; else delete s.prefix;
+  }
+  return cfg;
+}
+
+// inlineOutcome is what a key or a blur does to an inline name field:
+// Enter or leaving it saves text, Esc or an empty field cancels.
+export function inlineOutcome(key, value) {
+  if (key === 'Escape') return 'cancel';
+  if (key !== 'Enter' && key !== 'blur') return null;
+  return String(value ?? '').trim() ? 'save' : 'cancel';
+}
+
 export function removeSection(config, id) {
   const cfg = normalizeConfig(config);
   cfg.sections = cfg.sections.filter((s) => s.id !== id);

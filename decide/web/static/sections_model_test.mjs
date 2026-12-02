@@ -115,3 +115,23 @@ test('splitHidden hides a channel until it has activity newer than when it was h
   assert.deepEqual(visible.map((c) => c.name), ['back', 'live']);
   assert.deepEqual(hidden.map((c) => c.name), ['quiet']);
 });
+
+test('setPrefix sets, changes or clears a section auto-add rule', async () => {
+  const { setPrefix, addSection } = await import('./sections_model.js');
+  const cfg = addSection({ sections: [] }, 'Workers');
+  const id = cfg.sections[0].id;
+  assert.equal(setPrefix(cfg, id, ' [W] ').sections[0].prefix, '[W]');
+  assert.equal('prefix' in setPrefix(setPrefix(cfg, id, '[W]'), id, '  ').sections[0], false, 'blank clears the rule');
+  assert.deepEqual(setPrefix(cfg, 'nope', 'x'), cfg, 'unknown section: unchanged');
+  assert.equal(cfg.sections[0].prefix, undefined, 'the input is not mutated');
+});
+
+test('inlineOutcome: Enter saves, Esc cancels, blur saves only with text', async () => {
+  const { inlineOutcome } = await import('./sections_model.js');
+  assert.equal(inlineOutcome('Enter', 'Ops'), 'save');
+  assert.equal(inlineOutcome('Enter', '   '), 'cancel');
+  assert.equal(inlineOutcome('Escape', 'Ops'), 'cancel');
+  assert.equal(inlineOutcome('blur', 'Ops'), 'save');
+  assert.equal(inlineOutcome('blur', ''), 'cancel');
+  assert.equal(inlineOutcome('a', 'Ops'), null);
+});
