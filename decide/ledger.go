@@ -97,21 +97,23 @@ func (o Option) Equal(other Option) bool {
 // agentbus name, else its herdr tab label, else its pane handle. It is
 // empty when unknown. Author stays the thread owner on an agent reply.
 type Message struct {
-	Author         string     `json:"author"`
-	Time           time.Time  `json:"time"`
-	WrittenAt      *time.Time `json:"writtenAt,omitempty"`
-	ReceivedAt     *time.Time `json:"receivedAt,omitempty"`
-	Text           string     `json:"text"`
-	Verbatim       string     `json:"verbatim,omitempty"`
-	Options        []Option   `json:"options,omitempty"`
-	OptionKey      string     `json:"optionKey,omitempty"`
-	OptionLabel    string     `json:"optionLabel,omitempty"`
-	Via            string     `json:"via,omitempty"`
-	By             string     `json:"by,omitempty"`
-	AnswerType     string     `json:"answerType,omitempty"`
-	AskingAgent    string     `json:"askingAgent,omitempty"`
-	RawAskingAgent string     `json:"rawAskingAgent,omitempty"`
-	AskedAt        *time.Time `json:"askedAt,omitempty"`
+	Author     string     `json:"author"`
+	Time       time.Time  `json:"time"`
+	WrittenAt  *time.Time `json:"writtenAt,omitempty"`
+	ReceivedAt *time.Time `json:"receivedAt,omitempty"`
+	Text       string     `json:"text"`
+	Verbatim   string     `json:"verbatim,omitempty"`
+	// UI is an optional A2UI rich body; Text stays the plain fallback.
+	UI             json.RawMessage `json:"ui,omitempty"`
+	Options        []Option        `json:"options,omitempty"`
+	OptionKey      string          `json:"optionKey,omitempty"`
+	OptionLabel    string          `json:"optionLabel,omitempty"`
+	Via            string          `json:"via,omitempty"`
+	By             string          `json:"by,omitempty"`
+	AnswerType     string          `json:"answerType,omitempty"`
+	AskingAgent    string          `json:"askingAgent,omitempty"`
+	RawAskingAgent string          `json:"rawAskingAgent,omitempty"`
+	AskedAt        *time.Time      `json:"askedAt,omitempty"`
 	// RecordID links a daily digest line to the decision record item it summarizes.
 	RecordID string `json:"recordId,omitempty"`
 }
@@ -155,13 +157,15 @@ func CheckVia(via string) error {
 
 // Item is one stored decision, kept as a thread of messages.
 type Item struct {
-	ID       string    `json:"id"`
-	Question string    `json:"question"`
-	Verbatim string    `json:"verbatim,omitempty"`
-	Messages []Message `json:"messages,omitempty"`
-	Options  []Option  `json:"options,omitempty"`
-	FreeText bool      `json:"freeText"`
-	Owner    string    `json:"owner"`
+	ID       string `json:"id"`
+	Question string `json:"question"`
+	Verbatim string `json:"verbatim,omitempty"`
+	// UI is an optional A2UI rich body; Question stays the plain fallback.
+	UI       json.RawMessage `json:"ui,omitempty"`
+	Messages []Message       `json:"messages,omitempty"`
+	Options  []Option        `json:"options,omitempty"`
+	FreeText bool            `json:"freeText"`
+	Owner    string          `json:"owner"`
 	// AskingAgent is the canonical asking agent resolved when the item was filed.
 	AskingAgent string `json:"askingAgent,omitempty"`
 	// RawOwner is the owner name exactly as filed before alias resolution.
@@ -1310,9 +1314,19 @@ func validateReplyInput(text string, options []Option) error {
 }
 
 func (l *Ledger) ReplyVerbatim(id, by, text, verbatim string, options []Option, freeText bool) (Item, error) {
+	return l.ReplyUI(id, by, text, verbatim, nil, options, freeText)
+}
+
+// ReplyUI is ReplyVerbatim with an optional A2UI rich body (see ValidateUI);
+// text stays the plain fallback.
+func (l *Ledger) ReplyUI(id, by, text, verbatim string, ui json.RawMessage, options []Option, freeText bool) (Item, error) {
 	if err := validateReplyInput(text, options); err != nil {
 		return Item{}, err
 	}
+	if err := ValidateUI(ui); err != nil {
+		return Item{}, err
+	}
+	ui = compactUI(ui)
 	var updated Item
 	err := l.locked(true, func(st *store) error {
 		it, err := findItem(st, id)
@@ -1334,6 +1348,7 @@ func (l *Ledger) ReplyVerbatim(id, by, text, verbatim string, options []Option, 
 			Time:     l.clock().UTC(),
 			Text:     text,
 			Verbatim: verbatim,
+			UI:       ui,
 			By:       by,
 		}
 		if len(options) > 0 {
@@ -2017,7 +2032,15 @@ func validate(item *Item) error {
 	if err := checkOptionsAsks(item.Options); err != nil {
 		return err
 	}
+	if err := ValidateUI(item.UI); err != nil {
+		return err
+	}
+	item.UI = compactUI(item.UI)
 	for i := range item.Messages {
+		if err := ValidateUI(item.Messages[i].UI); err != nil {
+			return err
+		}
+		item.Messages[i].UI = compactUI(item.Messages[i].UI)
 		if err := oneRecommended(item.Messages[i].Options); err != nil {
 			return err
 		}
@@ -2129,6 +2152,7 @@ func cloneOptions(src []Option) []Option {
 
 func cloneItem(src *Item) Item {
 	item := *src
+	item.UI = cloneRaw(src.UI)
 	if src.Options != nil {
 		item.Options = cloneOptions(src.Options)
 	}
@@ -2168,12 +2192,20 @@ func cloneItem(src *Item) Item {
 			item.Messages[i].WrittenAt = cloneTime(src.Messages[i].WrittenAt)
 			item.Messages[i].ReceivedAt = cloneTime(src.Messages[i].ReceivedAt)
 			item.Messages[i].AskedAt = cloneTime(src.Messages[i].AskedAt)
+			item.Messages[i].UI = cloneRaw(src.Messages[i].UI)
 		}
 	}
 	if src.Delivery != nil {
 		item.Delivery = append([]Delivery(nil), src.Delivery...)
 	}
 	return item
+}
+
+func cloneRaw(b json.RawMessage) json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	return append(json.RawMessage(nil), b...)
 }
 
 func cloneTime(t *time.Time) *time.Time {
@@ -2216,6 +2248,7 @@ func ensureMessages(it *Item) {
 		Time:     it.CreatedAt.UTC(),
 		Text:     it.Question,
 		Verbatim: it.Verbatim,
+		UI:       cloneRaw(it.UI),
 	}
 	if len(it.Options) > 0 {
 		msg.Options = cloneOptions(it.Options)

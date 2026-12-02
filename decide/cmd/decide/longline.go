@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/chorong-sh/chorong/decide"
 )
 
 // rejectLongLinesFlag returns a usage error when --long-lines is passed.
@@ -25,6 +28,22 @@ A person reads this in an inbox, often at a glance. Expected shape:
 
 // resolveVerbatim returns the verbatim draft from --verbatim or --verbatim-file.
 // The file is read byte for byte. Passing both is a usage error.
+// readUIFile reads and checks an A2UI rich body (see decide.ValidateUI).
+// No path means no body.
+func readUIFile(path string) (json.RawMessage, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: user-specified body file path
+	if err != nil {
+		return nil, fmt.Errorf("decide ui file: %w", err)
+	}
+	if err := decide.ValidateUI(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func resolveVerbatim(verbatim, verbatimFile string) (string, error) {
 	if verbatim != "" && verbatimFile != "" {
 		return "", fmt.Errorf("decide verbatim comes from --verbatim or --verbatim-file, not both")

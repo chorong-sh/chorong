@@ -122,7 +122,7 @@ func usage(w io.Writer) {
     [--parent <id>] [--owner <label>] [--owner-replies-only] [--kind relay|type-in] \
     --option key:label [--ask key="person: what"] [--ask-link key=url] --rec key \
     [--free-text] [--options-only] [--deadline RFC3339] [--link url] [--topic t] \
-    [--notify-pane pane] [--type-text text] [--where place] [--verbatim-file path] [--json] <question>
+    [--notify-pane pane] [--type-text text] [--where place] [--verbatim-file path] [--ui-file path] [--json] <question>
   decide ask ls [--open] [--json]
   decide ask show [--json] <ask-id>
   decide ask add [--event <ev-id>] [--link url] [--json] <item-id> "<person>: <what>"
@@ -160,7 +160,7 @@ func usage(w io.Writer) {
   decide targets [--json]
   decide send --to <name> [--verbatim-file path] [--json] [--via cli|ui] [<text>]
   decide send --id <id> [--to owner|worker|both] [--verbatim-file path] [--json] [--via cli|ui] [<text>]
-  decide reply <id> [--option key:label ...] [--rec key] [--free-text] [--verbatim-file path] [--json] <text>
+  decide reply <id> [--option key:label ...] [--rec key] [--free-text] [--verbatim-file path] [--ui-file path] [--json] <text>
   decide reassign <id> [--owner <label>] [--notify-pane <pane>] [--json]
   decide assign <id> <agent> [--notify-pane <pane>] [--json]
   decide assign <id> --clear [--json]
@@ -191,6 +191,7 @@ func usage(w io.Writer) {
 Text for ask, reply, send, done, withdraw, and status set may be a positional argument, --text-file <path>, or - for stdin.
 Author text must follow inbox shape rules: verdict on the first line (max 100 chars, followed by a blank line or bullet), no paragraph over 3 lines, max 160 chars per line, and max 1200 chars total.
 Pass --verbatim-file <path> (or --verbatim <text>) on ask, reply, or send for an exact post draft or forwarded user text (shown as a quote block without shape checks).
+Pass --ui-file <path> on ask or reply to attach an A2UI rich body that decide web renders; the question or text stays the plain fallback (see docs/items.md).
 Use reassign when the owning tab is retired, or for a handoff to another agent.
 Use assign when another agent works on an item while its owner stays; the
 worker is notified at agentbus:<agent> unless --notify-pane says otherwise.
@@ -667,7 +668,7 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
-	args = hoistFlags(args, map[string]bool{"option": true, "rec": true, "ask": true, "ask-link": true, "verbatim": true, "verbatim-file": true})
+	args = hoistFlags(args, map[string]bool{"option": true, "rec": true, "ask": true, "ask-link": true, "verbatim": true, "verbatim-file": true, "ui-file": true})
 	fs := flag.NewFlagSet("reply", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "print the thread as JSON")
@@ -675,6 +676,7 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	freeText := fs.Bool("free-text", false, "allow an answer that is not an option")
 	verbatim := fs.String("verbatim", "", "exact post draft shown as a quote block without shape checks")
 	verbatimFile := fs.String("verbatim-file", "", "file containing exact post draft shown as a quote block without shape checks")
+	uiFile := fs.String("ui-file", "", "file containing an A2UI rich body; the text stays the plain fallback")
 	var options stringList
 	var askSpecs stringList
 	var askLinks stringList
@@ -683,6 +685,10 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&askLinks, "ask-link", "link for an ask option: [key=]<url-or-ref> (repeatable)")
 	if code, stop := stopped(parseFlags(fs, args)); stop {
 		return code
+	}
+	ui, err := readUIFile(*uiFile)
+	if err != nil {
+		return fail(stderr, err, 2)
 	}
 	id, text, err := pairBody(fs.Args(), "id", "text", file)
 	if err != nil {
@@ -709,7 +715,7 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	allowFree := len(opts) > 0 && *freeText
 	by := senderOf(context.Background())
 	return withItem(stdout, stderr, *jsonOut, false, func(led *decide.Ledger) (decide.Item, error) {
-		return led.ReplyVerbatim(id, by, text, verb, opts, allowFree)
+		return led.ReplyUI(id, by, text, verb, ui, opts, allowFree)
 	})
 }
 
@@ -1059,6 +1065,7 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 	ownerRepliesOnly := fs.Bool("owner-replies-only", false, "only the owner may reply or send on this item")
 	verbatim := fs.String("verbatim", "", "exact post draft shown as a quote block without shape checks")
 	verbatimFile := fs.String("verbatim-file", "", "file containing exact post draft shown as a quote block without shape checks")
+	uiFile := fs.String("ui-file", "", "file containing an A2UI rich body; the question stays the plain fallback")
 	deadline := fs.String("deadline", "", "deadline in RFC3339")
 	notifyPane := fs.String("notify-pane", "", "pane stored for a later notify command (or pull for polling)")
 	typeText := fs.String("type-text", "", "exact text to type")
@@ -1095,6 +1102,10 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
+	ui, err := readUIFile(*uiFile)
+	if err != nil {
+		return fail(stderr, err, 2)
+	}
 	k := askKind(*kind, class)
 	allowFree := askFreeText(class, k, *freeText, *optionsOnly, cfg.OptionsOnly)
 	caller := detectCaller(context.Background())
@@ -1103,6 +1114,7 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
+	item.UI = ui
 	for _, topic := range topics {
 		next, terr := decide.AddTopicTag(item.Tags, topic)
 		if terr != nil {

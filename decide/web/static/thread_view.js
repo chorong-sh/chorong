@@ -5,6 +5,7 @@ import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { renderText } from './text_view.js';
 import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
+import { renderUI } from './ui_view.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
@@ -285,7 +286,9 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       ...msgActions);
     const li = el('li', { class: 'msg' + (m.author === 'human' ? ' mine' : '') }, head);
     if (m.optionKey) li.append(el('p', { class: 'muted', text: `answered: ${m.optionKey}${m.optionLabel ? ' ' + m.optionLabel : ''}` }));
-    if (m.text) li.append(renderText(m.text));
+    const rich = m.ui ? renderUI(m.ui) : null;
+    if (rich) li.append(rich);
+    else if (m.text) li.append(renderText(m.text));
     if (m.verbatim) li.append(verbatimCard(m.verbatim));
     return li;
   }

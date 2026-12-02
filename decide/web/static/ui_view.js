@@ -1,0 +1,27 @@
+// Renders an A2UI rich body (see ui_model.js) as plain elements. Text only
+// ever becomes text nodes and http(s) anchors. Images become links: the
+// page's CSP keeps third-party URLs from loading, and a link never fetches.
+import { el, linked } from './dom.js';
+import { uiTree } from './ui_model.js';
+
+function render(n) {
+  const kids = () => n.children.map(render);
+  switch (n.type) {
+    case 'Text': return el('p', { class: 'ui-text', 'data-variant': n.props.variant }, ...linked(n.props.text));
+    case 'Column': case 'Row':
+      return el('div', { class: n.type === 'Row' ? 'ui-row' : 'ui-col', 'data-justify': n.props.justify, 'data-align': n.props.align }, ...kids());
+    case 'List': return el('ul', { class: 'ui-list', 'data-direction': n.props.direction }, ...kids().map((k) => el('li', {}, k)));
+    case 'Card': return el('div', { class: 'ui-card' }, ...kids());
+    case 'Divider': return el('hr', { class: 'ui-divider', 'data-axis': n.props.axis });
+    case 'Image': return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
+      text: '🖼 ' + (n.props.description || n.props.url) });
+  }
+  return null;
+}
+
+// renderUI returns the body's DOM, or null when the body cannot be
+// rendered and the caller should show the plain text instead.
+export function renderUI(ui) {
+  const tree = uiTree(ui);
+  return tree && el('div', { class: 'ui-body' }, render(tree));
+}

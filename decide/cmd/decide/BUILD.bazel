@@ -92,6 +92,7 @@ go_test(
         "text_test.go",
         "thread_test.go",
         "toolcli_test.go",
+        "ui_file_test.go",
         "verify_test.go",
         "web_test.go",
     ],
