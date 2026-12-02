@@ -65,6 +65,7 @@ go_library(
         "static/swipe.js",
         "static/text_render.js",
         "static/text_view.js",
+        "static/toast.js",
         "static/thread_model.js",
         "static/thread_view.js",
         "static/ui_model.js",

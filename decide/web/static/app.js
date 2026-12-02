@@ -19,16 +19,12 @@ import { createKeymap, isTextField } from './keymap.js';
 import { createAutoArchiver } from './auto_archive.js';
 import { toggleHelp, isHelpOpen, closeHelp } from './help_sheet.js';
 
+import { createToast } from './toast.js';
+
 const $ = (id) => document.getElementById(id);
 // toast shows a short message in the live region.
-let toastTimer = 0;
-function toast(msg) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
-}
+const showToast = createToast($('toast'));
+function toast(msg) { showToast(msg); }
 
 // Theme: system | light | dark, persisted per browser.
 const THEMES = ['system', 'light', 'dark'];

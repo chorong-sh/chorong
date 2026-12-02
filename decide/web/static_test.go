@@ -466,3 +466,21 @@ func TestMenusAreGroupedScrollableAndQuietlyFocused(t *testing.T) {
 		}
 	}
 }
+
+func TestToastSitsBottomLeftWithATimeBar(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.toast { position: fixed; left: calc(1rem + env(safe-area-inset-left, 0px)); right: auto;`,
+		`width: max-content; max-width: min(24rem, calc(100vw - 2rem));`,
+		`.toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px;`,
+		`.toast.paused .toast-bar { animation-play-state: paused; }`,
+		`@media (prefers-reduced-motion: reduce) { .toast-bar { display: none; } }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	if strings.Contains(css, "margin: 0 auto; max-width: 28rem") {
+		t.Error("the toast is still a centered bar")
+	}
+}
