@@ -534,6 +534,12 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 [data-skin="glass"] button.danger { color: var(--text); }
 [data-skin="glass"] .chip { border-radius: 999px; }
 [data-skin="glass"] .contact-main, [data-skin="glass"] .contact .star { background: transparent; box-shadow: none; }
+[data-skin="glass"] .row-menu {
+  border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
+}
+[data-skin="glass"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="glass"] .row-menu .act:hover, [data-skin="glass"] .row-menu .act:focus-visible { background: var(--btn-bg); box-shadow: var(--btn-shadow); }
 
 /* Fields. */
 [data-skin="glass"] input, [data-skin="glass"] textarea, [data-skin="glass"] select {
