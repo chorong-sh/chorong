@@ -10,6 +10,7 @@ go_library(
     srcs = [
         "alias.go",
         "asks.go",
+        "attach.go",
         "avatar.go",
         "avatarconfig.go",
         "class.go",
@@ -66,6 +67,7 @@ go_test(
     size = "medium",
     srcs = [
         "asks_test.go",
+        "attach_test.go",
         "avatar_test.go",
         "avatarconfig_test.go",
         "class_test.go",

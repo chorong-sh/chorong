@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -679,4 +680,28 @@ func matchAll(text string, words []string) bool {
 		}
 	}
 	return true
+}
+
+// getAttachment serves a stored image by its sha256. The page shows it
+// same-origin; opened on its own it is sandboxed and never sniffed.
+func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
+	led, err := decide.Open(s.Backend.Dir)
+	if err != nil {
+		fail(w, fmt.Errorf("open decide ledger: %w", err), http.StatusInternalServerError)
+		return
+	}
+	path, typ, err := led.AttachmentFile(r.PathValue("sha"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, http.StatusNotFound, "no such attachment")
+		return
+	case err != nil:
+		fail(w, badRequest("%v", err), 0)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", typ)
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeFile(w, r, path)
 }

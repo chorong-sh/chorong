@@ -122,7 +122,7 @@ func usage(w io.Writer) {
     [--parent <id>] [--owner <label>] [--owner-replies-only] [--kind relay|type-in] \
     --option key:label [--ask key="person: what"] [--ask-link key=url] --rec key \
     [--free-text] [--options-only] [--deadline RFC3339] [--link url] [--topic t] \
-    [--notify-pane pane] [--type-text text] [--where place] [--verbatim-file path] [--ui-file path] [--json] <question>
+    [--notify-pane pane] [--type-text text] [--where place] [--verbatim-file path] [--ui-file path] [--attach image ...] [--json] <question>
   decide ask ls [--open] [--json]
   decide ask show [--json] <ask-id>
   decide ask add [--event <ev-id>] [--link url] [--json] <item-id> "<person>: <what>"
@@ -160,7 +160,7 @@ func usage(w io.Writer) {
   decide targets [--json]
   decide send --to <name> [--verbatim-file path] [--json] [--via cli|ui] [<text>]
   decide send --id <id> [--to owner|worker|both] [--verbatim-file path] [--json] [--via cli|ui] [<text>]
-  decide reply <id> [--option key:label ...] [--rec key] [--free-text] [--verbatim-file path] [--ui-file path] [--json] <text>
+  decide reply <id> [--option key:label ...] [--rec key] [--free-text] [--verbatim-file path] [--ui-file path] [--attach image ...] [--json] <text>
   decide reassign <id> [--owner <label>] [--notify-pane <pane>] [--json]
   decide assign <id> <agent> [--notify-pane <pane>] [--json]
   decide assign <id> --clear [--json]
@@ -192,6 +192,7 @@ Text for ask, reply, send, done, withdraw, and status set may be a positional ar
 Author text must follow inbox shape rules: verdict on the first line (max 100 chars, followed by a blank line or bullet), no paragraph over 3 lines, max 160 chars per line, and max 1200 chars total.
 Pass --verbatim-file <path> (or --verbatim <text>) on ask, reply, or send for an exact post draft or forwarded user text (shown as a quote block without shape checks).
 Pass --ui-file <path> on ask or reply to attach an A2UI rich body that decide web renders; the question or text stays the plain fallback (see docs/items.md).
+Pass --attach <image> (png, jpeg or webp, up to 5 MiB, at most 6) to file a screenshot with the message; a body Image can show it with "url": "attachment:<file name>".
 Use reassign when the owning tab is retired, or for a handoff to another agent.
 Use assign when another agent works on an item while its owner stays; the
 worker is notified at agentbus:<agent> unless --notify-pane says otherwise.
@@ -668,7 +669,7 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
-	args = hoistFlags(args, map[string]bool{"option": true, "rec": true, "ask": true, "ask-link": true, "verbatim": true, "verbatim-file": true, "ui-file": true})
+	args = hoistFlags(args, map[string]bool{"option": true, "rec": true, "ask": true, "ask-link": true, "verbatim": true, "verbatim-file": true, "ui-file": true, "attach": true})
 	fs := flag.NewFlagSet("reply", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "print the thread as JSON")
@@ -677,6 +678,8 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	verbatim := fs.String("verbatim", "", "exact post draft shown as a quote block without shape checks")
 	verbatimFile := fs.String("verbatim-file", "", "file containing exact post draft shown as a quote block without shape checks")
 	uiFile := fs.String("ui-file", "", "file containing an A2UI rich body; the text stays the plain fallback")
+	var attach stringList
+	fs.Var(&attach, "attach", "png, jpeg or webp image to attach (repeatable)")
 	var options stringList
 	var askSpecs stringList
 	var askLinks stringList
@@ -687,6 +690,10 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	ui, err := readUIFile(*uiFile)
+	if err != nil {
+		return fail(stderr, err, 2)
+	}
+	atts, err := storeAttachFiles([]string(attach), ui)
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
@@ -715,7 +722,7 @@ func cmdReply(args []string, stdout, stderr io.Writer) int {
 	allowFree := len(opts) > 0 && *freeText
 	by := senderOf(context.Background())
 	return withItem(stdout, stderr, *jsonOut, false, func(led *decide.Ledger) (decide.Item, error) {
-		return led.ReplyUI(id, by, text, verb, ui, opts, allowFree)
+		return led.ReplyAttach(id, by, text, verb, ui, atts, opts, allowFree)
 	})
 }
 
@@ -1066,6 +1073,8 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 	verbatim := fs.String("verbatim", "", "exact post draft shown as a quote block without shape checks")
 	verbatimFile := fs.String("verbatim-file", "", "file containing exact post draft shown as a quote block without shape checks")
 	uiFile := fs.String("ui-file", "", "file containing an A2UI rich body; the question stays the plain fallback")
+	var attach stringList
+	fs.Var(&attach, "attach", "png, jpeg or webp image to attach (repeatable)")
 	deadline := fs.String("deadline", "", "deadline in RFC3339")
 	notifyPane := fs.String("notify-pane", "", "pane stored for a later notify command (or pull for polling)")
 	typeText := fs.String("type-text", "", "exact text to type")
@@ -1106,6 +1115,10 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 2)
 	}
+	atts, err := storeAttachFiles([]string(attach), ui)
+	if err != nil {
+		return fail(stderr, err, 2)
+	}
 	k := askKind(*kind, class)
 	allowFree := askFreeText(class, k, *freeText, *optionsOnly, cfg.OptionsOnly)
 	caller := detectCaller(context.Background())
@@ -1115,6 +1128,7 @@ func cmdAsk(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err, 2)
 	}
 	item.UI = ui
+	item.Attachments = atts
 	for _, topic := range topics {
 		next, terr := decide.AddTopicTag(item.Tags, topic)
 		if terr != nil {
@@ -1893,6 +1907,9 @@ func writeShow(w io.Writer, it *decide.Item) {
 	writeTime(w, "withdrawnAt", it.WithdrawnAt)
 	if it.SnoozedUntil != nil {
 		fmt.Fprintf(w, "snoozed until: %s\n", it.SnoozedUntil.Local().Format(time.RFC3339))
+	}
+	for _, a := range it.Attachments {
+		fmt.Fprintf(w, "attachment: %s (%s, %d bytes)\n", a.Name, a.Type, a.Size)
 	}
 	if it.Answer != nil {
 		fmt.Fprintf(w, "answer: %s\n", decide.AnswerText(it))

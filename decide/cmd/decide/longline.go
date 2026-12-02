@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/chorong-sh/chorong/decide"
@@ -56,4 +58,46 @@ func resolveVerbatim(verbatim, verbatimFile string) (string, error) {
 		return "", fmt.Errorf("decide verbatim file: %w", err)
 	}
 	return string(raw), nil
+}
+
+// storeAttachFiles stores each --attach file under its base name and
+// checks them against the body's attachment: images.
+func storeAttachFiles(paths []string, ui json.RawMessage) ([]decide.Attachment, error) {
+	if len(paths) == 0 {
+		return nil, decide.CheckUIAttachments(ui, nil) //nolint:wrapcheck // names the problem
+	}
+	led, err := openLedger()
+	if err != nil {
+		return nil, err
+	}
+	atts := make([]decide.Attachment, 0, len(paths))
+	for _, p := range paths {
+		data, err := readBounded(p, decide.MaxAttachmentBytes)
+		if err != nil {
+			return nil, fmt.Errorf("decide attach %s: %w", p, err)
+		}
+		a, err := led.StoreAttachment(filepath.Base(p), data)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // names the file and the problem
+		}
+		atts = append(atts, a)
+	}
+	return atts, decide.CheckUIAttachments(ui, atts) //nolint:wrapcheck // names the problem
+}
+
+// readBounded reads path, refusing more than limit bytes.
+func readBounded(path string, limit int) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: user-specified attachment path
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller names the file
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller names the file
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("larger than %d bytes", limit)
+	}
+	return data, nil
 }

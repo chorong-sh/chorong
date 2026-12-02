@@ -996,3 +996,36 @@ func TestAnswerCarriesInputValues(t *testing.T) {
 		t.Fatalf("answer = %+v", got)
 	}
 }
+
+func TestAttachmentsAreServedSameOrigin(t *testing.T) {
+	a := newAPI(t)
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...)
+	att, err := a.open().StoreAttachment("shot.png", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := a.do("GET", "/api/v1/attachments/"+att.SHA256, "")
+	if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), png) {
+		t.Fatalf("GET attachment = %d %q", r.Code, r.Body.Bytes())
+	}
+	for k, want := range map[string]string{
+		"Content-Type":            "image/png",
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "default-src 'none'; sandbox",
+		"Cache-Control":           "private, max-age=31536000, immutable",
+	} {
+		if got := r.Header().Get(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	a.wantErr(a.do("GET", "/api/v1/attachments/"+strings.Repeat("a", 64), ""), 404)
+	a.wantErr(a.do("GET", "/api/v1/attachments/..%2f..%2fetc%2fpasswd", ""), 400)
+	a.wantErr(a.do("GET", "/api/v1/attachments/ABC", ""), 400)
+}
+
+func TestAttachmentsNeedAuth(t *testing.T) {
+	h := tokenHandler(t)
+	if w := do(h, req{method: "GET", path: "/api/v1/attachments/" + strings.Repeat("a", 64)}); w.Code != 401 {
+		t.Fatalf("unauthenticated attachment = %d, want 401", w.Code)
+	}
+}

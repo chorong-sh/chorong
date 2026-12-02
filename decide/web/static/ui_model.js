@@ -17,6 +17,8 @@ const ids = (v) => (v === undefined ? [] : Array.isArray(v) && v.every(str) ? v 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 // A Table cell is a scalar shown as text; null is an empty cell.
 const cell = (v) => (v === null ? '' : ['string', 'number', 'boolean'].includes(typeof v) ? String(v) : undefined);
+const ATTACHMENT = 'attachment:';
+export const ATTACHMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const bool = (v) => typeof v === 'boolean';
 const optStr = (v) => v === undefined || str(v);
 const INPUTS = ['CheckBox', 'ChoicePicker', 'TextField', 'DateTimeInput', 'Slider'];
@@ -46,9 +48,16 @@ function node(c) {
     case 'Divider':
       if (c.axis !== undefined && !['horizontal', 'vertical'].includes(c.axis)) return null;
       return { props: { axis: c.axis ?? 'horizontal' }, kids: [] };
-    case 'Image':
-      if (!str(c.url) || !httpURL(c.url) || (c.description !== undefined && !str(c.description))) return null;
+    case 'Image': {
+      if (!str(c.url) || (c.description !== undefined && !str(c.description))) return null;
+      // attachment:<name> names an image filed with the same message.
+      if (c.url.startsWith(ATTACHMENT)) {
+        const name = c.url.slice(ATTACHMENT.length);
+        return ATTACHMENT_NAME.test(name) ? { props: compact({ attachment: name, description: c.description }), kids: [] } : null;
+      }
+      if (!httpURL(c.url)) return null;
       return { props: compact({ url: c.url, description: c.description }), kids: [] };
+    }
     // Table and Chart are decide extensions: the dashboard panel kinds.
     case 'Table': {
       const { columns, rows } = c;
@@ -195,4 +204,13 @@ export function uiTree(ui) {
     return { type: c.component, props: n.props, children };
   };
   return build('root', 1);
+}
+
+// attachmentRefs lists the attachment names a body's images point at.
+export function attachmentRefs(ui) {
+  const out = [];
+  const walk = (n) => { if (n.type === 'Image' && n.props.attachment) out.push(n.props.attachment); n.children.forEach(walk); };
+  const tree = uiTree(ui);
+  if (tree) walk(tree);
+  return out;
 }

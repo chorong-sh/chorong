@@ -4756,3 +4756,20 @@ func TestItemViewSummarizesAnsweredInputValues(t *testing.T) {
 		t.Errorf("answer message lacks the values summary:\n%s", text.String())
 	}
 }
+
+func TestMessageBlockListsAttachments(t *testing.T) {
+	t.Parallel()
+	m := New(t.TempDir())
+	msg := decide.Message{
+		Author: "ada", Time: time.Now(), Text: "Is this the bug?",
+		Attachments: []decide.Attachment{{Name: "shot.png", Type: "image/png", Size: 2048}},
+	}
+	it := decide.Item{ID: "D-1", Messages: []decide.Message{msg}}
+	var text strings.Builder
+	for _, l := range m.messageBlock(&it, msg, 0, 0, 100, nil, time.Now(), time.UTC) {
+		text.WriteString(visibleLine(l.text) + "\n")
+	}
+	if !strings.Contains(text.String(), "attachment: shot.png (2 KB, open in decide web)") {
+		t.Errorf("message block lacks the attachment line:\n%s", text.String())
+	}
+}

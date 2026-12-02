@@ -3635,6 +3635,9 @@ func (m *Model) messageBlock(it *decide.Item, msg decide.Message, i, last, bodyW
 	for _, line := range questionLines(msg.Text, bodyWidth, re, !m.NoHyperlinks) {
 		block = append(block, indentLine(line))
 	}
+	for _, a := range msg.Attachments {
+		block = append(block, indentLine(screenLine{text: plainText(fmt.Sprintf("attachment: %s (%d KB, open in decide web)", a.Name, (a.Size+1023)/1024))}))
+	}
 	for _, v := range decide.UIValuesSummary(it.UI, msg.Values) {
 		for _, line := range questionLines(v, bodyWidth, re, !m.NoHyperlinks) {
 			block = append(block, indentLine(line))

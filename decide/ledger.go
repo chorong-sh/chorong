@@ -109,6 +109,8 @@ type Message struct {
 	Options     []Option        `json:"options,omitempty"`
 	OptionKey   string          `json:"optionKey,omitempty"`
 	OptionLabel string          `json:"optionLabel,omitempty"`
+	// Attachments are images filed with this message; see StoreAttachment.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Values are the input values sent with an answer, as in Answer.
 	Values         json.RawMessage `json:"values,omitempty"`
 	Via            string          `json:"via,omitempty"`
@@ -167,11 +169,13 @@ type Item struct {
 	Question string `json:"question"`
 	Verbatim string `json:"verbatim,omitempty"`
 	// UI is an optional A2UI rich body; Question stays the plain fallback.
-	UI       json.RawMessage `json:"ui,omitempty"`
-	Messages []Message       `json:"messages,omitempty"`
-	Options  []Option        `json:"options,omitempty"`
-	FreeText bool            `json:"freeText"`
-	Owner    string          `json:"owner"`
+	UI json.RawMessage `json:"ui,omitempty"`
+	// Attachments are images filed with the question; see StoreAttachment.
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Messages    []Message    `json:"messages,omitempty"`
+	Options     []Option     `json:"options,omitempty"`
+	FreeText    bool         `json:"freeText"`
+	Owner       string       `json:"owner"`
 	// AskingAgent is the canonical asking agent resolved when the item was filed.
 	AskingAgent string `json:"askingAgent,omitempty"`
 	// RawOwner is the owner name exactly as filed before alias resolution.
@@ -357,6 +361,9 @@ func (l *Ledger) Create(item *Item) (Item, error) {
 	}
 	stored := cloneItem(item)
 	if err := validate(&stored); err != nil {
+		return Item{}, err
+	}
+	if err := l.checkAttachments(stored.UI, stored.Attachments); err != nil {
 		return Item{}, err
 	}
 	if !isUICreated(&stored) {
@@ -1340,10 +1347,18 @@ func (l *Ledger) ReplyVerbatim(id, by, text, verbatim string, options []Option, 
 // ReplyUI is ReplyVerbatim with an optional A2UI rich body (see ValidateUI);
 // text stays the plain fallback.
 func (l *Ledger) ReplyUI(id, by, text, verbatim string, ui json.RawMessage, options []Option, freeText bool) (Item, error) {
+	return l.ReplyAttach(id, by, text, verbatim, ui, nil, options, freeText)
+}
+
+// ReplyAttach is ReplyUI with stored attachments on the message.
+func (l *Ledger) ReplyAttach(id, by, text, verbatim string, ui json.RawMessage, atts []Attachment, options []Option, freeText bool) (Item, error) {
 	if err := validateReplyInput(text, options); err != nil {
 		return Item{}, err
 	}
 	if err := ValidateUI(ui); err != nil {
+		return Item{}, err
+	}
+	if err := l.checkAttachments(ui, atts); err != nil {
 		return Item{}, err
 	}
 	ui = compactUI(ui)
@@ -1371,6 +1386,7 @@ func (l *Ledger) ReplyUI(id, by, text, verbatim string, ui json.RawMessage, opti
 			UI:       ui,
 			By:       by,
 		}
+		msg.Attachments = append([]Attachment(nil), atts...)
 		if len(options) > 0 {
 			msg.Options = cloneOptions(options)
 			it.Options = cloneOptions(options)
@@ -2173,6 +2189,7 @@ func cloneOptions(src []Option) []Option {
 func cloneItem(src *Item) Item {
 	item := *src
 	item.UI = cloneRaw(src.UI)
+	item.Attachments = append([]Attachment(nil), src.Attachments...)
 	if src.Options != nil {
 		item.Options = cloneOptions(src.Options)
 	}
@@ -2213,6 +2230,7 @@ func cloneItem(src *Item) Item {
 			item.Messages[i].ReceivedAt = cloneTime(src.Messages[i].ReceivedAt)
 			item.Messages[i].AskedAt = cloneTime(src.Messages[i].AskedAt)
 			item.Messages[i].UI = cloneRaw(src.Messages[i].UI)
+			item.Messages[i].Attachments = append([]Attachment(nil), src.Messages[i].Attachments...)
 		}
 	}
 	if src.Delivery != nil {
@@ -2270,6 +2288,7 @@ func ensureMessages(it *Item) {
 		Verbatim: it.Verbatim,
 		UI:       cloneRaw(it.UI),
 	}
+	msg.Attachments = append([]Attachment(nil), it.Attachments...)
 	if len(it.Options) > 0 {
 		msg.Options = cloneOptions(it.Options)
 	}

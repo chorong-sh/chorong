@@ -2,11 +2,31 @@
 // ever becomes text nodes and http(s) anchors. Images become links: the
 // page's CSP keeps third-party URLs from loading, and a link never fetches.
 import { el, linked } from './dom.js';
-import { uiTree, inputValue } from './ui_model.js';
+import { uiTree, inputValue, attachmentRefs } from './ui_model.js';
 import { boardTable, chartNodes } from './panel_view.js';
 
 // Body headings sit under the page's own h1 to h3.
 const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
+
+const SHA = /^[0-9a-f]{64}$/;
+const attachmentURL = (a) => (a && SHA.test(a.sha256) ? '/api/v1/attachments/' + a.sha256 : null);
+
+// attachmentImage shows a stored image, served by decide itself, as a
+// link to the full size.
+function attachmentImage(a, description) {
+  const src = attachmentURL(a);
+  if (!src) return el('span', { class: 'ui-image missing', text: '🖼 ' + a.name });
+  return el('a', { class: 'ui-attachment', href: src, target: '_blank', rel: 'noopener' },
+    el('img', { src, alt: description || a.name, loading: 'lazy', decoding: 'async' }));
+}
+
+// attachmentGallery shows a message's attachments that its body does not
+// already show, or null when there are none.
+export function attachmentGallery(atts, ui) {
+  const shown = new Set(attachmentRefs(ui));
+  const rest = (atts ?? []).filter((a) => !shown.has(a.name) && attachmentURL(a));
+  return rest.length ? el('div', { class: 'attachments' }, ...rest.map((a) => attachmentImage(a))) : null;
+}
 
 // control builds an element and sets its live properties, which the
 // attributes only seed.
@@ -72,8 +92,14 @@ function render(n, ctx) {
     case 'List': return el('ul', { class: 'ui-list', 'data-direction': n.props.direction }, ...kids().map((k) => el('li', {}, k)));
     case 'Card': return el('div', { class: 'ui-card' }, ...kids());
     case 'Divider': return el('hr', { class: 'ui-divider', 'data-axis': n.props.axis });
-    case 'Image': return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
-      text: '🖼 ' + (n.props.description || n.props.url) });
+    case 'Image': {
+      if (n.props.attachment) {
+        const a = ctx.attachments.find((x) => x.name === n.props.attachment);
+        return a ? attachmentImage(a, n.props.description) : el('span', { class: 'ui-image missing', text: '🖼 ' + n.props.attachment });
+      }
+      return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
+        text: '🖼 ' + (n.props.description || n.props.url) });
+    }
     case 'Table': return el('div', { class: 'ui-table' },
       boardTable(n.props.columns, n.props.rows, (r) => r, () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));
@@ -82,13 +108,14 @@ function render(n, ctx) {
 }
 
 // renderUI returns the body's DOM, or null when the body cannot be
-// rendered and the caller should show the plain text instead. values fill
+// rendered and the caller should show the plain text instead. attachments
+// are the message's stored images that attachment: Images name. values fill
 // the inputs (a draft or a sent answer); disabled locks them. The root's
 // uiValues() reads every input back, keyed by component id.
-export function renderUI(ui, { values = null, disabled = false } = {}) {
+export function renderUI(ui, { values = null, disabled = false, attachments = [] } = {}) {
   const tree = uiTree(ui);
   if (!tree) return null;
-  const ctx = { values, disabled, read: [] };
+  const ctx = { values, disabled, attachments: attachments ?? [], read: [] };
   const root = el('div', { class: 'ui-body' }, render(tree, ctx));
   root.uiValues = () => Object.fromEntries(ctx.read.map((r) => r()));
   return root;

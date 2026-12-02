@@ -59,6 +59,7 @@ func (s *Server) Watcher() *inboxrpc.Watcher { return s.state().watcher }
 func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/snapshot", s.snapshot)
 	mux.HandleFunc("GET /api/v1/items/{id}", s.getItem)
+	mux.HandleFunc("GET /api/v1/attachments/{sha}", s.getAttachment)
 	mux.HandleFunc("GET /api/v1/status", s.getStatus)
 	mux.HandleFunc("GET /api/v1/panels", s.getPanels)
 	mux.HandleFunc("GET /api/v1/contacts", s.contacts)

@@ -102,7 +102,7 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `List`    | `children`, `direction` `vertical` or `horizontal` |
 | `Card`    | `child` (one id) |
 | `Divider` | `axis` `horizontal` or `vertical` |
-| `Image`   | `url` (absolute http or https), `description` |
+| `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
 | `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
 | `CheckBox` | `label` (required), `value` (a boolean) |
@@ -182,8 +182,40 @@ components and 8 levels deep. Anything else (an unknown component such as
 and what was found, and nothing is stored. Answer options stay decide's
 own (`--option`), not A2UI buttons.
 
-The web never loads a body's image: an `Image` shows as a link with its
-description, so a body cannot make the page fetch a third-party URL. Text
+The web never loads a body's external image: an `Image` with an http(s)
+URL shows as a link with its description, so a body cannot make the page
+fetch a third-party URL.
+
+#### Attachments
+
+`decide ask` and `decide reply` take `--attach <image>` (repeatable, at
+most 6): a png, jpeg or webp of up to 5 MiB, recognized by its content,
+not its name. The bytes are kept in the ledger directory under
+`attachments/`, named by their SHA-256, and the message lists them as
+`attachments` (`name`, `type`, `size`, `sha256`; the item's own question
+has them on the item too). The name is the file's base name and must be
+letters, digits, `.`, `_` and `-`.
+
+A body `Image` shows one with `"url": "attachment:<name>"`, a decide
+extension: decide web loads it from itself (`/api/v1/attachments/<sha256>`,
+behind the same login) as an image that opens full size. An
+`attachment:` name that the message did not attach exits 2 and stores
+nothing. Attachments the body does not place show as thumbnails under the
+message. The TUI and `decide show` list them by name and size; another
+A2UI renderer cannot load them, so say in the text what the image shows.
+
+```bash
+decide ask --owner ada --kind relay --option fix:Fix --option skip:Skip --rec fix \
+  --attach login.png --ui-file body.json "Login page shows a blank form after the redirect. Fix it?"
+```
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["h", "shot"]},
+  {"id": "h", "component": "Text", "text": "Blank form after the redirect", "variant": "h2"},
+  {"id": "shot", "component": "Image", "url": "attachment:login.png", "description": "login page, blank form"}
+]}
+``` Text
 is plain text with http(s) URLs as links; it is never parsed as HTML or
 Markdown. In `--json` the body is in the item's `ui` and `messages[].ui`.
 

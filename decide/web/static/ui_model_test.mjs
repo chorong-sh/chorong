@@ -169,3 +169,10 @@ test('inputSummary lists answered values as label: value in body order', () => {
   assert.deepEqual(inputSummary(inputs, null), []);
   assert.deepEqual(inputSummary(null, { force: true }), []);
 });
+
+test('uiTree keeps an attachment: image by name and refuses bad names', () => {
+  const img = (url) => uiTree(body({ id: 'root', component: 'Image', url, description: 'bug' }));
+  assert.deepEqual(img('attachment:shot-1.png').props, { attachment: 'shot-1.png', description: 'bug' });
+  for (const u of ['attachment:', 'attachment:../x.png', 'attachment:a b.png', 'attachment:.x', 'attachment://x']) assert.equal(img(u), null, u);
+  assert.equal(img('https://example.com/a.png').props.url, 'https://example.com/a.png');
+});

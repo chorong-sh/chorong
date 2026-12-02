@@ -175,10 +175,7 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 		if err != nil {
 			return err
 		}
-		if !httpURL(u) {
-			return fmt.Errorf(`"url" must be an absolute http(s) URL, found %q`, u)
-		}
-		return nil
+		return checkUIImageURL(u)
 	case "Table":
 		return checkUITable(raw)
 	case "Chart":

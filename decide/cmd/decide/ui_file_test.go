@@ -89,3 +89,46 @@ func TestShowSummarizesAnsweredInputValues(t *testing.T) {
 		t.Fatalf("show --json answer.values = %s", got.Answer.Values)
 	}
 }
+
+func TestAttachOnAskAndReply(t *testing.T) {
+	useState(t)
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(shot, append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := writeUIFile(t, `{"components": [{"id": "root", "component": "Image", "url": "attachment:shot.png", "description": "login page"}]}`)
+	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+		"--attach", shot, "--ui-file", body, "Is this the login bug?")
+	if code != 0 {
+		t.Fatalf("ask --attach = %d\n%s", code, stderr)
+	}
+	id := strings.TrimSpace(stdout)
+	got := showJSON(t, id)
+	if len(got.Attachments) != 1 || got.Attachments[0].Name != "shot.png" || got.Attachments[0].Type != "image/png" {
+		t.Fatalf("attachments = %+v", got.Attachments)
+	}
+	out, _, _ := runCLI("show", id)
+	if !strings.Contains(out, "attachment: shot.png (image/png, 40 bytes)\n") {
+		t.Fatalf("show text =\n%s", out)
+	}
+	if _, stderr, code := runCLI("reply", id, "--attach", shot, "Same page after the fix."); code != 0 {
+		t.Fatalf("reply --attach = %d\n%s", code, stderr)
+	}
+	if msgs := showJSON(t, id).Messages; len(msgs[len(msgs)-1].Attachments) != 1 {
+		t.Fatalf("reply attachments = %+v", msgs[len(msgs)-1].Attachments)
+	}
+
+	gif := filepath.Join(dir, "x.gif")
+	_ = os.WriteFile(gif, []byte("GIF89a......"), 0o600)
+	for name, args := range map[string][]string{
+		"gif":     {"--attach", gif},
+		"missing": {"--attach", filepath.Join(dir, "nope.png")},
+		"unref":   {"--ui-file", body},
+	} {
+		_, stderr, code := runCLI(append([]string{"reply", id}, append(args, "x")...)...)
+		if code != 2 || !strings.Contains(stderr, "attach") {
+			t.Errorf("%s: reply = %d\n%s", name, code, stderr)
+		}
+	}
+}

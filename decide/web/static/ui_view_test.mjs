@@ -135,3 +135,31 @@ test('renderUI shows given values and can disable every control', async () => {
     assert.deepEqual(root.uiValues(), { prs: ['2'], force: true, why: '', when: '', risk: 3 }, 'an out-of-range value keeps the initial one');
   } finally { globalThis.document = prev; }
 });
+
+test('attachment images render as same-origin <img> links; unknown names and other URLs stay links', async () => {
+  const prev = globalThis.document;
+  globalThis.document = { createElement: (t) => new FakeEl(t), createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }) };
+  try {
+    const { renderUI, attachmentGallery } = await import('./ui_view.js');
+    const sha = 'a'.repeat(64);
+    const atts = [{ name: 'shot.png', type: 'image/png', size: 9, sha256: sha }, { name: 'extra.webp', type: 'image/webp', size: 9, sha256: 'b'.repeat(64) }];
+    const ui = { components: [
+      { id: 'root', component: 'Column', children: ['a', 'b', 'c'] },
+      { id: 'a', component: 'Image', url: 'attachment:shot.png', description: 'login <b>page</b>' },
+      { id: 'b', component: 'Image', url: 'attachment:ghost.png' },
+      { id: 'c', component: 'Image', url: 'https://example.com/x.png' },
+    ] };
+    const nodes = all(renderUI(ui, { attachments: atts }));
+    const imgs = nodes.filter((n) => n.tagName === 'IMG');
+    assert.deepEqual(imgs.map((n) => [n.attrs.src, n.attrs.alt]), [[`/api/v1/attachments/${sha}`, 'login <b>page</b>']]);
+    assert.ok(nodes.some((n) => n.tagName === 'A' && n.attrs.href === `/api/v1/attachments/${sha}`), 'the image opens full size');
+    assert.ok(nodes.some((n) => /ghost\.png/.test(n.textContent ?? '') && n.tagName !== 'IMG'), 'a missing attachment shows its name');
+    assert.ok(nodes.some((n) => n.tagName === 'A' && n.attrs.href === 'https://example.com/x.png'), 'external stays a link');
+    assert.equal(nodes.filter((n) => n.tagName === 'IMG' && /example\.com/.test(n.attrs.src)).length, 0, 'external never loads');
+
+    const gallery = all(attachmentGallery(atts, ui)).filter((n) => n.tagName === 'IMG');
+    assert.deepEqual(gallery.map((n) => n.attrs.alt), ['extra.webp'], 'the gallery shows only what the body does not');
+    assert.equal(attachmentGallery([], ui), null);
+    assert.equal(attachmentGallery([{ name: 'x.png', sha256: '../../etc' }], null), null, 'a bad sha is never put in a URL');
+  } finally { globalThis.document = prev; }
+});
