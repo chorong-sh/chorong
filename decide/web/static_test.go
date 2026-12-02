@@ -346,12 +346,17 @@ func TestAirSkinDesign(t *testing.T) {
 		`[data-skin="air"] .row-wrap { border-bottom: 0; }`,
 		`[data-skin="air"] .row-wrap .row { flex-direction: row; align-items: center; }`,
 		`[data-skin="air"] .row-top, [data-skin="air"] .row-bottom { display: contents; }`,
-		`[data-skin="air"] .row[aria-current="true"] { background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }`,
+		`[data-skin="air"] .row[aria-current="true"], [data-skin="air"] .channel[aria-current="true"] { background: var(--current-tint); box-shadow: none; }`,
+		`[data-skin="air"] .post[aria-current="true"] .post-bubble { outline: 0; background: color-mix(in srgb, var(--text) 8%, var(--surface)); }`,
 		`[data-skin="air"] .group-head .count::before, [data-skin="air"] .group-head .count::after { content: none; }`,
-		`[data-skin="air"] .thread-head .cls-D { display: none; }`,
+		`[data-skin="air"] .thread-head .cls-D, [data-skin="air"] .post-head .cls-D { display: none; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
 		}
+	}
+	// A current row is a tint, not a bar along its rounded edge.
+	if strings.Contains(css, "inset 3px 0 0 var(--accent)") {
+		t.Error("styles.css still draws the left accent bar on the current row")
 	}
 }
