@@ -342,13 +342,18 @@ func TestAirSkinIsScopedAndThemed(t *testing.T) {
 func TestAirSkinDesign(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
-		`  [data-skin="air"] .app { gap: 1rem; padding: 1rem; }`,
+		// Corners nest inside the window's: each radius is its parent's
+		// minus the inset between them.
+		`  --window-radius: 26px; --frame-inset: 10px;`,
+		`  --pane-radius: calc(var(--window-radius) - var(--frame-inset));`,
+		`  --card-radius: max(8px, calc(var(--pane-radius) - .5rem));`,
+		`  [data-skin="air"] .app { gap: 1rem; padding: var(--frame-inset); }`,
 		`[data-skin="air"] .row-wrap { border-bottom: 0; }`,
 		`[data-skin="air"] .row-wrap .row { flex-direction: row; align-items: center; }`,
 		`[data-skin="air"] .row-top, [data-skin="air"] .row-bottom { display: contents; }`,
 		`[data-skin="air"] .row[aria-current="true"], [data-skin="air"] .channel[aria-current="true"] { background: var(--current-tint); box-shadow: none; }`,
 		`[data-skin="air"] .post[aria-current="true"] .post-bubble { outline: 0; background: color-mix(in srgb, var(--text) 8%, var(--surface)); }`,
-		`[data-skin="air"] .side-section { margin-top: .5rem; padding: .3rem .3rem .35rem; border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--glass); }`,
+		`[data-skin="air"] .side-section { margin-top: .5rem; padding: .3rem .3rem .35rem; border: 1px solid var(--glass-edge); border-radius: var(--card-radius); background: var(--glass); }`,
 		`[data-skin="air"] .channel, [data-skin="air"] .section-toggle, [data-skin="air"] .side-more { -webkit-backdrop-filter: none; backdrop-filter: none; }`,
 		`[data-skin="air"] .group-head .count::before, [data-skin="air"] .group-head .count::after { content: none; }`,
 		`[data-skin="air"] .thread-head .cls-D, [data-skin="air"] .post-head .cls-D { display: none; }`,

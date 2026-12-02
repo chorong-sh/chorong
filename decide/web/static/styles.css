@@ -437,6 +437,12 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 /* Air style (Settings > Style): grayscale frosted panes and glass controls.
    Opt-in through data-skin="air"; it reuses the tokens above where it can. */
 :root[data-skin="air"] {
+  /* Corners nest inside the window's: each radius is its parent's minus the
+     inset between them. 26px is the macOS 26 window corner; on older
+     systems (about 10px) the panes fall back to the 8px minimum. */
+  --window-radius: 26px; --frame-inset: 10px;
+  --pane-radius: calc(var(--window-radius) - var(--frame-inset));
+  --card-radius: max(8px, calc(var(--pane-radius) - .5rem));
   --bg: #f4f4f5; --surface: rgba(255, 255, 255, .78); --text: #18181a; --muted: #6b6b70;
   --border: rgba(0, 0, 0, .10); --accent: #2a2a2e; --accent-text: #ffffff;
   --danger: #b42318; --warn-bg: rgba(0, 0, 0, .06);
@@ -493,13 +499,13 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 [data-skin="air"] .topbar { border-bottom-color: var(--border); }
 [data-skin="air"] dialog.sheet { border-color: var(--glass-edge); box-shadow: var(--pane-shadow); }
 @media (min-width: 840px) {
-  [data-skin="air"] .app { gap: 1rem; padding: 1rem; }
-  [data-skin="air"] .topbar { border: 1px solid var(--glass-edge); border-radius: 18px; box-shadow: var(--pane-shadow); }
+  [data-skin="air"] .app { gap: 1rem; padding: var(--frame-inset); }
+  [data-skin="air"] .topbar { border: 1px solid var(--glass-edge); border-radius: var(--pane-radius); box-shadow: var(--pane-shadow); }
   [data-skin="air"] .nav, [data-skin="air"] .list, [data-skin="air"] .detail {
-    border: 1px solid var(--glass-edge); border-radius: 22px; box-shadow: var(--pane-shadow);
+    border: 1px solid var(--glass-edge); border-radius: var(--pane-radius); box-shadow: var(--pane-shadow);
   }
   [data-skin="air"] .nav { padding: .5rem; gap: .15rem; }
-  [data-skin="air"] .nav a { border-radius: 10px; }
+  [data-skin="air"] .nav a { border-radius: var(--card-radius); }
   [data-skin="air"] .list, [data-skin="air"] .detail { padding: .75rem 1rem; }
   [data-skin="air"] .detail:has(.reply) { padding-bottom: 0; }
 }
@@ -617,7 +623,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 /* Each sidebar section is one frosted card: its header row and its
    channels inside, collapsing to the header alone. Sidebar buttons drop the
    frosted fill, which drew every header and channel as a pill of its own. */
-[data-skin="air"] .side-section { margin-top: .5rem; padding: .3rem .3rem .35rem; border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--glass); }
+[data-skin="air"] .side-section { margin-top: .5rem; padding: .3rem .3rem .35rem; border: 1px solid var(--glass-edge); border-radius: var(--card-radius); background: var(--glass); }
 [data-skin="air"] .side-section .section-head { padding: 0 .1rem; }
 [data-skin="air"] .channel, [data-skin="air"] .section-toggle, [data-skin="air"] .side-more { -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-skin="air"] .channel-row .side-more { background: transparent; }
