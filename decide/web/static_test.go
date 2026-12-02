@@ -315,3 +315,22 @@ func TestKeyHintsCanBeHidden(t *testing.T) {
 		t.Errorf("styles.css is missing %q", want)
 	}
 }
+
+// The Glass style is opt-in: it must be scoped to data-skin="glass" and
+// follow both the system dark mode and a forced theme.
+func TestGlassSkinIsScopedAndThemed(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`:root[data-skin="glass"] {`,
+		`:root[data-skin="glass"]:not([data-theme="light"]) {`,
+		`:root[data-skin="glass"][data-theme="dark"] {`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	app := do(tokenHandler(t), req{method: "GET", path: "/static/app.js"}).Body.String()
+	if !strings.Contains(app, "const SKINS = ['classic', 'glass'];") {
+		t.Error("app.js does not offer the classic and glass styles")
+	}
+}

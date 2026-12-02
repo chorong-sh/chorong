@@ -60,6 +60,21 @@ function setAutoArchive(on) {
   try { localStorage.setItem('autoArchive', on ? '1' : '0'); } catch { /* private mode */ }
   if (on && started) autoArchiver.sweep(store.state.items ?? []);
 }
+// Style: classic | glass, persisted per browser. Independent of the theme.
+const SKINS = ['classic', 'glass'];
+function getSkin() {
+  try { const s = localStorage.getItem('skin'); if (SKINS.includes(s)) return s; } catch { /* private mode */ }
+  return 'classic';
+}
+function setSkin(s) {
+  try { localStorage.setItem('skin', s); } catch { /* private mode */ }
+  applySkin(s);
+}
+function applySkin(s) {
+  if (s === 'classic') document.documentElement.removeAttribute('data-skin');
+  else document.documentElement.setAttribute('data-skin', s);
+}
+applySkin(getSkin());
 
 // Shortcut hints: shown unless turned off, per browser. The shortcuts work
 // either way.
@@ -186,7 +201,7 @@ const contactsView = createContactsView({
 });
 const asksView = createAsksView({ root: $('main'), toast });
 const settingsView = createSettingsView({
-  root: $('main'), toast, themes: THEMES, getTheme, setTheme, getKeyHints, setKeyHints,
+  root: $('main'), toast, themes: THEMES, getTheme, setTheme, getKeyHints, setKeyHints, skins: SKINS, getSkin, setSkin,
   autoArchive: { get: getAutoArchive, set: setAutoArchive },
   connection: () => connState,
   signOut: async () => { try { await api.logout(); } catch { /* ignore */ } showLogin(); },

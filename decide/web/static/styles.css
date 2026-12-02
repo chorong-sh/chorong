@@ -431,3 +431,146 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .fyi-group { margin-top: .75rem; }
 .fyi-group > summary { display: list-item; cursor: pointer; font-size: .85rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .fyi-group > ul, .fyi-group > ol { opacity: .7; }
+.seg-label { margin: .5rem 0 .25rem; font-size: .85rem; }
+
+/* Glass style (Settings > Style): grayscale frosted panes and raised controls.
+   Opt-in through data-skin="glass"; it reuses the tokens above where it can. */
+:root[data-skin="glass"] {
+  --bg: #f4f4f5; --surface: rgba(255, 255, 255, .78); --text: #18181a; --muted: #6b6b70;
+  --border: rgba(0, 0, 0, .10); --accent: #2a2a2e; --accent-text: #ffffff;
+  --danger: #b42318; --warn-bg: rgba(0, 0, 0, .06);
+  --c-A: #7c5cd6; --c-D: #3d6fd9; --c-Q: #b7861a; --c-T: #2f8f57; --c-R: #c4622d; --c-I: #2b8a9e; --c-N: #8a8a90;
+  --glass: rgba(255, 255, 255, .58); --glass-edge: rgba(255, 255, 255, .75);
+  --pane-shadow: 0 10px 30px rgba(0, 0, 0, .12), inset 0 1px 0 rgba(255, 255, 255, .7);
+  --btn-top: #ffffff; --btn-bot: #ececee; --btn-edge: rgba(0, 0, 0, .16); --btn-sheen: rgba(255, 255, 255, .65);
+  --well: rgba(242, 242, 244, .85);
+  --primary-top: #4a4a50; --primary-edge: rgba(0, 0, 0, .6);
+  --bg-1: #e9e9ec; --bg-2: #f7f7f8; --bg-3: #d9d9dd;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="glass"]:not([data-theme="light"]) {
+    --bg: #1c1c1f; --surface: rgba(40, 40, 44, .78); --text: #ececee; --muted: #9a9aa0;
+    --border: rgba(255, 255, 255, .08); --accent: #e6e6e9; --accent-text: #141416;
+    --danger: #ff8a80; --warn-bg: rgba(255, 255, 255, .08);
+    --c-A: #a58bf0; --c-D: #7aa2f7; --c-Q: #e0b354; --c-T: #6cc890; --c-R: #ef9a62; --c-I: #6cc4d6; --c-N: #8a8a90;
+    --glass: rgba(30, 30, 33, .55); --glass-edge: rgba(255, 255, 255, .10);
+    --pane-shadow: 0 12px 34px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
+    --btn-top: #3a3a3f; --btn-bot: #26262a; --btn-edge: rgba(255, 255, 255, .12); --btn-sheen: rgba(255, 255, 255, .10);
+    --well: rgba(12, 12, 14, .6);
+    --primary-top: #ffffff; --primary-edge: rgba(255, 255, 255, .5);
+    --bg-1: #1c1c1f; --bg-2: #2e2e33; --bg-3: #121214;
+  }
+}
+:root[data-skin="glass"][data-theme="dark"] {
+  --bg: #1c1c1f; --surface: rgba(40, 40, 44, .78); --text: #ececee; --muted: #9a9aa0;
+  --border: rgba(255, 255, 255, .08); --accent: #e6e6e9; --accent-text: #141416;
+  --danger: #ff8a80; --warn-bg: rgba(255, 255, 255, .08);
+  --c-A: #a58bf0; --c-D: #7aa2f7; --c-Q: #e0b354; --c-T: #6cc890; --c-R: #ef9a62; --c-I: #6cc4d6; --c-N: #8a8a90;
+  --glass: rgba(30, 30, 33, .55); --glass-edge: rgba(255, 255, 255, .10);
+  --pane-shadow: 0 12px 34px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
+  --btn-top: #3a3a3f; --btn-bot: #26262a; --btn-edge: rgba(255, 255, 255, .12); --btn-sheen: rgba(255, 255, 255, .10);
+  --well: rgba(12, 12, 14, .6);
+  --primary-top: #ffffff; --primary-edge: rgba(255, 255, 255, .5);
+  --bg-1: #1c1c1f; --bg-2: #2e2e33; --bg-3: #121214;
+}
+[data-skin="glass"] body {
+  background:
+    radial-gradient(40rem 30rem at 10% 10%, var(--bg-1), transparent 60%),
+    radial-gradient(36rem 28rem at 90% 20%, var(--bg-2), transparent 60%),
+    radial-gradient(40rem 30rem at 60% 100%, var(--bg-3), transparent 60%),
+    var(--bg-1);
+  background-attachment: fixed;
+}
+[data-skin="glass"] .topbar, [data-skin="glass"] .nav, [data-skin="glass"] .list, [data-skin="glass"] .detail,
+[data-skin="glass"] dialog.sheet, [data-skin="glass"] .reply {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
+}
+[data-skin="glass"] .topbar { border-bottom-color: var(--border); }
+[data-skin="glass"] dialog.sheet { border-color: var(--glass-edge); box-shadow: var(--pane-shadow); }
+@media (min-width: 840px) {
+  [data-skin="glass"] .app { gap: .75rem; padding: .75rem; }
+  [data-skin="glass"] .topbar { border: 1px solid var(--glass-edge); border-radius: 16px; box-shadow: var(--pane-shadow); }
+  [data-skin="glass"] .nav, [data-skin="glass"] .list, [data-skin="glass"] .detail {
+    border: 1px solid var(--glass-edge); border-radius: 18px; box-shadow: var(--pane-shadow);
+  }
+  [data-skin="glass"] .nav { padding: .5rem; gap: .15rem; }
+  [data-skin="glass"] .nav a { border-radius: 10px; }
+  [data-skin="glass"] .list, [data-skin="glass"] .detail { padding: .75rem 1rem; }
+}
+[data-skin="glass"] .nav a[aria-current="page"] {
+  color: var(--text); background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--btn-sheen), 0 2px 8px rgba(0, 0, 0, .10);
+}
+[data-skin="glass"] .badge-count {
+  color: #fff; background: linear-gradient(#4a4a50, #1e1e22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 1px 3px rgba(0, 0, 0, .35);
+}
+
+/* Raised controls. */
+[data-skin="glass"] button {
+  border-color: var(--btn-edge); border-radius: 10px;
+  background: linear-gradient(var(--btn-top), var(--btn-bot));
+  box-shadow: inset 0 1px 0 var(--btn-sheen), 0 1px 2px rgba(0, 0, 0, .18), 0 3px 8px rgba(0, 0, 0, .06);
+}
+[data-skin="glass"] button:active:not(:disabled) { box-shadow: inset 0 2px 4px rgba(0, 0, 0, .25); transform: translateY(1px); }
+[data-skin="glass"] button[type="submit"], [data-skin="glass"] button.primary,
+[data-skin="glass"] .chip[aria-pressed="true"], [data-skin="glass"] .seg button[aria-pressed="true"],
+[data-skin="glass"] .rec-row[aria-pressed="true"] {
+  color: var(--accent-text); border-color: var(--primary-edge);
+  background: linear-gradient(var(--primary-top), var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 2px 6px rgba(0, 0, 0, .35);
+}
+[data-skin="glass"] button.danger { color: var(--text); }
+[data-skin="glass"] .chip { border-radius: 999px; }
+[data-skin="glass"] .contact-main, [data-skin="glass"] .contact .star { background: transparent; box-shadow: none; }
+
+/* Recessed fields. */
+[data-skin="glass"] input, [data-skin="glass"] textarea, [data-skin="glass"] select {
+  background: var(--well); border-color: var(--border); border-radius: 10px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .12);
+}
+[data-skin="glass"] pre { background: var(--well); border: 1px solid var(--border); border-radius: 10px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, .10); }
+
+/* Badges, rows and cards. */
+[data-skin="glass"] .cls { color: #fff; background: var(--c-N); border-color: transparent; border-radius: 6px; font-weight: 700; }
+[data-skin="glass"] .cls-A { background: var(--c-A); } [data-skin="glass"] .cls-D { background: var(--c-D); }
+[data-skin="glass"] .cls-Q { background: var(--c-Q); } [data-skin="glass"] .cls-T { background: var(--c-T); }
+[data-skin="glass"] .cls-R { background: var(--c-R); } [data-skin="glass"] .cls-I { background: var(--c-I); }
+[data-skin="glass"] .dot { background: var(--text); }
+[data-skin="glass"] .row-wrap { border-bottom-color: var(--border); }
+[data-skin="glass"] .row[aria-current="true"] { background: var(--surface); border-radius: 10px; box-shadow: inset 0 1px 0 var(--btn-sheen); }
+[data-skin="glass"] .row-actions { background: linear-gradient(to right, transparent, var(--bg) 2rem); }
+[data-skin="glass"] .folders a[aria-current="page"] { background: var(--surface); box-shadow: inset 0 1px 0 var(--btn-sheen), 0 1px 4px rgba(0, 0, 0, .08); }
+[data-skin="glass"] .approval-card, [data-skin="glass"] .type-in, [data-skin="glass"] .closed-card,
+[data-skin="glass"] .panel-card, [data-skin="glass"] .ask-row, [data-skin="glass"] .verbatim {
+  border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--btn-sheen), 0 4px 14px rgba(0, 0, 0, .08);
+}
+[data-skin="glass"] .approval-card h2 { color: var(--c-A); }
+[data-skin="glass"] .pill.rec { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+
+/* Messages read as chat bubbles: theirs on the left, mine on the right. */
+[data-skin="glass"] .messages { display: flex; flex-direction: column; gap: .6rem; padding: .25rem 0; }
+[data-skin="glass"] .msg {
+  align-self: flex-start; max-width: min(46rem, 92%); padding: .55rem .85rem; border: 1px solid var(--glass-edge);
+  border-radius: 4px 16px 16px 16px; background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--btn-sheen), 0 4px 14px rgba(0, 0, 0, .08);
+}
+[data-skin="glass"] .msg.mine {
+  align-self: flex-end; border-radius: 16px 4px 16px 16px; color: var(--accent-text); border-color: var(--primary-edge);
+  background: linear-gradient(160deg, var(--primary-top), var(--accent));
+}
+[data-skin="glass"] .msg.mine .msg-head, [data-skin="glass"] .msg.mine .msg-head .who, [data-skin="glass"] .msg.mine .muted { color: inherit; opacity: .8; }
+[data-skin="glass"] .msg.mine a { color: inherit; }
+[data-skin="glass"] .msg.msg-active { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-skin="glass"] .divider { color: var(--muted); }
+[data-skin="glass"] .fab {
+  color: var(--accent-text); background: linear-gradient(var(--primary-top), var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 6px 16px rgba(0, 0, 0, .35);
+}
+[data-skin="glass"] .toast { background: var(--accent); color: var(--accent-text); border-radius: 12px; }
+@media (prefers-reduced-transparency: reduce) {
+  [data-skin="glass"] .topbar, [data-skin="glass"] .nav, [data-skin="glass"] .list, [data-skin="glass"] .detail,
+  [data-skin="glass"] dialog.sheet, [data-skin="glass"] .reply { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
