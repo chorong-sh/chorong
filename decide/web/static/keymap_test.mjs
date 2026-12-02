@@ -267,3 +267,25 @@ test('help overlay sections match registry including not available on web entrie
   assert.equal(byName.get('list.archive').displayKeys, 'e / y');
   assert.equal(byName.get('detail.answer').displayKeys, '1–9');
 });
+
+test('with Enter bound to send, Shift+Enter and IME Enter stay in the text field', () => {
+  const payload = defaultPayload();
+  const send = payload.actions.find((a) => a.name === 'compose.send');
+  send.keys = ['enter', 'ctrl+s'];
+  const km = createKeymap(payload);
+  const typing = { scope: 'detail', typing: true };
+  assert.deepEqual(km.handleKey(ev('Enter'), typing), { type: 'action', action: 'compose.send' });
+  assert.deepEqual(km.handleKey(ev('s', { ctrlKey: true }), typing), { type: 'action', action: 'compose.send' });
+  assert.equal(km.handleKey(ev('Enter', { shiftKey: true }), typing), null, 'Shift+Enter is a newline');
+  assert.equal(km.handleKey(ev('Enter', { isComposing: true }), typing), null, 'Enter that confirms a Hangul syllable');
+  assert.equal(km.handleKey(ev('Enter', { keyCode: 229 }), typing), null, 'Safari reports IME Enter as keyCode 229 with isComposing false');
+  assert.equal(km.handleKey(ev('Process', { keyCode: 229 }), typing), null);
+});
+
+test('Shift with a named key is left to the browser, Shift with a character is not', () => {
+  for (const key of ['Enter', 'ArrowUp', 'ArrowDown', ' ', 'Backspace']) {
+    assert.equal(eventToStroke(ev(key, { shiftKey: true })), null, `shift+${key}`);
+  }
+  assert.equal(eventToStroke(ev('?', { shiftKey: true })), '?');
+  assert.equal(eventToStroke(ev('G', { shiftKey: true })), 'G');
+});
