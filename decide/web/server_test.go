@@ -112,7 +112,7 @@ func TestSecurityHeadersEverywhere(t *testing.T) {
 	} {
 		w := do(h, r)
 		for k, v := range map[string]string{
-			"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+			"Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
 			"X-Content-Type-Options":  "nosniff",
 			"Referrer-Policy":         "no-referrer",
 		} {

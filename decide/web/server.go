@@ -20,8 +20,9 @@ import (
 )
 
 // contentSecurityPolicy is sent on every response. The UI is same-origin
-// scripts and styles only.
-const contentSecurityPolicy = "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+// scripts and styles only; blob: images are the reply box's previews of
+// images still being attached.
+const contentSecurityPolicy = "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'"
 
 // shutdownGrace is how long Serve waits for in-flight requests.
 const shutdownGrace = 5 * time.Second
