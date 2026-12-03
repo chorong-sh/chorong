@@ -367,3 +367,16 @@ func TestAirSkinDesign(t *testing.T) {
 		t.Error("styles.css still draws the left accent bar on the current row")
 	}
 }
+
+func TestAirPhoneTabBarAndRowsHaveNoBlocksOrGaps(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`[data-skin="air"] .nav a[aria-current="page"] { color: var(--text); }`,
+		"@media (min-width: 840px) {\n  [data-skin=\"air\"] .nav a[aria-current=\"page\"] { background: var(--surface);",
+		`@media (max-width: 839px) { [data-skin="air"] .row .cls-D { display: none; } }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

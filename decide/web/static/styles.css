@@ -509,9 +509,11 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   [data-skin="air"] .list, [data-skin="air"] .detail { padding: .75rem 1rem; }
   [data-skin="air"] .detail:has(.reply) { padding-bottom: 0; }
 }
-[data-skin="air"] .nav a[aria-current="page"] {
-  color: var(--text); background: var(--surface);
-  box-shadow: inset 0 1px 0 var(--btn-sheen), 0 2px 8px rgba(0, 0, 0, .10);
+/* On a phone the tab bar is one glass strip through the home indicator,
+   so the current tab is only its text; the raised block is for the sidebar. */
+[data-skin="air"] .nav a[aria-current="page"] { color: var(--text); }
+@media (min-width: 840px) {
+  [data-skin="air"] .nav a[aria-current="page"] { background: var(--surface); box-shadow: inset 0 1px 0 var(--btn-sheen), 0 2px 8px rgba(0, 0, 0, .10); }
 }
 [data-skin="air"] .badge-count {
   color: #fff; background: linear-gradient(#4a4a50, #1e1e22);
@@ -620,6 +622,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 [data-skin="air"] .row .when { order: 2; margin-left: 0; font-size: .75rem; }
 [data-skin="air"] .row .pill { order: 1; }
 [data-skin="air"] .row .cls-D { visibility: hidden; }
+@media (max-width: 839px) { [data-skin="air"] .row .cls-D { display: none; } }
 /* Each sidebar section is one frosted card: its header row and its
    channels inside, collapsing to the header alone. Sidebar buttons drop the
    frosted fill, which drew every header and channel as a pill of its own. */
