@@ -329,6 +329,24 @@ test('a quiet-archived thread leaves the inbox for Done until its next message',
   const answered = { id: 'D-003', state: 'answered', createdAt: t(0), lastMessageAt: t(0), archivedAt: t(20) };
   const items = [hidden, back, answered];
   assert.deepEqual(selectFolder(items, 'inbox').map((it) => it.id), ['D-002']);
-  assert.deepEqual(selectFolder(items, 'done').map((it) => it.id), ['D-001']);
+  assert.deepEqual(selectFolder(items, 'done').map((it) => it.id).sort(), ['D-001', 'D-003']);
   assert.deepEqual(selectFolder(items, 'answered').map((it) => it.id), ['D-003']);
+});
+
+test('with the quiet archive on, answered and done threads stay in the inbox until hidden', () => {
+  const t = (m) => new Date(Date.UTC(2026, 11, 2, 12, m)).toISOString();
+  const answered = { id: 'D-001', state: 'answered', createdAt: t(0), lastMessageAt: t(10) };
+  const done = { id: 'D-002', state: 'done', createdAt: t(0), lastMessageAt: t(10), readAt: t(11) };
+  const open = { id: 'D-003', state: 'open', createdAt: t(0), lastMessageAt: t(10) };
+  const gone = { id: 'D-004', state: 'withdrawn', createdAt: t(0), lastMessageAt: t(10) };
+  const items = [answered, done, open, gone];
+  const ids = (f, keep) => selectFolder(items, f, Date.now(), keep).map((it) => it.id).sort();
+  assert.deepEqual(ids('inbox', true), ['D-001', 'D-002', 'D-003'], 'kept until quiet');
+  assert.deepEqual(ids('inbox', false), ['D-003'], 'off: answered and done leave at once');
+  assert.deepEqual(ids('answered', true), ['D-001'], 'Answered stays a view');
+  assert.deepEqual(ids('done', true), ['D-002'], 'Done stays a view');
+  answered.archivedAt = t(20);
+  done.archivedAt = t(20);
+  assert.deepEqual(ids('inbox', true), ['D-003'], 'hidden once quiet');
+  assert.deepEqual(ids('done', true), ['D-001', 'D-002'], 'Done is done or hidden');
 });

@@ -21,6 +21,7 @@ func (s *Server) quietArchiveLoop(ctx context.Context) {
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	s.quietArchivePass()
 	for {
 		select {
 		case <-ctx.Done():

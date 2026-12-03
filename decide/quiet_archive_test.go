@@ -32,7 +32,10 @@ func TestQuietArchivable(t *testing.T) {
 		{"marked unread", Item{State: StateOpen, Unread: true, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
 		{"off", Item{State: StateOpen, ReadAt: read(25), Messages: []Message{ask(30)}}, 0, false},
 		{"snoozed", Item{State: StateOpen, ReadAt: read(25), SnoozedUntil: &snooze, Messages: []Message{ask(30)}}, tenMin, false},
-		{"already done", Item{State: StateDone, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
+		{"done and read", Item{State: StateDone, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, true},
+		{"done and read, still within the quiet time", Item{State: StateDone, ReadAt: read(1), Messages: []Message{ask(5)}}, tenMin, false},
+		{"done but unread", Item{State: StateDoneUnread, Unread: true, Messages: []Message{ask(30)}}, tenMin, false},
+		{"answered, still within the quiet time", Item{State: StateAnswered, Messages: []Message{ask(30), mine(5)}}, tenMin, false},
 		{"withdrawn", Item{State: StateWithdrawn, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
 		{"already hidden", Item{State: StateOpen, ReadAt: read(25), ArchivedAt: read(15), Messages: []Message{ask(30)}}, tenMin, false},
 		{"hidden, then a new message I read", Item{State: StateOpen, ReadAt: read(15), ArchivedAt: read(25), Messages: []Message{ask(30), ask(20)}}, tenMin, true},
@@ -127,5 +130,38 @@ func TestCheckAutoArchiveQuietMinutes(t *testing.T) {
 	}
 	if got := (Config{}).AutoArchiveQuiet(); got != time.Duration(DefaultAutoArchiveQuietMinutes)*time.Minute {
 		t.Errorf("default AutoArchiveQuiet = %v", got)
+	}
+}
+
+// A manual Archive closes the thread and hides it at once, so it leaves
+// an inbox that keeps answered and done threads until they go quiet.
+func TestArchiveHidesTheThread(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { tick = tick.Add(time.Second); return tick }
+	for _, done := range []bool{false, true} {
+		q, err := l.Create(&Item{Class: ClassDecision, Kind: KindRelay, Owner: "ada", Question: "Ship it?", Options: []Option{{Key: "y", Label: "Yes"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			if _, err := l.Done(q.ID, "shipped"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cur, err := l.Get(q.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.Archive(q.ID, cur.LastMessageAt())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != StateDone || !got.QuietArchived() {
+			t.Errorf("already done %v: after Archive state %s, hidden %v; want done and hidden", done, got.State, got.QuietArchived())
+		}
 	}
 }

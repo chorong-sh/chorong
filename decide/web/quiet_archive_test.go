@@ -110,3 +110,45 @@ func TestQuietArchivePassSendsADelta(t *testing.T) {
 		t.Errorf("delta item = %v, want %s", item, n.ID)
 	}
 }
+
+// Answered and done threads I have read stay until they go quiet, then
+// the pass hides them like any other read thread.
+func TestQuietArchivePassHidesAnsweredAndDoneThreads(t *testing.T) {
+	a := newAPI(t)
+	led := a.open()
+	ans := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+	if _, err := led.Answer(ans.ID, "a", decide.ViaUI); err != nil {
+		t.Fatal(err)
+	}
+	done := a.create(&decide.Item{Question: "Ship it?", Options: []decide.Option{{Key: "y", Label: "Yes"}}})
+	if _, err := led.MarkRead(done.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.Done(done.ID, "shipped"); err != nil {
+		t.Fatal(err)
+	}
+	a.server.QuietArchive = func() (time.Duration, error) { return 10 * time.Minute, nil }
+	a.server.Clock = func() time.Time { return testNow().Add(5 * time.Minute) }
+	a.server.quietArchivePass()
+	for _, it := range []decide.Item{ans, done} {
+		if got := a.get(it); got.QuietArchived() {
+			t.Fatalf("%s hidden after 5 quiet minutes", it.ID)
+		}
+	}
+	a.server.Clock = func() time.Time { return testNow().Add(15 * time.Minute) }
+	a.server.quietArchivePass()
+	for _, it := range []decide.Item{ans, done} {
+		if got := a.get(it); !got.QuietArchived() {
+			t.Errorf("%s (%s) not hidden after 15 quiet minutes", it.ID, got.State)
+		}
+	}
+}
+
+func TestResyncCarriesTheQuietArchiveMinutes(t *testing.T) {
+	a, srv := newSSE(t)
+	a.server.QuietArchive = func() (time.Duration, error) { return 30 * time.Minute, nil }
+	c := openSSE(t, srv, "/api/v1/events", nil)
+	if f := c.next(true); f.event != "resync" || f.data["quietArchiveMinutes"] != float64(30) {
+		t.Fatalf("resync quietArchiveMinutes = %v", f.data["quietArchiveMinutes"])
+	}
+}

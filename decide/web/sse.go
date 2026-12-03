@@ -427,6 +427,13 @@ func (s *Server) resyncBody(ev inboxrpc.WatchEvent, bus []byte) (map[string]any,
 	if len(bus) == 0 {
 		body["busHealth"] = nil
 	}
+	// The inbox keeps answered and done threads only while the quiet
+	// archive is on to hide them later.
+	if s.QuietArchive != nil {
+		if quiet, err := s.QuietArchive(); err == nil {
+			body["quietArchiveMinutes"] = int(quiet / time.Minute)
+		}
+	}
 	if ev.OrgSpecModTime != nil {
 		body["orgSpecModTime"] = ev.OrgSpecModTime
 	}

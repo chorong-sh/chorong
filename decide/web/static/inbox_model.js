@@ -171,19 +171,21 @@ const snoozed = (it, now) => !!it.snoozedUntil && ms(it.snoozedUntil) > now;
 
 // selectFolder is ledger Select and SelectSnoozed. Inbox also holds
 // done-unread items. Snoozed items show only in the Snoozed folder, any
-// state, soonest wake first.
-export function selectFolder(items, folder, now = Date.now()) {
+// state, soonest wake first. keepSettled is on while the quiet archive
+// runs: the inbox then also keeps answered and done threads until the
+// archive hides them, instead of dropping them the moment they settle.
+export function selectFolder(items, folder, now = Date.now(), keepSettled = false) {
   if (folder === 'snoozed') {
     return items.filter((it) => snoozed(it, now))
       .sort((a, b) => ms(a.snoozedUntil) - ms(b.snoozedUntil));
   }
-  const inInbox = (it) => ['open', 'done-unread'].includes(it.state);
+  const inInbox = (it) => (keepSettled ? it.state !== 'withdrawn' : ['open', 'done-unread'].includes(it.state)) && !quietArchived(it);
   const pick = {
-    inbox: (it) => inInbox(it) && !quietArchived(it),
+    inbox: inInbox,
     answered: (it) => it.state === 'answered',
-    done: (it) => it.state === 'done' || (inInbox(it) && quietArchived(it)),
+    done: (it) => it.state === 'done' || (it.state !== 'withdrawn' && quietArchived(it)),
     withdrawn: (it) => it.state === 'withdrawn',
-  }[folder] ?? ((it) => inInbox(it) && !quietArchived(it));
+  }[folder] ?? inInbox;
   return sortItems(items.filter((it) => pick(it) && !snoozed(it, now)));
 }
 
@@ -293,9 +295,9 @@ export function deadlineLabel(t, now = Date.now()) {
 // inboxView is everything the list renders for one folder. The Inbox is
 // grouped; other folders are flat rows in Sort order. unread always
 // counts the inbox, whatever folder is open.
-export function inboxView(items, { folder = 'inbox', classes = [], query = '', agent = '' } = {}, now = Date.now()) {
-  const unread = unreadCount(selectFolder(items, 'inbox', now));
-  const base = selectFolder(items, folder, now);
+export function inboxView(items, { folder = 'inbox', classes = [], query = '', agent = '', keepSettled = false } = {}, now = Date.now()) {
+  const unread = unreadCount(selectFolder(items, 'inbox', now, keepSettled));
+  const base = selectFolder(items, folder, now, keepSettled);
   if (folder === 'inbox') {
     const entries = filterEntries(inboxEntries(base, classes), { query, agent });
     const groups = GROUPS.map(([group, label]) => ({ group, label, entries: entries.filter((e) => e.group === group) }))

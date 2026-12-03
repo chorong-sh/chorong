@@ -243,7 +243,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
   function render() {
     if (!state) return;
     if (drag) { stale = true; return; }
-    const { visible, hidden } = splitHidden(channelList(state.items), cfg);
+    const { visible, hidden } = splitHidden(channelList(state.items, Date.now(), state.quietArchiveMinutes > 0), cfg);
     laid = layoutSections(visible, cfg);
     root.replaceChildren(...laid.map(sectionBlock),
       newSectionControl(),

@@ -16,7 +16,7 @@ const ms = (t) => Date.parse(t) || 0;
 // channelList returns one entry per owner of any item, latest activity first;
 // needs counts inbox threads waiting on me, fyi the ones that only report
 // back: { name, needs, fyi, latest }.
-export function channelList(items, now = Date.now()) {
+export function channelList(items, now = Date.now(), keepSettled = false) {
   const byName = new Map();
   const channel = (it) => {
     const name = it.owner || '(unknown)';
@@ -28,7 +28,7 @@ export function channelList(items, now = Date.now()) {
     const t = lastStamp(it);
     if (ms(t) > ms(c.latest)) c.latest = t;
   }
-  for (const it of selectFolder(items, 'inbox', now)) {
+  for (const it of selectFolder(items, 'inbox', now, keepSettled)) {
     const c = channel(it);
     if (needsMe(it, now) && !quietNote(it)) c.needs++;
     else if (needsMe(it, now) || isFyi(it, now)) c.fyi++;

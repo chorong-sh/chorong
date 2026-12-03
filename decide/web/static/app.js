@@ -169,7 +169,7 @@ function renderNav(state) {
     const a = el('a', { href: name === 'folder' ? '#/folder/open' : '#/' + name, title: label,
       'aria-current': route.name === name ? 'page' : false }, icon(glyph), el('span', { class: 'nav-label', text: label }));
     const n = name === 'inbox'
-      ? waitingCount(selectFolder(state.items, 'inbox'))
+      ? waitingCount(selectFolder(state.items, 'inbox', Date.now(), state.quietArchiveMinutes > 0))
       : (name === 'asks' ? openAskCount(state.asks) : 0);
     if (n > 0) a.append(el('span', { class: 'badge-count', text: String(n), 'aria-label': `${n} ${name === 'asks' ? 'open' : 'waiting'}` }));
     return a;
@@ -197,6 +197,7 @@ const settingsView = createSettingsView({
   root: $('main'), toast, themes: THEMES, getTheme, setTheme, getKeyHints, setKeyHints, skins: SKINS, getSkin, setSkin,
   autoArchive: { get: getAutoArchive, set: setAutoArchive },
   connection: () => connState,
+  onQuietArchive: (m) => store.patch({ quietArchiveMinutes: m }),
   signOut: async () => { try { await api.logout(); } catch { /* ignore */ } showLogin(); },
 });
 const secondary = { compose: composeView, status: statusView, contacts: contactsView, asks: asksView, settings: settingsView };

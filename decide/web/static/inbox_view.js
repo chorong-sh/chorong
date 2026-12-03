@@ -212,7 +212,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   function render() {
     if (!state) return;
     const folder = folderOf(route);
-    const view = inboxView(state.items, { folder, classes: [...filter.classes], query: filter.query, agent: filter.agent });
+    const view = inboxView(state.items, { folder, classes: [...filter.classes], query: filter.query, agent: filter.agent, keepSettled: state.quietArchiveMinutes > 0 });
     const drafts = state.drafts;
     items = new Map(state.items.map((it) => [it.id, it]));
 

@@ -5,7 +5,7 @@ export const emptyState = () => ({
   seq: 0, items: [], status: null, panels: [], dashboardPanels: [], drafts: null, contacts: null,
   orgTree: null, display: null, busHealth: null, syncedAt: null,
   targets: [], agentbus: false, orgTreeEnabled: false,
-  reasons: [], asksEnabled: false, asks: [],
+  reasons: [], asksEnabled: false, asks: [], quietArchiveMinutes: 0,
 });
 
 // applyResync replaces everything the event carries and keeps the rest.
@@ -26,6 +26,7 @@ export function applyResync(state, ev, now = Date.now()) {
     reasons: ev.reasons ?? state.reasons ?? [],
     asksEnabled: ev.asksEnabled ?? state.asksEnabled ?? false,
     asks: ev.asks ?? state.asks ?? [],
+    quietArchiveMinutes: ev.quietArchiveMinutes ?? state.quietArchiveMinutes ?? 0,
     syncedAt: now,
   };
 }
@@ -181,5 +182,6 @@ export function createStore({ loadCached = loadSnapshot } = {}) {
     },
     stop() { es?.close(); es = null; conn = 'offline'; emit(); },
     reconnect: () => connect(),
+    patch(fields) { set({ ...state, ...fields }); },
   };
 }

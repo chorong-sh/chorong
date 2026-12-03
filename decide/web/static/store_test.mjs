@@ -114,3 +114,10 @@ test('a new store is connecting, not offline, until its first stream event', () 
   createStore().subscribe((_, conn) => { seen = conn; });
   assert.equal(seen, 'connecting');
 });
+
+test('resync keeps the quiet archive minutes, so the inbox knows whether to keep answered threads', () => {
+  const s1 = applyResync(emptyState(), { seq: 1, items: [], quietArchiveMinutes: 10 });
+  assert.equal(s1.quietArchiveMinutes, 10);
+  assert.equal(applyResync(s1, { seq: 2, items: [] }).quietArchiveMinutes, 10, 'kept when the event has none');
+  assert.equal(emptyState().quietArchiveMinutes, 0);
+});

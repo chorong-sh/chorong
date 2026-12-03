@@ -32,7 +32,7 @@ export function checkRow(id, label, get, set) {
   return el('label', { class: 'check-row', for: id }, box, ' ' + label);
 }
 
-export function createSettingsView({ root, toast, themes, getTheme, setTheme, getKeyHints, setKeyHints, skins = [], getSkin, setSkin, autoArchive, connection, signOut }) {
+export function createSettingsView({ root, toast, themes, getTheme, setTheme, getKeyHints, setKeyHints, skins = [], getSkin, setSkin, autoArchive, connection, signOut, onQuietArchive }) {
   let active = false;
   let authRequired = false;
   const push = { support: null, reg: null, sub: null, view: null, hubOn: true, form: formFromSub(null), msg: '', busy: false, loaded: false };
@@ -169,12 +169,13 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, ge
     const draw = () => seg.replaceChildren(...QUIET_CHOICES.map((m) => btn(quietLabel(m), async () => {
       try {
         await api.putSettings({ autoArchiveQuietMinutes: m });
+        onQuietArchive?.(m);
         current = m;
         draw();
       } catch { toast('Could not save. Try again.'); }
     }, '', { 'aria-pressed': String(m === current) })));
     box.append(el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
-      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long. It only moves: the agent still sees it as before and its next message brings it back. Unread threads and questions still waiting for your answer stay. The server does this, so it works with no browser open.' }));
+      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long. Until then it stays in the inbox, even after you answer it or it is done. It only moves: the agent still sees it as before and its next message brings it back. Unread threads and questions still waiting for your answer stay. Archive still removes a thread at once. With Off, a thread leaves the inbox as soon as you answer it or it is done. The server does this, so it works with no browser open.' }));
     api.settings().then((st) => {
       current = st?.autoArchiveQuietMinutes ?? null;
       draw();
