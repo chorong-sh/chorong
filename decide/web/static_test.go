@@ -314,17 +314,16 @@ func TestChromeIsReadyForAnIOSHomeScreenApp(t *testing.T) {
 	}
 }
 
-// Turning shortcut hints off in Settings hides every hint chip and the key
-// on answer options; the shortcuts keep working.
-// One line fills the 44px box with the text centered. Corners nest from the
-// pane in: the bar's, then the box's and Send & Archive's, then the send
-// button's, each its parent's minus the gap, with a floor. The send button has a 44px hit area, and the text keeps room
-// on its right so no line runs under it.
+// One line fills the 44px box with the text centered. The bar's corner
+// follows the pane's; the box and Send & Archive share the bar's curvature;
+// the send button nests in the box, its radius the box's minus the gap, with
+// a floor. The send button has a 44px hit area, and the text keeps room on
+// its right so no line runs under it.
 func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
 		`.reply { --reply-r: .5rem; --send-inset: .375rem; --send-r: max(.25rem, calc(var(--reply-r) - var(--send-inset))); }`,
-		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: max(.375rem, calc(var(--bar-r) - var(--bar-inset))); }`,
+		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: var(--bar-r); }`,
 		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
 		`@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply, .reply-text, .send-btn, .reply-archive) { corner-shape: squircle; } }`,
 		`.reply-field { position: relative; }`,
@@ -340,6 +339,8 @@ func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	}
 }
 
+// Turning shortcut hints off in Settings hides every hint chip and the key
+// on answer options; the shortcuts keep working.
 func TestKeyHintsCanBeHidden(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	want := ":root[data-key-hints=\"off\"] .key-hint, :root[data-key-hints=\"off\"] button.option .key { display: none; }"

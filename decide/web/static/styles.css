@@ -297,7 +297,7 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .reply.collapsed .reply-actions { display: none; }
 /* One line fills the box with the text centered; more lines grow it. Send
    sits inside the box's padding in its bottom-right corner, its corner
-   concentric with the box's: faint and off while the box is empty, charcoal
+   nested in the box's: faint and off while the box is empty, charcoal
    once it holds text. Send & Archive sits beside the box. */
 .reply-row { display: flex; gap: .5rem; align-items: flex-end; }
 .reply-row > .reply-field { flex: 1; min-width: 0; }
@@ -305,11 +305,11 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 :root .reply-row > button.reply-archive { flex: none; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; display: grid; place-items: center; font-size: 1.1rem; color: var(--text); border: 1px solid var(--border); border-radius: var(--reply-r); background: var(--bg); box-shadow: none; }
 [data-skin="air"] .reply-row > button.reply-archive { background: var(--well); box-shadow: inset 0 .5px 1px rgba(0, 0, 0, .10); }
 :root .reply-row > button.reply-archive:disabled { cursor: default; color: var(--muted); opacity: .5; }
-/* Corners nest: the bar's follows the pane's, the box's the bar's, the
-   send button's the box's, each its parent's minus the gap between them,
-   with a floor so the innermost stays visibly round. */
+/* The box and Send & Archive share the bar's curvature rather than nesting
+   inside it; the send button nests in the box, its radius the box's minus
+   the gap, with a floor so it stays visibly round. */
 .reply { --reply-r: .5rem; --send-inset: .375rem; --send-r: max(.25rem, calc(var(--reply-r) - var(--send-inset))); }
-[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: max(.375rem, calc(var(--bar-r) - var(--bar-inset))); }
+[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: var(--bar-r); }
 /* The bar keeps one inset on every side, phone too; its top border counts
    toward the top one. An empty banner row takes no grid row or gap. */
 [data-skin="air"] .reply { padding: calc(var(--bar-inset) - 1px) var(--bar-inset) var(--bar-inset); }
