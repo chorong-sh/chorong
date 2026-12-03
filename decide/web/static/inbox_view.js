@@ -177,20 +177,24 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     li.append(link);
     // Row actions live in one menu behind a ⋮ button, so they never take
     // row width.
+    if (!closed(it)) attachSwipe(li, { onArchive: () => archive(it), onSnooze: () => snoozeSheet(it, `${it.id}:row`) });
+    li.append(el('span', { class: 'row-actions' }, ...rowMenu(it, 'row-menu-')));
+    return li;
+  }
+
+  // rowMenu is a row's ⋮ button and its menu; feed posts reuse it.
+  function rowMenu(it, idPrefix) {
     const moreKey = `${it.id}:More`;
     const actions = [];
     if (!closed(it)) {
       actions.push(
         { text: 'Archive', label: `Archive ${it.id}`, hint: hint('list.archive'), run: () => archive(it) },
         { text: 'Snooze', label: `Snooze ${it.id}`, hint: hint('list.snooze'), run: () => snoozeSheet(it, moreKey) });
-      attachSwipe(li, { onArchive: () => archive(it), onSnooze: () => snoozeSheet(it, `${it.id}:row`) });
     }
     actions.push(
       { text: el('span', { class: 'act-icon' }, icon('good'), 'Good'), label: `Thumbs up ${it.id}`, hint: hint('list.good'), run: () => goodSheet(it, moreKey) },
       { text: 'Flag', label: `Flag ${it.id}`, hint: hint('list.flag'), run: () => flagSheet(it, moreKey) });
-    const [more, menu] = moreMenu({ id: 'row-menu-' + it.id, label: `More actions ${it.id}`, dataK: moreKey, actions });
-    li.append(el('span', { class: 'row-actions' }, more, menu));
-    return li;
+    return moreMenu({ id: idPrefix + it.id, label: `More actions ${it.id}`, dataK: moreKey, actions });
   }
 
   let feedAgent = '';
@@ -235,7 +239,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
       const posts = feedPosts(state.items, filter.agent, folder);
       body.replaceChildren(posts.length
-        ? renderFeed(posts, { onAnswer: answerFromFeed, current: route.name === 'item' ? route.arg : '' })
+        ? renderFeed(posts, { onAnswer: answerFromFeed, menu: (it) => rowMenu(it, 'post-menu-'), current: route.name === 'item' ? route.arg : '' })
         : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
       if (feedAgent !== filter.agent) {
         feedAgent = filter.agent;

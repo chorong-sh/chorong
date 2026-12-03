@@ -406,7 +406,7 @@ func TestAirBubblesAreFlat(t *testing.T) {
 	for _, want := range []string{
 		`border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r); background: var(--surface); box-shadow: none;`,
 		`:root { --bubble-r: 1.375rem; --bubble-tail: calc(var(--bubble-r) / 4); }`,
-		`.post-bubble { border: 1px solid var(--border); border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r);`,
+		`border: 1px solid var(--border); border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r); padding: .6rem 2.75rem .6rem .8rem;`,
 		`@supports (corner-shape: squircle) { [data-skin="air"] :is(.msg, .post-bubble) { corner-shape: squircle; } }`,
 		`align-self: flex-end; max-width: 70%; border: 0; border-radius: var(--bubble-r) var(--bubble-tail) var(--bubble-r) var(--bubble-r); color: var(--text); background: var(--mine-tint); box-shadow: none;`,
 		`[data-skin="air"] .msg.mine:not(.pending-answer) .msg-head { position: absolute; top: 100%; right: .25rem;`,
@@ -746,5 +746,19 @@ func TestTouchMessageMenuIsABareIcon(t *testing.T) {
 	want := `@media (hover: none) { :root .msg-actions > button.row-more { border-color: transparent; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }`
 	if !strings.Contains(css, want) {
 		t.Errorf("styles.css is missing %q", want)
+	}
+}
+
+// A feed post's ⋮ sits in the bubble's top-right corner, and the bubble
+// keeps room on its right so its first line never runs under the button.
+func TestFeedPostMenuSitsInTheBubbleCorner(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.post-bubble { position: relative; border: 1px solid var(--border);`,
+		`.post-bubble > .post-menu { position: absolute; top: .35rem; right: .35rem; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
 	}
 }
