@@ -393,11 +393,17 @@ test('an open channel that is a compose recipient gets a message box at the bott
     ta.value = 'x';
     ta.listeners.input();
     assert.equal(send.disabled, false);
+    ta.value = 'one\ntwo\nthree';
+    ta.scrollHeight = 96;
+    ta.listeners.input();
+    assert.equal(ta.style.height, '96px', 'the box grows with its lines');
+    ta.scrollHeight = 0;
 
     ta.value = 'please rerun';
     await view.sendComposer();
     assert.deepEqual(sent, [{ to: 'PR Reviewer', bus: false, text: 'please rerun' }]);
     assert.equal(ta.value, '', 'the box clears after a send');
+    assert.equal(ta.style.height, '', 'and drops back to one line');
 
     sendReply = { ok: false, status: 500, body: { error: 'relay session is not running' } };
     ta.value = 'again';

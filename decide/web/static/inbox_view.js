@@ -3,7 +3,7 @@
 // textContent; item text is never parsed as HTML.
 import { icon, sendButton } from './icons.js';
 import * as api from './api.js';
-import { el } from './dom.js';
+import { el, autosize } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
   FOLDERS, CLASS_CHIPS, inboxView, badgeOf, classLabel, hasUnread, effectiveClass, snippet, undelivered,
@@ -70,7 +70,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const c = { agent: '', rec: null, ready: false, sending: false, wantFocus: false };
     form.addEventListener('submit', (e) => { e.preventDefault(); sendNow(); });
     const syncSend = () => { send.disabled = c.sending || !ta.value.trim(); };
-    ta.addEventListener('input', syncSend);
+    ta.addEventListener('input', () => { autosize(ta); syncSend(); });
     const draw = () => {
       const wasHidden = box.hidden;
       box.hidden = !c.agent || !c.ready;
@@ -87,6 +87,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       if (agent === c.agent) { draw(); return; }
       Object.assign(c, { agent, rec: null, ready: false });
       ta.value = '';
+      autosize(ta);
       error.hidden = true;
       draw();
       if (!agent) return;
@@ -100,6 +101,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       try {
         const res = await api.post('/send', sendBody(c.rec, text));
         ta.value = '';
+        autosize(ta);
         error.hidden = true;
         feedSentByMe = true;
         toast(res?.notifyError ? `Sent, but notifying failed: ${res.notifyError}` : `Sent to ${c.rec.name}`);
