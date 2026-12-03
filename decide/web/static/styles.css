@@ -408,7 +408,11 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .post-head .id { font-size: .78rem; color: var(--muted); text-decoration: none; }
 .post-head .id:hover { text-decoration: underline; }
 .post-head time { font-size: .78rem; color: var(--muted); }
-.post-bubble { border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; padding: .6rem .8rem; background: var(--surface); cursor: pointer; }
+/* Bubbles are capsules, 22px like the reply box's one line. The corner by
+   the sender is the tail, a quarter of that: top left for theirs, top right
+   for mine. */
+:root { --bubble-r: 1.375rem; --bubble-tail: calc(var(--bubble-r) / 4); }
+.post-bubble { border: 1px solid var(--border); border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r); padding: .6rem .8rem; background: var(--surface); cursor: pointer; }
 .post[aria-current="true"] .post-bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
 .post-bubble .text .para:first-child { font-weight: 600; }
 .post-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }
@@ -446,9 +450,6 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   --window-radius: 26px; --frame-inset: 10px;
   --pane-radius: calc(var(--window-radius) - var(--frame-inset));
   --card-radius: max(8px, calc(var(--pane-radius) - .5rem));
-  /* Bubbles nest in the pane's padding; that leaves next to nothing, so a
-     floor keeps them round. The corner by the sender keeps a quarter. */
-  --bubble-r: max(.875rem, calc(var(--pane-radius) - 1rem)); --bubble-tail: calc(var(--bubble-r) / 4);
   --bg: #f4f4f5; --surface: rgba(255, 255, 255, .78); --text: #18181a; --muted: #6b6b70;
   --border: rgba(0, 0, 0, .10); --accent: #2a2a2e; --accent-text: #ffffff;
   --danger: #b42318; --warn-bg: rgba(0, 0, 0, .06);
@@ -601,7 +602,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
    a light pill on dark. The pending answer card keeps the soft tint. */
 :root[data-skin="air"] { --mine-tint: color-mix(in srgb, var(--text) 7%, transparent); --mine-solid: color-mix(in srgb, var(--text) 88%, var(--bg)); }
 [data-skin="air"] .msg.mine {
-  align-self: flex-end; max-width: 70%; border: 0; border-radius: var(--bubble-r); color: var(--text); background: var(--mine-tint); box-shadow: none;
+  align-self: flex-end; max-width: 70%; border: 0; border-radius: var(--bubble-r) var(--bubble-tail) var(--bubble-r) var(--bubble-r); color: var(--text); background: var(--mine-tint); box-shadow: none;
 }
 [data-skin="air"] .msg.mine:not(.pending-answer) { margin-bottom: 1rem; color: var(--bg); background: var(--mine-solid); }
 [data-skin="air"] .msg.mine:not(.pending-answer) .msg-head { position: absolute; top: 100%; right: .25rem; margin-top: .15rem; font-size: .7rem; white-space: nowrap; }
@@ -651,7 +652,6 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 :root[data-skin="air"] { --hover-tint: color-mix(in srgb, var(--text) 4%, transparent); --current-tint: color-mix(in srgb, var(--text) 8%, transparent); }
 [data-skin="air"] .row:hover, [data-skin="air"] .channel:hover { background: var(--hover-tint); box-shadow: none; }
 [data-skin="air"] .row[aria-current="true"], [data-skin="air"] .channel[aria-current="true"] { background: var(--current-tint); box-shadow: none; }
-[data-skin="air"] .post-bubble { border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r); }
 @supports (corner-shape: squircle) { [data-skin="air"] :is(.msg, .post-bubble) { corner-shape: squircle; } }
 [data-skin="air"] .post[aria-current="true"] .post-bubble { outline: 0; background: color-mix(in srgb, var(--text) 8%, var(--surface)); }
 [data-skin="air"] .row:focus-visible, [data-skin="air"] .channel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
