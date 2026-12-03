@@ -19,6 +19,7 @@ func TestStaticAssets(t *testing.T) {
 		{"/static/store.js", "text/javascript"},
 		{"/static/api.js", "text/javascript"},
 		{"/static/dom.js", "text/javascript"},
+		{"/static/icons.js", "text/javascript"},
 		{"/static/keymap.js", "text/javascript"},
 		{"/static/help_sheet.js", "text/javascript"},
 		{"/static/inbox_model.js", "text/javascript"},
@@ -204,7 +205,7 @@ func TestRowActionsOverlayOnHoverDevices(t *testing.T) {
 func TestComposeIsInTheTopBar(t *testing.T) {
 	body := do(tokenHandler(t), req{method: "GET", path: "/"}).Body.String()
 	head := body[strings.Index(body, `<header class="topbar">`):strings.Index(body, "</header>")]
-	if !strings.Contains(head, `<a class="icon-btn" href="#/compose" aria-label="Compose">+</a>`) {
+	if !strings.Contains(head, `<a class="icon-btn" href="#/compose" aria-label="Compose" data-icon="plus"></a>`) {
 		t.Errorf("top bar has no compose link:\n%s", head)
 	}
 	if strings.Contains(body, `class="fab"`) {
@@ -278,6 +279,29 @@ func TestMoreButtonsAreSmallCircles(t *testing.T) {
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
+
+func TestChromeIsReadyForAnIOSHomeScreenApp(t *testing.T) {
+	h := tokenHandler(t)
+	page := do(h, req{method: "GET", path: "/"}).Body.String()
+	for _, want := range []string{
+		`<meta name="apple-mobile-web-app-capable" content="yes">`,
+		`<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">`,
+		`<a class="icon-btn" href="#/settings" aria-label="Settings" data-icon="gear"></a>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html is missing %q", want)
+		}
+	}
+	// iOS draws some of these as color emoji; chrome buttons use icons.js.
+	for _, path := range []string{"/", "/static/more_menu.js", "/static/thread_view.js", "/static/inbox_view.js"} {
+		body := do(h, req{method: "GET", path: path}).Body.String()
+		for _, glyph := range []string{"&#9881;", "'⋮'", "'⋯'", "'👍'", "'×'", ">+</a>"} {
+			if strings.Contains(body, glyph) {
+				t.Errorf("%s still draws %s as text", path, glyph)
+			}
 		}
 	}
 }

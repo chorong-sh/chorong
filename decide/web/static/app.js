@@ -3,6 +3,7 @@
 import * as api from './api.js';
 import { createStore, parseRoute, freshness, busDown } from './store.js';
 import { el, syncThemeColor } from './dom.js';
+import { icon } from './icons.js';
 import { createInboxView } from './inbox_view.js';
 import { createThreadView } from './thread_view.js';
 import { createComposeView } from './compose_view.js';
@@ -46,6 +47,7 @@ function applyTheme(t) {
 }
 applyTheme(getTheme());
 window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => syncThemeColor());
+for (const n of document.querySelectorAll('[data-icon]')) n.replaceChildren(icon(n.dataset.icon));
 
 // Archiving closed items once read is per browser and off unless turned on.
 const AUTO_ARCHIVE_DEFAULT = false;

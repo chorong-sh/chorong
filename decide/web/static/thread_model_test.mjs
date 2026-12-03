@@ -367,6 +367,7 @@ test('web thread render: snapshots for closed, archived, withdrawn, and literal 
   }
   globalThis.document = {
     createElement: (tag) => new FakeEl(tag),
+    createElementNS: (ns, tag) => new FakeEl(tag),
     createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
     addEventListener: () => {},
     activeElement: null,

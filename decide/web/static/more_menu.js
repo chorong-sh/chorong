@@ -1,6 +1,7 @@
 // A ⋮ button and the popover menu of actions it opens, placed under the
 // button and right-aligned to it. Picking an action closes the menu first,
 // so a sheet it opens returns focus to the ⋮ button.
+import { icon } from './icons.js';
 import { el, keyHint } from './dom.js';
 
 // moreMenu returns [button, menu]; actions are { text, label, hint, run }.
@@ -13,7 +14,7 @@ export function moreMenu({ id, label, dataK, actions }) {
   }
   const more = el('button', {
     type: 'button', class: 'act row-more', 'aria-label': label, 'aria-haspopup': 'menu', popovertarget: id, 'data-k': dataK,
-  }, '⋮');
+  }, icon('more'));
   menu.addEventListener('toggle', (e) => {
     if (e.newState !== 'open') return;
     const r = more.getBoundingClientRect();

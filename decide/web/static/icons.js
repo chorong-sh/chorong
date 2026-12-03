@@ -1,0 +1,35 @@
+// Monochrome line icons drawn as inline SVG in the text color. Glyphs like
+// U+2699 or a thumbs-up turn into color emoji on iOS, so chrome buttons use
+// these instead. Each icon is a list of path data on a 24x24 grid.
+export const ICONS = {
+  plus: ['M12 5v14', 'M5 12h14'],
+  x: ['M6 6l12 12', 'M18 6L6 18'],
+  more: ['M12 5h.01', 'M12 12h.01', 'M12 19h.01'],
+  moreH: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  good: ['M7 11v9H4.5a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 4.5 11z',
+    'M7 11l3.5-7a2 2 0 0 1 3.3 1.7L13 10h5.3a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17 20H7'],
+  gear: ['M9.8 4.7L10.4 2.1L13.6 2.1L14.2 4.7L15.6 5.3L17.9 3.9L20.1 6.1L18.7 8.4L19.3 9.8L21.9 10.4L21.9 13.6L19.3 14.2L18.7 15.6L20.1 17.9L17.9 20.1L15.6 18.7L14.2 19.3L13.6 21.9L10.4 21.9L9.8 19.3L8.4 18.7L6.1 20.1L3.9 17.9L5.3 15.6L4.7 14.2L2.1 13.6L2.1 10.4L4.7 9.8L5.3 8.4L3.9 6.1L6.1 3.9L8.4 5.3Z',
+    'M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z'],
+};
+
+const NS = 'http://www.w3.org/2000/svg';
+
+// icon builds the named icon, sized to the surrounding text.
+export function icon(name) {
+  const paths = ICONS[name];
+  if (!paths) throw new Error(`unknown icon "${name}"`);
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({
+    class: `icon icon-${name}`, viewBox: '0 0 24 24', width: '1em', height: '1em', fill: 'none',
+    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+  })) svg.setAttribute(k, v);
+  for (const d of paths) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// withIcon appends the named icon to node and returns node.
+export const withIcon = (node, name) => { node.append(icon(name)); return node; };

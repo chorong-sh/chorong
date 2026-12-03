@@ -44,6 +44,9 @@ a { color: var(--accent); }
 .topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; }
 .fresh { color: var(--muted); font-size: .8rem; }
 .icon-btn { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
+.icon { flex: none; width: 1em; height: 1em; vertical-align: -.125em; }
+.icon-more, .icon-moreH { stroke-width: 3; }
+.act-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 3; }
 .nav a { flex: 1; min-height: var(--nav-h); display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); text-decoration: none; font-size: .8rem; }
 .nav a[aria-current="page"] { color: var(--accent); font-weight: 600; }

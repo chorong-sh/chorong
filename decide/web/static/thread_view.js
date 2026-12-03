@@ -1,6 +1,7 @@
 // Thread detail view: header, safe message rendering, approval cards,
 // decision options, and the pinned reply box with draft sync. All text is
 // set with textContent or text nodes; item text is never parsed as HTML.
+import { icon, withIcon } from './icons.js';
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { renderText } from './text_view.js';
@@ -251,7 +252,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       }
     }
     const goodBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Thumbs up ${it.id}` },
-      '👍', keyHint(hint('detail.good')));
+      icon('good'), keyHint(hint('detail.good')));
     goodBtn.addEventListener('click', () => goodTarget(it, null));
     const flagBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Flag ${it.id}` },
       'Flag', keyHint(hint('detail.flag')));
@@ -266,7 +267,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       ...handoffBtns,
       goodBtn,
       flagBtn,
-      btn('⋯', () => overflow(it), 'menu-btn', { 'aria-label': 'More actions' }));
+      withIcon(btn('', () => overflow(it), 'menu-btn', { 'aria-label': 'More actions' }), 'moreH'));
   }
 
   // ---- messages ----
@@ -276,7 +277,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const n = idx + 1;
     const msgActions = agentMsg ? [el('span', { class: 'msg-actions' }, ...moreMenu({
       id: `msg-menu-${it.id}-${n}`, label: `More actions for message ${n}`, actions: [
-        { text: '👍', label: `Thumbs up message ${n}`, run: () => goodTarget(it, idx) },
+        { text: el('span', { class: 'act-icon' }, icon('good'), 'Good'), label: `Thumbs up message ${n}`, run: () => goodTarget(it, idx) },
         { text: 'Flag', label: `Flag message ${n}`, run: () => flagTarget(it, idx) },
       ] }))] : [];
     const head = el('div', { class: 'msg-head' },
@@ -379,7 +380,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     chip.replaceChildren();
     if (cur.pending) {
       chip.append(el('span', { text: `Answering ${cur.pending.item.id} with: ${cur.pending.value}` }),
-        btn('×', () => { cur.pending = null; updateReplyChrome(); }, 'x', { 'aria-label': 'Cancel pending answer' }));
+        withIcon(btn('', () => { cur.pending = null; updateReplyChrome(); }, 'x', { 'aria-label': 'Cancel pending answer' }), 'x'));
     }
     const s = cur.sync.state();
     const notes = [];

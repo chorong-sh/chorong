@@ -1,6 +1,7 @@
 // Inbox list view: folders, class chips, search, grouped rows, and
 // Archive/Snooze by swipe, button or key. All text is set with
 // textContent; item text is never parsed as HTML.
+import { icon } from './icons.js';
 import * as api from './api.js';
 import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
@@ -183,7 +184,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       attachSwipe(li, { onArchive: () => archive(it), onSnooze: () => snoozeSheet(it, `${it.id}:row`) });
     }
     actions.push(
-      { text: '👍', label: `Thumbs up ${it.id}`, hint: hint('list.good'), run: () => goodSheet(it, moreKey) },
+      { text: el('span', { class: 'act-icon' }, icon('good'), 'Good'), label: `Thumbs up ${it.id}`, hint: hint('list.good'), run: () => goodSheet(it, moreKey) },
       { text: 'Flag', label: `Flag ${it.id}`, hint: hint('list.flag'), run: () => flagSheet(it, moreKey) });
     const [more, menu] = moreMenu({ id: 'row-menu-' + it.id, label: `More actions ${it.id}`, dataK: moreKey, actions });
     li.append(el('span', { class: 'row-actions' }, more, menu));
@@ -222,7 +223,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     }
     agentBar.replaceChildren();
     if (filter.agent) {
-      const x = el('button', { type: 'button', class: 'chip', text: `Filtered: ${filter.agent} ×`, 'aria-label': `Clear filter ${filter.agent}` });
+      const x = el('button', { type: 'button', class: 'chip', 'aria-label': `Clear filter ${filter.agent}` }, `Filtered: ${filter.agent} `, icon('x'));
       x.addEventListener('click', () => { filter.agent = ''; render(); });
       agentBar.append(x);
     }

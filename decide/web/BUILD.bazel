@@ -47,6 +47,7 @@ go_library(
         "static/layout_model.js",
         "static/layout_view.js",
         "static/manifest.webmanifest",
+        "static/icons.js",
         "static/more_menu.js",
         "static/panel_view.js",
         "static/push_model.js",

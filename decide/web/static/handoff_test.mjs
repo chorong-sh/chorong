@@ -98,6 +98,7 @@ test('web thread header renders Hand off button, Return button, and manager labe
   const prevLoc = globalThis.location;
   globalThis.document = {
     createElement: (tag) => new FakeEl(tag),
+    createElementNS: (ns, tag) => new FakeEl(tag),
     createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
     addEventListener: () => {},
     activeElement: null,
