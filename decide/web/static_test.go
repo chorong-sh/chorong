@@ -892,3 +892,13 @@ func TestThreadTopBarNamesTheThreadAndKeepsBackInReach(t *testing.T) {
 		}
 	}
 }
+
+// A phone is too narrow for a few nowrap columns, and a hidden scrollbar
+// leaves the last one looking cut off, so A2UI table cells wrap there.
+func TestPhoneA2UITableCellsWrap(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	want := `@media (max-width: 639px) { .ui-table .board :is(th, td) { padding-inline: .35rem; white-space: normal; overflow-wrap: normal; } }`
+	if !strings.Contains(css, want) {
+		t.Errorf("styles.css is missing %q", want)
+	}
+}
