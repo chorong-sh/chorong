@@ -16,6 +16,7 @@ import { renderFeed, fyiGroup } from './feed_view.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
+import { recipientsFrom, channelRecipient, sendBody } from './compose_model.js';
 
 const folderOf = (route) => {
   const f = route.name === 'folder' ? route.arg : 'inbox';
@@ -36,7 +37,8 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   const chipBar = el('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by class' });
   const agentBar = el('div', { class: 'chips' });
   const body = el('div', { class: 'rows' });
-  root.replaceChildren(folderBar, el('div', { class: 'search-row' }, search), chipBar, agentBar, body);
+  const composer = createFeedComposer();
+  root.replaceChildren(folderBar, el('div', { class: 'search-row' }, search), chipBar, agentBar, body, composer.root);
 
   const chip = (label, onClick, text = label) => {
     const b = el('button', { type: 'button', class: 'chip', text, 'aria-pressed': 'false', 'data-chip': label });
@@ -55,6 +57,56 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   }));
 
   search.addEventListener('input', () => { filter.query = search.value; render(); });
+
+  // A channel whose name is a compose recipient gets a message box under its
+  // feed; Enter sends a new thread to it through the Compose send path.
+  function createFeedComposer() {
+    const ta = el('textarea', { class: 'reply-text', rows: '1', 'aria-label': 'Message' });
+    const send = el('button', { type: 'submit', class: 'primary' }, 'Send');
+    const error = el('p', { class: 'error', role: 'alert', hidden: true });
+    const form = el('form', { class: 'feed-compose-form', autocomplete: 'off' }, ta, send);
+    const none = el('p', { class: 'muted', hidden: true });
+    const box = el('div', { class: 'reply feed-compose', hidden: true }, error, form, none);
+    const c = { agent: '', rec: null, ready: false, sending: false, wantFocus: false };
+    form.addEventListener('submit', (e) => { e.preventDefault(); sendNow(); });
+    const draw = () => {
+      box.hidden = !c.agent || !c.ready;
+      form.hidden = !c.rec;
+      none.hidden = !!c.rec;
+      none.textContent = c.rec ? '' : `You can't message ${c.agent} from here.`;
+      ta.setAttribute('placeholder', `Message ${c.agent}…`);
+      ta.setAttribute('aria-label', `Message ${c.agent}`);
+      send.disabled = c.sending;
+      if (c.rec && c.wantFocus) { c.wantFocus = false; ta.focus?.(); }
+    };
+    function show(agent) {
+      if (agent === c.agent) { draw(); return; }
+      Object.assign(c, { agent, rec: null, ready: false });
+      ta.value = '';
+      error.hidden = true;
+      draw();
+      if (!agent) return;
+      const done = (r) => { if (c.agent !== agent) return; c.rec = channelRecipient(recipientsFrom(r, state?.targets), agent); c.ready = true; draw(); };
+      api.get('/contacts').then(done, () => done(null));
+    }
+    async function sendNow() {
+      const text = ta.value;
+      if (!c.rec || c.sending || !text.trim()) return;
+      c.sending = true; draw();
+      try {
+        const res = await api.post('/send', sendBody(c.rec, text));
+        ta.value = '';
+        error.hidden = true;
+        toast(res?.notifyError ? `Sent, but notifying failed: ${res.notifyError}` : `Sent to ${c.rec.name}`);
+      } catch (e) {
+        error.textContent = e?.data?.error ? `Not sent: ${e.data.error}` : 'Could not send. Try again.';
+        error.hidden = false;
+      } finally {
+        c.sending = false; draw();
+      }
+    }
+    return { root: box, show, send: sendNow, isTarget: (t) => t === ta, focus() { c.wantFocus = true; draw(); } };
+  }
 
   // --- actions ---
   async function archive(it) {
@@ -246,9 +298,11 @@ export function createInboxView({ root, toast, hint = () => '' }) {
         feedAgent = filter.agent;
         body.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'end' });
       }
+      composer.show(filter.agent);
       return;
     }
     feedAgent = '';
+    composer.show('');
 
     const sections = [];
     if (view.grouped) {
@@ -345,6 +399,10 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     agent() { return filter.agent; },
     focusSearch() { search.focus(); search.select?.(); },
     isSearchTarget(target) { return target === search; },
+    isComposerTarget: (target) => composer.isTarget(target),
+    sendComposer: () => composer.send(),
+    // focusComposer opens with the channel's message box focused.
+    focusComposer() { composer.focus(); },
     clearSearch() { search.value = ''; filter.query = ''; search.blur(); render(); },
     move,
     jump,

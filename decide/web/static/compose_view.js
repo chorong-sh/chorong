@@ -8,7 +8,7 @@ import { createDraftSync } from './draft_sync.js';
 import { loadLocalDraft, saveLocalDraft } from './store.js';
 import { openSheet } from './sheet.js';
 import {
-  recipientList, filterRecipients, sendBody, needsBusConfirm, composeDraftBody, composePlan, forwardPreview,
+  recipientsFrom, filterRecipients, sendBody, needsBusConfirm, composeDraftBody, composePlan, forwardPreview,
 } from './compose_model.js';
 
 export function createComposeView({ root, toast, hint = () => '' }) {
@@ -99,14 +99,14 @@ export function createComposeView({ root, toast, hint = () => '' }) {
     api.get('/contacts').then((r) => {
       if (cur !== c) return;
       c.favorites = r.favoriteContacts ?? [];
-      c.list = recipientList({ targets: state.targets, contacts: r.contacts ?? [], favorites: c.favorites });
+      c.list = recipientsFrom(r, state.targets);
       if (r.busError) note.textContent = 'agentbus is unavailable; only configured targets and starred names are listed.';
       const want = c.wantTo || route.query?.to;
       if (want) c.selected = c.list.find((x) => x.name === want) ?? c.selected;
       drawPicker(); drawChosen();
     }).catch(() => {
       if (cur !== c) return;
-      c.list = recipientList({ targets: state.targets, contacts: [], favorites: [] });
+      c.list = recipientsFrom(null, state.targets);
       note.textContent = 'Could not load contacts; only configured targets are listed.';
       drawPicker();
     });

@@ -42,6 +42,16 @@ export function recipientList({ targets = [], contacts = [], favorites = [] }) {
   return [...favs, ...out.filter((r) => !starred.has(r.name)).map((r) => ({ ...r, fav: false }))];
 }
 
+// recipientsFrom builds the picker from a /contacts response. Its targets
+// are the server's current ones; the snapshot's go stale when a tab
+// resumes onto a restarted server.
+export const recipientsFrom = (r, stateTargets = []) => recipientList({
+  targets: r?.targets ?? stateTargets, contacts: r?.contacts ?? [], favorites: r?.favoriteContacts ?? [],
+});
+
+// channelRecipient is the recipient a channel's name stands for, if any.
+export const channelRecipient = (list, name) => (name ? list.find((r) => r.name === name && !r.dead) ?? null : null);
+
 export function filterRecipients(list, query) {
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return list;

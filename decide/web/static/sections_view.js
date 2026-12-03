@@ -43,7 +43,7 @@ function placeNear(pop, anchor) {
   pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
 }
 
-export function createSectionsView({ onOpen, current = () => '' }) {
+export function createSectionsView({ onOpen, onMessage, current = () => '' }) {
   const root = el('div', { class: 'channels', 'aria-label': 'Channels' });
   let cfg = loadConfig();
   let state = null;
@@ -199,6 +199,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
     moves.push(...targets.filter((t) => t.id !== here)
       .map((t) => ({ label: `Move to ${t.name}`, run: () => update(moveChannel(cfg, c.name, t.id)) })));
     moves.push({ label: 'Move to a new section…', run: () => edit({ kind: 'new-for', channel: c.name }) });
+    moves.unshift({ label: 'Message…', run: () => onMessage?.(c.name) });
     moves.push({ label: 'Hide channel', run: () => update(hideChannel(cfg, c.name, c.latest)) });
     const row = el('li', { class: 'channel-row', 'data-name': c.name }, channelButton(c), menuButton(`Channel ${c.name} actions`, moves));
     draggable(row, { kind: 'channel', name: c.name }, row);

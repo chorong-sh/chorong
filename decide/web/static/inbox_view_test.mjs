@@ -350,3 +350,58 @@ test('a flagged or thumbs-upped row shows it: a check in the menu and a flag by 
     globalThis.document = prevDoc;
   }
 });
+
+test('an open channel that is a compose recipient gets a message box at the bottom of its feed', async () => {
+  const prevDoc = globalThis.document;
+  const savedFetch = globalThis.fetch;
+  const sent = [];
+  let sendReply = { ok: true, status: 200, body: { ok: true } };
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith('/contacts')) return { ok: true, status: 200, json: async () => ({ contacts: [], targets: [{ name: 'PR Reviewer', pane: 'ccd:PR Reviewer' }] }) };
+    if (url.endsWith('/send')) { sent.push(JSON.parse(init.body)); return { ok: sendReply.ok, status: sendReply.status, json: async () => sendReply.body }; }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag),
+    createTextNode: (x) => ({ textContent: String(x), children: [], className: '', tagName: '#TEXT' }), activeElement: null };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const find = (root, pred) => { const out = []; root.walk((n) => { if (pred(n)) out.push(n); }); return out; };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const toasts = [];
+    const view = createInboxView({ root, toast: (m) => toasts.push(m) });
+    const now = new Date().toISOString();
+    const state = { items: [{ id: 'D-1', question: 'q', owner: 'PR Reviewer', state: 'open', createdAt: now }], drafts: [], targets: [] };
+    view.setAgent('PR Reviewer');
+    view.render(state, { name: 'inbox', arg: '' });
+    await flush(); await flush();
+    const [ta] = find(root, (n) => n.tagName === 'TEXTAREA');
+    assert.ok(ta, 'the box shows although the snapshot had no targets');
+    assert.equal(ta.attrs.placeholder, 'Message PR Reviewer…');
+    assert.ok(view.isComposerTarget(ta));
+
+    ta.value = 'please rerun';
+    await view.sendComposer();
+    assert.deepEqual(sent, [{ to: 'PR Reviewer', bus: false, text: 'please rerun' }]);
+    assert.equal(ta.value, '', 'the box clears after a send');
+
+    sendReply = { ok: false, status: 500, body: { error: 'relay session is not running' } };
+    ta.value = 'again';
+    await view.sendComposer();
+    assert.equal(ta.value, 'again', 'a failed send keeps the text');
+    assert.match(root.allText(), /relay session is not running/);
+
+    view.setAgent('ada');
+    view.render({ ...state, items: [{ id: 'D-2', question: 'q', owner: 'ada', state: 'open', createdAt: now }] }, { name: 'inbox', arg: '' });
+    await flush(); await flush();
+    assert.equal(find(root, (n) => n.tagName === 'TEXTAREA' && !n.hidden && !find(root, (p) => p.hidden && p.contains(n)).length).length, 0, 'no box for a channel that is not a recipient');
+    assert.match(root.allText(), /can't message ada from here/i);
+
+    view.setAgent('');
+    view.render(state, { name: 'inbox', arg: '' });
+    assert.equal(find(root, (n) => n.className === 'reply feed-compose' && !n.hidden).length, 0, 'no box outside a channel');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = savedFetch;
+  }
+});

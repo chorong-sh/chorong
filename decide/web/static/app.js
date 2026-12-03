@@ -191,6 +191,7 @@ createLayout($('app'), document.querySelector('.topbar'));
 const inboxView = createInboxView({ root: $('list'), toast, hint });
 const sectionsView = createSectionsView({
   onOpen: (name) => { inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
+  onMessage: (name) => { inboxView.setAgent(name); inboxView.focusComposer(); location.hash = '#/inbox'; render(); },
   current: () => inboxView.agent(),
 });
 const threadView = createThreadView({ root: $('main'), toast, hint });
@@ -359,6 +360,7 @@ function dispatchAction(action, target) {
   case 'compose.send':
     if (route.name === 'compose') composeView.send();
     else if (route.name === 'item' && threadView.isReplyTarget(target)) threadView.sendReply(false);
+    else if (inboxView.isComposerTarget(target)) inboxView.sendComposer();
     break;
   case 'compose.sendAndArchive':
     if (route.name === 'item' && threadView.isReplyTarget(target)) threadView.sendReply(true);

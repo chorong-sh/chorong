@@ -450,6 +450,13 @@ func (s *Server) contacts(w http.ResponseWriter, r *http.Request) {
 	out["contacts"] = list
 	out["hiddenContacts"] = nonNil(hidden)
 	out["favoriteContacts"] = nonNil(favorites)
+	// The current targets ride along: a tab resumed onto a restarted
+	// server gets no fresh snapshot, so Compose reads them here.
+	targets := s.Targets
+	if targets == nil {
+		targets = []decide.ConfigTarget{}
+	}
+	out["targets"] = targets
 	out["contactAliases"] = aliases
 	writeJSON(w, http.StatusOK, out)
 }

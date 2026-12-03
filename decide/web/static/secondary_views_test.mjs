@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  recipientList, filterRecipients, sendBody, needsBusConfirm, composeDraftBody, composePlan, forwardPreview,
+  recipientList, recipientsFrom, channelRecipient, filterRecipients, sendBody, needsBusConfirm, composeDraftBody, composePlan, forwardPreview,
 } from './compose_model.js';
 import {
   isStale, ageLabel, formatUpdatedAgo, agentRows, resourceRows, leaseLabel, panelRows,
@@ -576,4 +576,21 @@ test('shortWhen prints a time in local time, short, and passes junk through', ()
   assert.equal(shortWhen(iso), new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
   assert.equal(shortWhen(iso).includes('Z'), false);
   assert.equal(shortWhen('soon'), 'soon');
+});
+
+test('recipientsFrom prefers the targets /contacts returns over the stale snapshot ones', () => {
+  const fresh = { targets: [{ name: 'PR Reviewer', pane: 'ccd:PR Reviewer' }], contacts: [], favoriteContacts: [] };
+  assert.deepEqual(recipientsFrom(fresh, []).map((r) => r.name), ['PR Reviewer'], 'a resumed tab with no snapshot targets');
+  assert.deepEqual(recipientsFrom({ contacts: [] }, [{ name: 'old', pane: 'w1:p1' }]).map((r) => r.name), ['old'], 'an older server without targets');
+  assert.deepEqual(recipientsFrom(null, [{ name: 'old', pane: 'w1:p1' }]).map((r) => r.name), ['old']);
+});
+
+test('channelRecipient finds a channel by its exact name, never a dead one', () => {
+  const list = recipientList({ targets: [{ name: 'PR Reviewer', pane: 'ccd:PR Reviewer' }],
+    contacts: [{ name: 'gone', bus: true, liveness: 'dead' }, { name: 'ada', bus: true, liveness: 'live' }] });
+  assert.equal(channelRecipient(list, 'PR Reviewer')?.pane, 'ccd:PR Reviewer');
+  assert.equal(channelRecipient(list, 'ada')?.bus, true);
+  assert.equal(channelRecipient(list, 'pr reviewer'), null, 'names match exactly');
+  assert.equal(channelRecipient(list, 'gone'), null, 'a dead name cannot be messaged');
+  assert.equal(channelRecipient(list, ''), null);
 });

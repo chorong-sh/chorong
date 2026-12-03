@@ -1029,3 +1029,21 @@ func TestAttachmentsNeedAuth(t *testing.T) {
 		t.Fatalf("unauthenticated attachment = %d, want 401", w.Code)
 	}
 }
+
+// Contacts carries the server's current compose targets, so a tab that
+// reconnected to a restarted server (resuming its stream, with no fresh
+// snapshot) still lists the targets the new config names.
+func TestContactsCarryTheCurrentTargets(t *testing.T) {
+	a := newAPI(t)
+	a.server.Targets = []decide.ConfigTarget{{Name: "PR Reviewer", Pane: "ccd:PR Reviewer"}}
+	m := a.wantOK(a.do("GET", "/api/v1/contacts", ""), 200)
+	ts, _ := m["targets"].([]any)
+	if len(ts) != 1 || ts[0].(map[string]any)["name"] != "PR Reviewer" {
+		t.Fatalf("targets = %v", m["targets"])
+	}
+	a.server.Targets = nil
+	m = a.wantOK(a.do("GET", "/api/v1/contacts", ""), 200)
+	if ts, ok := m["targets"].([]any); !ok || len(ts) != 0 {
+		t.Errorf("no targets should be an empty list, got %v", m["targets"])
+	}
+}

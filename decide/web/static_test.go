@@ -902,3 +902,22 @@ func TestPhoneA2UITableCellsWrap(t *testing.T) {
 		t.Errorf("styles.css is missing %q", want)
 	}
 }
+
+func TestChannelMessageBoxIsWired(t *testing.T) {
+	h := tokenHandler(t)
+	for path, wants := range map[string][]string{
+		"/static/app.js": {
+			"else if (inboxView.isComposerTarget(target)) inboxView.sendComposer();",
+			"onMessage: (name) => { inboxView.setAgent(name); inboxView.focusComposer(); location.hash = '#/inbox'; render(); },",
+		},
+		"/static/sections_view.js": {"{ label: 'Message…', run: () => onMessage?.(c.name) }"},
+		"/static/styles.css":       {".feed-compose { position: sticky; bottom: 0;"},
+	} {
+		body := do(h, req{method: "GET", path: path}).Body.String()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s is missing %q", path, want)
+			}
+		}
+	}
+}
