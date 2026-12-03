@@ -750,12 +750,14 @@ func TestTouchMessageMenuIsABareIcon(t *testing.T) {
 }
 
 // A feed post's ⋮ sits in the bubble's top-right corner, and the bubble
-// keeps room on its right so its first line never runs under the button.
+// keeps room on its right so its first line never runs under the button. On
+// touch the ⋮ is a bare icon, with no circle.
 func TestFeedPostMenuSitsInTheBubbleCorner(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
 		`.post-bubble { position: relative; border: 1px solid var(--border);`,
 		`.post-bubble > .post-menu { position: absolute; top: .35rem; right: .35rem; }`,
+		`@media (hover: none) { :root .post-menu > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)

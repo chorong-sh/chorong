@@ -491,6 +491,9 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 :root { --bubble-r: 1.375rem; --bubble-tail: calc(var(--bubble-r) / 4); }
 .post-bubble { position: relative; border: 1px solid var(--border); border-radius: var(--bubble-tail) var(--bubble-r) var(--bubble-r) var(--bubble-r); padding: .6rem 2.75rem .6rem .8rem; background: var(--surface); cursor: pointer; }
 .post-bubble > .post-menu { position: absolute; top: .35rem; right: .35rem; }
+/* On touch the ⋮ is always shown, so it drops the button circle and stays a
+   bare icon in the bubble's corner. */
+@media (hover: none) { :root .post-menu > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }
 .post[aria-current="true"] .post-bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
 .post-bubble .text .para:first-child { font-weight: 600; }
 .post-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }
