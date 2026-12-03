@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   badgeOf, effectiveClass, hasUnread, unreadCount, sortItems, inboxEntries, selectFolder,
   matchesQuery, filterEntries, snippet, undelivered, draftMark, lastStamp, relativeAge,
-  deadlineLabel, inboxView,
+  deadlineLabel, inboxView, waitingCount,
 } from './inbox_model.js';
 
 const T = (m) => new Date(Date.UTC(2026, 0, 1, 0, m)).toISOString();
@@ -309,4 +309,15 @@ test('noReplyLabel: my answer or reply with no word from the agent for 10 minute
   assert.equal(noReplyLabel(it('withdrawn', [ask(30), mine(20)]), now), '', 'withdrawn clears it');
   assert.equal(noReplyLabel(it('open', [ask(30)]), now), '', 'still waiting on me');
   assert.equal(noReplyLabel(it('answered', [ask(30), mine(125)]), now), 'no reply from ruff for 2h');
+});
+
+test('waitingCount counts threads waiting on me, not unread ones', () => {
+  const agent = (m, o = {}) => ({ author: 'agent-a', time: T(m), text: 'x', ...o });
+  const waiting = item('D-1', { messages: [agent(1)], readAt: T(5) });
+  const unreadFyi = item('F-2', { state: 'answered', answeredAt: T(2), messages: [agent(1), { author: 'human', time: T(2), text: 'a' }, agent(3)] });
+  const readNote = item('N-3', { class: 'note', messages: [agent(1)], readAt: T(5) });
+  const unreadNote = item('N-4', { class: 'note', messages: [agent(1)] });
+  const now = Date.parse(T(10));
+  assert.equal(waitingCount([waiting, unreadFyi, readNote, unreadNote], now), 2);
+  assert.equal(waitingCount([], now), 0);
 });

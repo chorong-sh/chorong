@@ -131,6 +131,14 @@ export function needsMe(it, now = Date.now()) {
   return !!last && (!iAnswered(it) || (last.options?.length ?? 0) > 0);
 }
 
+// quietNote: a note I have read waits on no one, so it counts quietly.
+export const quietNote = (it) => effectiveClass(it) === 'note' && !hasUnread(it);
+
+// waitingCount is how many threads wait on me: the sum of the sidebar's
+// solid channel badges.
+export const waitingCount = (items, now = Date.now()) => items
+  .filter((it) => needsMe(it, now) && !quietNote(it)).length;
+
 // isFyi: I answered and the agent's newest word is a plain report. A
 // follow-up asked in prose without options also reads as FYI.
 export function isFyi(it, now = Date.now()) {
