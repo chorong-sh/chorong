@@ -737,3 +737,14 @@ func TestConnectionStateShowsAsADot(t *testing.T) {
 		}
 	}
 }
+
+// My messages are flat tinted pills with the time outside, agent bubbles
+// have no depth, and neither carries a shadow or gradient.
+// On touch a message's ⋮ is a bare icon, with no circle drawn on every bubble.
+func TestTouchMessageMenuIsABareIcon(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	want := `@media (hover: none) { :root .msg-actions > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }`
+	if !strings.Contains(css, want) {
+		t.Errorf("styles.css is missing %q", want)
+	}
+}

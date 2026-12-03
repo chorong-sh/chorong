@@ -406,6 +406,9 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .msg-actions { opacity: 0; }
   .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions:has(.row-menu:popover-open) { opacity: 1; }
 }
+/* On touch a message's ⋮ is always shown, so it drops the button circle and
+   stays a bare icon, as on desktop where it appears on hover. */
+@media (hover: none) { :root .msg-actions > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }
 .asks-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
 .ask-row { border: 1px solid var(--border); border-radius: 8px; padding: .75rem; background: var(--surface); display: grid; gap: .4rem; }
 .ask-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
