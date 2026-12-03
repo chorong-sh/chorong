@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -463,5 +465,72 @@ func TestServeAndShutdown(t *testing.T) {
 	}
 	if _, err := http.Get("http://" + ln.Addr().String() + "/"); err == nil {
 		t.Error("server still listening after shutdown")
+	}
+}
+
+// An open event stream must not hold shutdown until shutdownGrace runs
+// out, and a write already in flight must still finish.
+func TestServeShutsDownWithAnOpenStreamAndFinishesAWrite(t *testing.T) {
+	a := newAPI(t)
+	it := a.create(&decide.Item{Question: "Ship it?", Options: []decide.Option{{Key: "y", Label: "Yes"}}})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.server.Serve(ctx, ln) }()
+
+	req, _ := http.NewRequest("GET", base+"/api/v1/events", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	stream, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if _, err := bufio.NewReader(stream.Body).ReadString('\n'); err != nil {
+		t.Fatalf("no first frame: %v", err)
+	}
+
+	// A reply whose body is still arriving when shutdown starts.
+	pr, pw := io.Pipe()
+	post, _ := http.NewRequest("POST", base+"/api/v1/items/"+it.ID+"/reply", pr)
+	post.Header.Set("Sec-Fetch-Site", "same-origin")
+	post.Header.Set("Content-Type", "application/json")
+	posted := make(chan *http.Response, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(post)
+		if err != nil {
+			t.Errorf("reply: %v", err)
+		}
+		posted <- resp
+	}()
+	if _, err := pw.Write([]byte(`{"text":"Ship`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	start := time.Now()
+	cancel()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := pw.Write([]byte(` it."}`)); err != nil {
+		t.Fatal(err)
+	}
+	pw.Close()
+	if resp := <-posted; resp == nil || resp.StatusCode != http.StatusOK {
+		t.Errorf("the in-flight reply did not finish: %v", resp)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve = %v", err)
+		}
+		if d := time.Since(start); d > shutdownGrace/2 {
+			t.Errorf("shutdown took %v with an open stream", d)
+		}
+	case <-time.After(2 * shutdownGrace):
+		t.Fatal("Serve did not return")
 	}
 }

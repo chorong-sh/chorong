@@ -171,6 +171,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 	}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	// End event streams at shutdown; other requests keep their context
+	// and finish within shutdownGrace.
+	srv.RegisterOnShutdown(s.state().hub.dropAll)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {

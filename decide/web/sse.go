@@ -115,6 +115,20 @@ func (h *hub) notifyBus() {
 	}
 }
 
+// dropAll ends every event stream, as a slow subscriber is dropped. Each
+// stream's handler returns and its remove stops the watcher with the
+// last one. Shutdown calls it: http.Server.Shutdown waits for handlers
+// but never cancels a request, so an open stream would hold it until
+// its deadline.
+func (h *hub) dropAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.subs {
+		delete(h.subs, sub)
+		close(sub.dropped)
+	}
+}
+
 // remove unsubscribes sub and stops the watcher loop with the last one.
 func (h *hub) remove(sub *subscriber) {
 	h.mu.Lock()
