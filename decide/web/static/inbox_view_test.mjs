@@ -254,3 +254,21 @@ test('group heads carry their count in its own label', async () => {
     globalThis.document = prevDoc;
   }
 });
+
+test('a row keeps its class badge in a slot of its own', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag), activeElement: null };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    createInboxView({ root, toast: () => {} }).render({
+      items: [{ id: 'F-001', class: 'fact', question: 'Q?', owner: 'ada', state: 'open', createdAt: new Date().toISOString() }], drafts: [],
+    }, { name: 'inbox', arg: '' });
+    const slots = [];
+    root.walk((n) => { if (n.className === 'cls-slot') slots.push(n); });
+    assert.equal(slots.length, 1);
+    assert.match(slots[0].children[0].className, /^cls cls-/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

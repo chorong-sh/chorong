@@ -165,7 +165,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       'data-k': it.id + ':row',
     },
     el('span', { class: 'row-top' },
-      el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) }),
+      el('span', { class: 'cls-slot' }, el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) })),
       ...(unread ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []),
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       el('span', { class: 'mono id', text: it.id }),
