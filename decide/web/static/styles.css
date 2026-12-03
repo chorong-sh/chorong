@@ -93,7 +93,15 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .folders a { padding: .5rem .75rem; min-height: 44px; display: flex; align-items: center; border-radius: 6px; color: var(--muted); text-decoration: none; white-space: nowrap; }
 .folders a[aria-current="page"] { background: var(--surface); color: var(--text); font-weight: 600; }
 .search-row { padding: .25rem 0; }
-.chips { display: flex; gap: .5rem; overflow-x: auto; padding: .25rem 0; -webkit-overflow-scrolling: touch; }
+.chips { display: flex; gap: .5rem; overflow-x: auto; padding: .25rem 0; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+/* The chip row scrolls sideways; a fade on the edge that has more chips
+   shows there is more. Browsers without scroll timelines just scroll. */
+@property --fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes edge-fade { from { --fade-start: 0px; --fade-end: 2rem; } 8%, 92% { --fade-start: 2rem; --fade-end: 2rem; } to { --fade-start: 2rem; --fade-end: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .chips { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); }
+}
 .chips:empty { display: none; }
 .chip { flex: none; min-width: 44px; border-radius: 999px; padding: 0 .9rem; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
