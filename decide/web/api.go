@@ -73,7 +73,8 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/v1/items/{id}/read", s.writeItem(inboxrpc.OpMarkRead, noBody, s.markRead))
 	mux.HandleFunc("POST /api/v1/items/{id}/answer", s.writeItem(inboxrpc.OpAnswer, checkAnswer, s.answer))
-	mux.HandleFunc("POST /api/v1/items/{id}/reply", s.writeItem(inboxrpc.OpReply, checkReply, s.reply))
+	mux.HandleFunc("POST /api/v1/items/{id}/reply", s.writeItem(inboxrpc.OpReply, s.checkReply, s.reply))
+	mux.HandleFunc("POST /api/v1/attachments", s.uploadAttachment)
 	mux.HandleFunc("POST /api/v1/items/{id}/archive", s.writeItem(inboxrpc.OpArchive, needSeen, s.archive))
 	mux.HandleFunc("POST /api/v1/items/{id}/done", s.writeItem(inboxrpc.OpDone, checkDone, s.done))
 	mux.HandleFunc("POST /api/v1/items/{id}/snooze", s.writeItem(inboxrpc.OpSnooze, s.checkSnooze, s.snooze))

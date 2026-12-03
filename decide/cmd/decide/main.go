@@ -1341,8 +1341,24 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 		return writeShowJSON(id, stdout, stderr)
 	}
 	return withItem(stdout, stderr, jsonOut, false, func(led *decide.Ledger) (decide.Item, error) {
-		return led.Get(id)
+		it, err := led.Get(id)
+		return withAttachmentPaths(led, it), err
 	})
+}
+
+// withAttachmentPaths names each stored image file, so an agent can read it.
+func withAttachmentPaths(led *decide.Ledger, it decide.Item) decide.Item {
+	it.Attachments = led.WithPaths(it.Attachments)
+	for i := range it.Messages {
+		it.Messages[i].Attachments = led.WithPaths(it.Messages[i].Attachments)
+	}
+	return it
+}
+
+func writeAttachments(w io.Writer, atts []decide.Attachment) {
+	for _, a := range atts {
+		fmt.Fprintf(w, "attachment: %s (%s, %d bytes) %s\n", a.Name, a.Type, a.Size, a.Path)
+	}
 }
 
 func showCite(ref string, jsonOut bool, stdout, stderr io.Writer) int {
@@ -1389,6 +1405,7 @@ func writeShowJSON(id string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err, 1)
 	}
+	item = withAttachmentPaths(led, item)
 	cfg, err := decide.LoadConfig()
 	if err != nil {
 		return fail(stderr, err, 1)
@@ -1912,9 +1929,7 @@ func writeShow(w io.Writer, it *decide.Item) {
 	if it.SnoozedUntil != nil {
 		fmt.Fprintf(w, "snoozed until: %s\n", it.SnoozedUntil.Local().Format(time.RFC3339))
 	}
-	for _, a := range it.Attachments {
-		fmt.Fprintf(w, "attachment: %s (%s, %d bytes)\n", a.Name, a.Type, a.Size)
-	}
+	writeAttachments(w, it.Attachments)
 	if it.Answer != nil {
 		fmt.Fprintf(w, "answer: %s\n", decide.AnswerText(it))
 		for _, v := range decide.UIValuesSummary(it.UI, it.Answer.Values) {
@@ -1955,6 +1970,7 @@ func writeShow(w io.Writer, it *decide.Item) {
 		if msg.Verbatim != "" {
 			fmt.Fprintf(w, "verbatim: %s\n", msg.Verbatim)
 		}
+		writeAttachments(w, msg.Attachments)
 	}
 }
 

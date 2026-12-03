@@ -31,7 +31,7 @@ class FakeEl {
     this.attrs[k] = String(v);
     if (k === 'class') this.className = String(v);
   }
-  addEventListener(type, fn) { (this.listeners ??= {})[type] = fn; }
+  addEventListener(type, fn) { ((this.listeners ??= {})[type] ??= []).push(fn); }
   focus() {}
   showModal() {}
   close() {}
@@ -252,6 +252,11 @@ test('an option answer shows once, as its key and label', async () => {
   assert.match(line.allText(), /a\s+전수조사/);
 });
 
+const fire = async (node, type, ev = {}) => {
+  for (const fn of node.listeners?.[type] ?? []) await fn({ preventDefault() {}, ...ev });
+  await new Promise((r) => setTimeout(r, 0));
+};
+
 test('thread actions sit in one grouped ⋮ menu in the header, with no Close row', async () => {
   const now = new Date().toISOString();
   const item = { id: 'D-1', kind: 'relay', state: 'open', owner: 'bea', manager: 'ada', question: 'Check?', createdAt: now,
@@ -293,11 +298,10 @@ test('a reply on a closed thread no agent pulls from asks to be sent twice', asy
     const sendBtn = () => find(form, (n) => n.tagName === 'BUTTON' && n.attrs.type === 'submit')[0];
     assert.match(form.allText(), /This thread is closed\. ada may not see a reply\./, 'the hint shows before typing');
     ta.value = 'one more thing';
-    await form.listeners.submit({ preventDefault() {} });
+    await fire(form, 'submit');
     assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 0, 'the first Enter only arms');
     assert.equal(label(sendBtn()), 'Send anyway');
-    await form.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 0));
+    await fire(form, 'submit');
     assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 1, 'the second Enter sends');
   } finally {
     cleanup();
@@ -320,8 +324,7 @@ test('a closed thread whose agent has a pane sends on the first Enter', async ()
     const [ta] = find(root, (n) => n.tagName === 'TEXTAREA');
     assert.doesNotMatch(form.allText(), /may not see a reply/);
     ta.value = 'one more thing';
-    await form.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 0));
+    await fire(form, 'submit');
     assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 1);
   } finally {
     cleanup();
@@ -347,7 +350,7 @@ test('the reply box sends from a round icon inside it, off while the box is empt
     globalThis.setTimeout = () => 0; // the draft autosave would outlive the fake document
     try {
       ta.value = 'ok';
-      ta.listeners.input();
+      ta.listeners.input.forEach((fn) => fn());
     } finally {
       globalThis.setTimeout = savedTimer;
     }
@@ -361,7 +364,7 @@ test('the reply box sends from a round icon inside it, off while the box is empt
     assert.equal(archive.disabled, false, 'it sends the text there is');
     ta.value = '';
     globalThis.setTimeout = () => 0;
-    try { ta.listeners.input(); } finally { globalThis.setTimeout = savedTimer; }
+    try { ta.listeners.input.forEach((fn) => fn()); } finally { globalThis.setTimeout = savedTimer; }
     assert.equal(archive.disabled, true, 'an empty box cannot send and archive');
   } finally {
     cleanup();
@@ -381,4 +384,91 @@ test('the head of an archived thread says it is in Done; an inbox thread says no
       cleanup();
     }
   }
+});
+
+async function mountWithUploads(item) {
+  const savedFetch = globalThis.fetch;
+  const calls = [];
+  let n = 0;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.startsWith('/api/v1/attachments')) {
+      const name = new URL(url, 'http://x').searchParams.get('name');
+      const sha = String(++n).repeat(64);
+      return { ok: true, status: 200, json: async () => ({ name, type: 'image/png', size: 40, sha256: sha }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const m = await mountThread(item);
+  const [form] = find(m.root, (n) => n.tagName === 'FORM');
+  const [ta] = find(m.root, (n) => n.tagName === 'TEXTAREA');
+  const thumbs = () => find(form, (n) => (n.attrs.class ?? '').split(' ').includes('attach-thumb'));
+  return { ...m, form, ta, thumbs, calls, cleanup: () => { m.cleanup(); globalThis.fetch = savedFetch; } };
+}
+
+const png = (name = 'image.png') => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: 'image/png' });
+
+test('a pasted image shows as a thumbnail, × drops it, and Send posts the image alone', async () => {
+  const now = new Date().toISOString();
+  const t = await mountWithUploads({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Look?' }] });
+  try {
+    await fire(t.ta, 'paste', { clipboardData: { files: [png()], getData: () => '' } });
+    await fire(t.ta, 'paste', { clipboardData: { files: [png()], getData: () => '' } });
+    const uploads = t.calls.filter((c) => c.url.startsWith('/api/v1/attachments'));
+    assert.deepEqual(uploads.map((c) => c.url), ['/api/v1/attachments?name=image.png', '/api/v1/attachments?name=image-2.png']);
+    assert.equal(uploads[0].init.method, 'POST');
+    assert.equal(uploads[0].init.headers['Content-Type'], 'image/png');
+    assert.ok(uploads[0].init.body instanceof Blob, 'the file itself is the body');
+    assert.equal(t.thumbs().length, 2);
+    assert.match(find(t.thumbs()[0], (n) => n.tagName === 'IMG')[0].attrs.src, /^blob:/);
+
+    const [drop] = find(t.thumbs()[0], (n) => label(n) === 'Remove image.png');
+    await fire(drop, 'click');
+    assert.equal(t.thumbs().length, 1);
+
+    await fire(t.form, 'submit');
+    const replies = t.calls.filter((c) => c.url.endsWith('/reply'));
+    assert.equal(replies.length, 1, 'an image alone sends');
+    assert.deepEqual(JSON.parse(replies[0].init.body), { text: '', attachments: [{ name: 'image-2.png', sha256: '2'.repeat(64) }] });
+    assert.equal(t.thumbs().length, 0, 'sent images leave the tray');
+  } finally {
+    t.cleanup();
+  }
+});
+
+test('images also come by drag and drop and by the attach button; other files are refused', async () => {
+  const now = new Date().toISOString();
+  const t = await mountWithUploads({ id: 'D-2', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Look?' }] });
+  try {
+    await fire(t.form, 'drop', { dataTransfer: { files: [png('shot.png'), new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
+    assert.equal(t.thumbs().length, 1, 'only the image is taken');
+    const [attach] = find(t.form, (n) => label(n) === 'Attach image');
+    assert.ok(attach, 'an icon button to pick a photo');
+    const [input] = find(t.form, (n) => n.tagName === 'INPUT' && n.attrs.type === 'file');
+    assert.equal(input.attrs.accept, 'image/png,image/jpeg,image/webp');
+    input.files = [png('photo.png')];
+    await fire(input, 'change');
+    assert.equal(t.thumbs().length, 2);
+    t.ta.value = 'both of these';
+    await fire(t.form, 'submit');
+    const [reply] = t.calls.filter((c) => c.url.endsWith('/reply'));
+    assert.deepEqual(JSON.parse(reply.init.body).attachments.map((a) => a.name), ['shot.png', 'photo.png']);
+    assert.equal(JSON.parse(reply.init.body).text, 'both of these');
+  } finally {
+    t.cleanup();
+  }
+});
+
+test('my image-only reply shows its image in the thread', async () => {
+  const now = new Date().toISOString();
+  const sha = 'c'.repeat(64);
+  const root = await renderThread({ id: 'D-3', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Look?' },
+      { author: 'human', time: now, text: '', attachments: [{ name: 'image.png', type: 'image/png', size: 40, sha256: sha }] }] });
+  const [mine] = find(root, (n) => (n.attrs.class ?? '').split(' ').includes('mine'));
+  const imgs = find(mine, (n) => n.tagName === 'IMG');
+  assert.equal(imgs.length, 1);
+  assert.equal(imgs[0].attrs.src, '/api/v1/attachments/' + sha);
 });

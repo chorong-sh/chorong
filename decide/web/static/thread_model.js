@@ -214,11 +214,13 @@ export function answerPlan(it, value, note = '', values = null) {
 // replyPlan decides what Send does: a pending option/edit answer carries the
 // text as its note; free text on an open question is the answer; anything
 // else is a reply, routed when a route was picked.
-export function replyPlan(it, text, { route = '', pending = null, values = null } = {}) {
+export function replyPlan(it, text, { route = '', pending = null, values = null, attachments = [] } = {}) {
   if (pending) return answerPlan(pending.item, pending.value, text, values);
-  if (isOpenQuestion(it) && it.freeText) return answerPlan(it, text, '', values);
+  // An answer carries no images, so text with images goes as a reply.
+  if (isOpenQuestion(it) && it.freeText && !attachments.length) return answerPlan(it, text, '', values);
   const body = { text };
   if (route) body.route = route;
+  if (attachments.length) body.attachments = attachments;
   return { op: 'reply', id: it.id, body };
 }
 

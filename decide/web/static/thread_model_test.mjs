@@ -539,3 +539,13 @@ test('editedLabel marks a message edited in place, relative to now', async () =>
   assert.match(editedLabel({ updatedAt: '2026-12-02T15:09:50Z', revisions: [{}] }, now).title, /1 earlier version$/);
   assert.equal(editedLabel({ updatedAt: 'garbage' }, now), null);
 });
+
+test('replyPlan sends images with a reply, also with no text', () => {
+  const att = [{ name: 'shot.png', sha256: 'ab' }];
+  const plain = { id: 'D-1', state: 'open', kind: 'relay', owner: 'o', messages: [] };
+  assert.deepEqual(replyPlan(plain, '', { attachments: att }), { op: 'reply', id: 'D-1', body: { text: '', attachments: att } });
+  assert.equal('attachments' in replyPlan(plain, 'hi').body, false);
+  const q = { ...plain, freeText: true, options: [{ key: 'a', label: 'A' }] };
+  assert.equal(replyPlan(q, 'see this', { attachments: att }).op, 'reply', 'an image goes in a reply, not an answer');
+  assert.equal(replyPlan(q, 'see this').op, 'answer');
+});

@@ -31,6 +31,9 @@ type Attachment struct {
 	Type   string `json:"type"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Path is the stored file, filled in by decide show for an agent to
+	// read; it is never stored.
+	Path string `json:"path,omitempty"`
 }
 
 var (
@@ -106,6 +109,32 @@ func (l *Ledger) AttachmentFile(sha string) (string, string, error) {
 	return "", "", fmt.Errorf("decide attachment %s: %w", sha, os.ErrNotExist)
 }
 
+// StoredAttachment is the attachment name for the stored image sha, as a
+// message lists it.
+func (l *Ledger) StoredAttachment(name, sha string) (Attachment, error) {
+	if err := checkAttachmentName(name); err != nil {
+		return Attachment{}, err
+	}
+	path, typ, err := l.AttachmentFile(sha)
+	if err != nil {
+		return Attachment{}, err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return Attachment{}, fmt.Errorf("decide attachment: %w", err)
+	}
+	return Attachment{Name: name, Type: typ, Size: fi.Size(), SHA256: sha}, nil
+}
+
+// WithPaths returns atts with Path set to each stored file.
+func (l *Ledger) WithPaths(atts []Attachment) []Attachment {
+	out := append([]Attachment(nil), atts...)
+	for i := range out {
+		out[i].Path, _, _ = l.AttachmentFile(out[i].SHA256)
+	}
+	return out
+}
+
 // CheckUIAttachments checks a message's attachment list (count, names)
 // and that every attachment: image in body ui names one of them.
 func CheckUIAttachments(ui json.RawMessage, atts []Attachment) error {
@@ -177,4 +206,13 @@ func checkUIImageURL(u string) error {
 		return fmt.Errorf(`"url" must be an absolute http(s) URL or attachment:<name>, found %q`, u)
 	}
 	return nil
+}
+
+// attachmentNote names images as text, for where only text fits.
+func attachmentNote(atts []Attachment) string {
+	parts := make([]string, len(atts))
+	for i, a := range atts {
+		parts[i] = "[image " + a.Name + "]"
+	}
+	return strings.Join(parts, " ")
 }

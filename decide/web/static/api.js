@@ -15,13 +15,13 @@ export const unauthorized = (e) => e instanceof ApiError && e.status === 401;
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
-export async function call(method, path, body) {
+export async function call(method, path, body, type = 'application/json') {
   const init = {
     method,
     credentials: 'same-origin',
-    headers: { 'X-Decide-Client': '1', 'Content-Type': 'application/json' },
+    headers: { 'X-Decide-Client': '1', 'Content-Type': type },
   };
-  if (body !== undefined) init.body = JSON.stringify(body);
+  if (body !== undefined) init.body = type === 'application/json' ? JSON.stringify(body) : body;
   const res = await fetch('/api/v1' + path, init); // network errors reject
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
@@ -49,6 +49,8 @@ const itemPath = (id, op) => `/items/${encodeURIComponent(id)}/${op}`;
 export const markRead = (id) => post(itemPath(id, 'read'));
 export const answer = (id, body) => post(itemPath(id, 'answer'), body);
 export const reply = (id, body) => post(itemPath(id, 'reply'), body);
+// uploadAttachment stores an image file as name; a reply then names it.
+export const uploadAttachment = (name, file) => call('POST', '/attachments?name=' + encodeURIComponent(name), file, file.type);
 export const done = (id, outcome) => post(itemPath(id, 'done'), outcome ? { outcome } : {});
 export const reasons = () => get('/reasons');
 export const flag = (id, body) => post(itemPath(id, 'flag'), body);

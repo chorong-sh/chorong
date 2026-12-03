@@ -379,13 +379,23 @@ func (b *LocalBackend) Reply(id, text, route string) (decide.Item, error) {
 
 // ReplyAt is Reply with an optional client writtenAt timestamp.
 func (b *LocalBackend) ReplyAt(id, text, route string, writtenAt time.Time) (decide.Item, error) {
+	return b.ReplyAttachAt(id, text, route, writtenAt, nil)
+}
+
+// ReplyAttachAt is ReplyAt with stored images. The agent's note names
+// each stored file, so the agent can read the image.
+func (b *LocalBackend) ReplyAttachAt(id, text, route string, writtenAt time.Time, atts []decide.Attachment) (decide.Item, error) {
 	if route != "" {
 		if err := decide.CheckRoute(route); err != nil {
 			return decide.Item{}, err //nolint:wrapcheck // CheckRoute names the route
 		}
 	}
 	updated, err := b.with(func(led *decide.Ledger) (decide.Item, error) {
-		return led.ComposeAt(id, text, decide.ViaUI, "", writtenAt)
+		it, err := led.ComposeAttachAt(id, text, "", decide.ViaUI, "", writtenAt, atts)
+		for _, a := range led.WithPaths(atts) {
+			text = strings.TrimSpace(text + "\n[image " + a.Name + ": " + a.Path + "]")
+		}
+		return it, err //nolint:wrapcheck // the ledger names its failure
 	})
 	if err != nil {
 		return decide.Item{}, err

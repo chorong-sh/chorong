@@ -233,8 +233,17 @@ extension: decide web loads it from itself (`/api/v1/attachments/<sha256>`,
 behind the same login) as an image that opens full size. An
 `attachment:` name that the message did not attach exits 2 and stores
 nothing. Attachments the body does not place show as thumbnails under the
-message. The TUI and `decide show` list them by name and size; another
-A2UI renderer cannot load them, so say in the text what the image shows.
+message. The TUI lists them by name and size. `decide show` adds each
+stored file's path (`attachment: <name> (<type>, <size> bytes) <path>`, and
+`path` in `--json`), so an agent can read the image with its file tools.
+Another A2UI renderer cannot load them, so say in the text what the image
+shows.
+
+In decide web, a reply takes images too: paste (Cmd/Ctrl+V), drop, or the
+image button. Each one uploads at once (`POST /api/v1/attachments?name=`,
+the raw image as the body) and the reply names the uploads
+(`"attachments": [{"name", "sha256"}]`); an image alone is a reply. The
+note to the agent ends with one `[image <name>: <path>]` line per image.
 
 ```bash
 decide ask --owner ada --kind relay --option fix:Fix --option skip:Skip --rec fix \

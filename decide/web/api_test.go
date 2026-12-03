@@ -711,6 +711,7 @@ var apiRoutes = []req{
 	{"POST", "/api/v1/items/D1/snooze", `{"preset":"1h"}`, nil},
 	{"POST", "/api/v1/items/D1/unsnooze", "", nil},
 	{"POST", "/api/v1/send", `{"to":"builder","text":"x"}`, nil},
+	{"POST", "/api/v1/attachments?name=x.png", "\x89PNG\r\n\x1a\n", nil},
 	{"POST", "/api/v1/contacts/favorites", `{"names":[]}`, nil},
 	{"PUT", "/api/v1/drafts/k", `{"draft":{"key":"k","text":"x"}}`, nil},
 	{"DELETE", "/api/v1/drafts/k", "", nil},
@@ -1045,5 +1046,77 @@ func TestContactsCarryTheCurrentTargets(t *testing.T) {
 	m = a.wantOK(a.do("GET", "/api/v1/contacts", ""), 200)
 	if ts, ok := m["targets"].([]any); !ok || len(ts) != 0 {
 		t.Errorf("no targets should be an empty list, got %v", m["targets"])
+	}
+}
+
+func testPNG(seed byte) string {
+	b := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...)
+	b[len(b)-1] = seed
+	return string(b)
+}
+
+func TestReplyWithPastedImages(t *testing.T) {
+	a := newAPI(t)
+	it := a.create(&decide.Item{Question: "look?", NotifyPane: "w1:p1"})
+
+	up := a.wantOK(a.post("/api/v1/attachments?name=shot.png", testPNG(1)), 200)
+	sha, _ := up["sha256"].(string)
+	if up["name"] != "shot.png" || up["type"] != "image/png" || up["size"] != float64(40) || len(sha) != 64 {
+		t.Fatalf("upload = %v", up)
+	}
+	path, _, err := a.open().AttachmentFile(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An image alone is a reply; the agent's note names the stored file.
+	p := "/api/v1/items/" + it.ID + "/reply"
+	a.wantOK(a.post(p, `{"text":"","attachments":[{"name":"shot.png","sha256":"`+sha+`"}]}`), 200)
+	msgs := a.get(it).Messages
+	last := msgs[len(msgs)-1]
+	if last.Author != "human" || last.Text != "" || len(last.Attachments) != 1 ||
+		last.Attachments[0] != (decide.Attachment{Name: "shot.png", Type: "image/png", Size: 40, SHA256: sha}) {
+		t.Fatalf("message = %+v", last)
+	}
+	a.mu.Lock()
+	sent := strings.Join(a.sends[len(a.sends)-1], " ")
+	a.mu.Unlock()
+	if !strings.Contains(sent, "[image shot.png: "+path+"]") {
+		t.Fatalf("notify argv = %q, want the image path", sent)
+	}
+
+	// Text and image together keep both.
+	a.wantOK(a.post(p, `{"text":"see this","attachments":[{"name":"a.png","sha256":"`+sha+`"}]}`), 200)
+	if last := a.get(it).Messages; last[len(last)-1].Text != "see this" || len(last[len(last)-1].Attachments) != 1 {
+		t.Fatalf("text+image message = %+v", last[len(last)-1])
+	}
+
+	n := len(a.get(it).Messages)
+	for _, bad := range []string{
+		`{"text":""}`,
+		`{"text":"","attachments":[{"name":"x.png","sha256":"` + strings.Repeat("b", 64) + `"}]}`,
+		`{"text":"","attachments":[{"name":"x.png","sha256":"nope"}]}`,
+		`{"text":"","attachments":[{"name":"../x.png","sha256":"` + sha + `"}]}`,
+		`{"text":"","attachments":[{"name":"x.png","sha256":"` + sha + `"},{"name":"x.png","sha256":"` + sha + `"}]}`,
+		`{"text":"","attachments":[` + strings.TrimSuffix(strings.Repeat(`{"name":"x.png","sha256":"`+sha+`"},`, decide.MaxAttachments+1), ",") + `]}`,
+	} {
+		a.wantErr(a.post(p, bad), 400)
+	}
+	if got := len(a.get(it).Messages); got != n {
+		t.Fatalf("a refused reply was stored: %d messages, want %d", got, n)
+	}
+}
+
+func TestUploadRefusesWhatIsNotAnImage(t *testing.T) {
+	a := newAPI(t)
+	a.wantErr(a.post("/api/v1/attachments?name=notes.txt", "just text"), 400)
+	a.wantErr(a.post("/api/v1/attachments?name=x.gif", "GIF89a"+strings.Repeat("\x00", 32)), 400)
+	a.wantErr(a.post("/api/v1/attachments?name=x.png", ""), 400)
+	a.wantErr(a.post("/api/v1/attachments", testPNG(2)), 400)
+	a.wantErr(a.post("/api/v1/attachments?name=.hidden.png", testPNG(2)), 400)
+	a.wantErr(a.post("/api/v1/attachments?name=a%2Fb.png", testPNG(2)), 400)
+	a.wantErr(a.post("/api/v1/attachments?name=big.png", testPNG(3)+strings.Repeat("\x00", decide.MaxAttachmentBytes)), 413)
+	if ents, _ := os.ReadDir(filepath.Join(a.dir, "attachments")); len(ents) != 0 {
+		t.Fatalf("refused uploads left files: %v", ents)
 	}
 }

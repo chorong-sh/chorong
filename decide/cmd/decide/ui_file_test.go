@@ -109,7 +109,7 @@ func TestAttachOnAskAndReply(t *testing.T) {
 		t.Fatalf("attachments = %+v", got.Attachments)
 	}
 	out, _, _ := runCLI("show", id)
-	if !strings.Contains(out, "attachment: shot.png (image/png, 40 bytes)\n") {
+	if !strings.Contains(out, "attachment: shot.png (image/png, 40 bytes) ") {
 		t.Fatalf("show text =\n%s", out)
 	}
 	if _, stderr, code := runCLI("reply", id, "--attach", shot, "Same page after the fix."); code != 0 {
@@ -165,5 +165,40 @@ func TestEditUpdatesTheLatestAgentMessageInPlace(t *testing.T) {
 		if _, stderr, code := runCLI(args...); code != 2 {
 			t.Errorf("%s: code = %d, want 2\n%s", name, code, stderr)
 		}
+	}
+}
+
+// An agent reads an attached image with its file tools, so show names the
+// stored file for the question and for every message.
+func TestShowGivesAttachmentPaths(t *testing.T) {
+	useState(t)
+	shot := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(shot, append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--attach", shot, "Is this the login bug?")
+	if code != 0 {
+		t.Fatalf("ask --attach = %d\n%s", code, stderr)
+	}
+	id := strings.TrimSpace(stdout)
+	if _, stderr, code := runCLI("reply", id, "--attach", shot, "Same page after the fix."); code != 0 {
+		t.Fatalf("reply --attach = %d\n%s", code, stderr)
+	}
+	got := showJSON(t, id)
+	path := got.Attachments[0].Path
+	if !filepath.IsAbs(path) || !strings.HasSuffix(path, got.Attachments[0].SHA256+".png") {
+		t.Fatalf("show --json attachment path = %q", path)
+	}
+	if b, err := os.ReadFile(path); err != nil || len(b) != 40 {
+		t.Fatalf("read %s: %d bytes, %v", path, len(b), err)
+	}
+	if msgs := got.Messages; msgs[len(msgs)-1].Attachments[0].Path != path {
+		t.Fatalf("message attachment = %+v", msgs[len(msgs)-1].Attachments)
+	}
+	out, _, _ := runCLI("show", id)
+	line := "attachment: shot.png (image/png, 40 bytes) " + path + "\n"
+	// Once replied to, the ask is also the thread's first message.
+	if strings.Count(out, line) != 3 || !strings.HasSuffix(out, "Same page after the fix.\n"+line) {
+		t.Fatalf("show text wants %q for the ask, its message and the reply:\n%s", line, out)
 	}
 }

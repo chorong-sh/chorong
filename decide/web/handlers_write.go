@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -40,6 +41,14 @@ type itemReq struct {
 	Summary       string         `json:"summary"`
 	// Values are the question body's input values, sent with an answer.
 	Values json.RawMessage `json:"values"`
+	// Attachments name images uploaded to /api/v1/attachments for a reply.
+	Attachments []attachmentRef `json:"attachments"`
+	atts        []decide.Attachment
+}
+
+type attachmentRef struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
 }
 
 func (r *itemReq) writtenAt() time.Time {
@@ -153,8 +162,26 @@ func (s *Server) answer(id string, r *itemReq) (decide.Item, error) {
 	return noted, err //nolint:wrapcheck // the backend names its failure
 }
 
-func checkReply(r *itemReq) error {
-	if r.Text == "" {
+// checkReply also resolves the reply's images, each one stored by an
+// upload; an image alone needs no text.
+func (s *Server) checkReply(r *itemReq) error {
+	if len(r.Attachments) > 0 {
+		led, err := decide.Open(s.Backend.Dir)
+		if err != nil {
+			return fmt.Errorf("open decide ledger: %w", err)
+		}
+		for _, ref := range r.Attachments {
+			a, err := led.StoredAttachment(ref.Name, ref.SHA256)
+			if err != nil {
+				return badRequest("%v", err)
+			}
+			r.atts = append(r.atts, a)
+		}
+		if err := decide.CheckUIAttachments(nil, r.atts); err != nil {
+			return badRequest("%v", err)
+		}
+	}
+	if r.Text == "" && len(r.atts) == 0 {
 		return badRequest("text is required")
 	}
 	if r.Route != "" {
@@ -166,7 +193,7 @@ func checkReply(r *itemReq) error {
 }
 
 func (s *Server) reply(id string, r *itemReq) (decide.Item, error) {
-	return s.Backend.ReplyAt(id, r.Text, r.Route, r.writtenAt()) //nolint:wrapcheck // the backend names its failure
+	return s.Backend.ReplyAttachAt(id, r.Text, r.Route, r.writtenAt(), r.atts) //nolint:wrapcheck // the backend names its failure
 }
 
 func needSeen(r *itemReq) error {
@@ -475,4 +502,30 @@ func (s *Server) closeAskHandler(status string) http.HandlerFunc {
 		s.Watcher().Signal()
 		writeJSON(w, http.StatusOK, map[string]any{"ask": closed})
 	}
+}
+
+// uploadAttachment stores the request body, a png, jpeg or webp image,
+// as attachment ?name= and returns how a reply names it.
+func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, decide.MaxAttachmentBytes))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("image is over %d bytes", decide.MaxAttachmentBytes))
+		return
+	case err != nil:
+		fail(w, badRequest("read image: %v", err), 0)
+		return
+	}
+	led, err := decide.Open(s.Backend.Dir)
+	if err != nil {
+		fail(w, fmt.Errorf("open decide ledger: %w", err), http.StatusInternalServerError)
+		return
+	}
+	a, err := led.StoreAttachment(r.URL.Query().Get("name"), data)
+	if err != nil {
+		fail(w, badRequest("%v", err), 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
 }
