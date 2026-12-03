@@ -584,3 +584,18 @@ func TestSplitTierListResizes(t *testing.T) {
 		}
 	}
 }
+
+// On the rail a channel with only quiet threads (read notes, FYI) shows its
+// count as a gray number in the badge's spot, and only when it has no badge.
+func TestRailShowsTheQuietCountWhenThereIsNoBadge(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }`,
+		`  .app:not([data-rail-open]) .channel-fyi { border-radius: 999px; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }`,
+		`  .app:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

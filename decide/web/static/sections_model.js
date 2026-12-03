@@ -6,7 +6,7 @@
 // section whose prefix it starts with, else to the trailing "Other".
 // Channels show latest activity first; once a section is ordered by hand,
 // its listed channels come first in list order and the rest follow.
-import { selectFolder, needsMe, isFyi, lastStamp } from './inbox_model.js';
+import { selectFolder, needsMe, isFyi, lastStamp, hasUnread, effectiveClass } from './inbox_model.js';
 
 export const OTHER = 'other';
 export const emptyConfig = () => ({ sections: [] });
@@ -30,8 +30,10 @@ export function channelList(items, now = Date.now()) {
   }
   for (const it of selectFolder(items, 'inbox', now)) {
     const c = channel(it);
-    if (needsMe(it, now)) c.needs++;
-    else if (isFyi(it, now)) c.fyi++;
+    // A note I have read waits on no one, so it counts quietly like FYI.
+    const quietNote = effectiveClass(it) === 'note' && !hasUnread(it);
+    if (needsMe(it, now) && !quietNote) c.needs++;
+    else if (needsMe(it, now) || isFyi(it, now)) c.fyi++;
   }
   return [...byName.values()].sort((a, b) => ms(b.latest) - ms(a.latest) || a.name.localeCompare(b.name));
 }

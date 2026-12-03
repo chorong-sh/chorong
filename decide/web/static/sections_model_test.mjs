@@ -26,6 +26,16 @@ test('channelList: one channel per owner of any item, counting inbox threads tha
   ]);
 });
 
+test('channelList: a note I have read counts as the quiet number; unread notes and waiting questions keep the badge', () => {
+  const items = [
+    item('N-1', 'ip', 100, { class: 'note', readAt: ago(0) }),
+    item('N-2', 'bot', 100, { class: 'note', unread: true }),
+    item('D-1', 'pm', 100, { readAt: ago(0) }),
+  ];
+  const counts = Object.fromEntries(channelList(items, now).map((c) => [c.name, [c.needs, c.fyi]]));
+  assert.deepEqual(counts, { ip: [0, 1], bot: [1, 0], pm: [1, 0] });
+});
+
 test('normalizeConfig drops malformed sections and fields', () => {
   assert.deepEqual(normalizeConfig(null), { sections: [] });
   assert.deepEqual(normalizeConfig({ sections: 'x' }), { sections: [] });

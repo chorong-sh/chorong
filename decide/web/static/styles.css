@@ -756,9 +756,11 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .app:not([data-rail-open]) .nav a { position: relative; justify-content: center; width: 44px; padding: 0; }
   .app:not([data-rail-open]) .nav a > .icon { display: block; font-size: 1.3rem; }
   .app:not([data-rail-open]) .nav .nav-label,
-  .app:not([data-rail-open]) .nav :is(.section-head, .channel-name, .channel-open, .channel-fyi, .side-more-wrap, .section-input, .add-section),
+  .app:not([data-rail-open]) .nav :is(.section-head, .channel-name, .channel-open, .side-more-wrap, .section-input, .add-section),
   .app:not([data-rail-open]) .nav .side-section[aria-label="Hidden channels"] { display: none; }
-  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }
+  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }
+  .app:not([data-rail-open]) .channel-fyi { border-radius: 999px; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+  .app:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }
   .app:not([data-rail-open]) .channels { align-self: stretch; padding: .25rem 0; }
   .app:not([data-rail-open]) .side-section { margin-top: .25rem; }
   .app:not([data-rail-open]) .channel { position: relative; justify-content: center; width: 44px; margin: 0 auto; padding: 0; min-height: 40px; }
