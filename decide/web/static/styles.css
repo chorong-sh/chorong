@@ -296,8 +296,7 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .reply-text:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .reply.collapsed .reply-actions { display: none; }
 /* One line fills the box with the text centered; more lines grow it. Send
-   sits inside the box's padding in its bottom-right corner, its corner
-   nested in the box's: faint and off while the box is empty, charcoal
+   is a circle inside the box's padding in its bottom-right corner: faint and off while the box is empty, charcoal
    once it holds text. Send & Archive sits beside the box. */
 .reply-row { display: flex; gap: .5rem; align-items: flex-end; }
 .reply-row > .reply-field { flex: 1; min-width: 0; }
@@ -305,20 +304,20 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 :root .reply-row > button.reply-archive { flex: none; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; display: grid; place-items: center; font-size: 1.1rem; color: var(--text); border: 1px solid var(--border); border-radius: var(--reply-r); background: var(--bg); box-shadow: none; }
 [data-skin="air"] .reply-row > button.reply-archive { background: var(--well); box-shadow: inset 0 .5px 1px rgba(0, 0, 0, .10); }
 :root .reply-row > button.reply-archive:disabled { cursor: default; color: var(--muted); opacity: .5; }
-/* The box and Send & Archive share the bar's curvature rather than nesting
-   inside it; the send button nests in the box, its radius the box's minus
-   the gap, with a floor so it stays visibly round. */
-.reply { --reply-r: .5rem; --send-inset: .375rem; --send-r: max(.25rem, calc(var(--reply-r) - var(--send-inset))); }
-[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: var(--bar-r); }
+/* The box and Send & Archive are capsules: half the one-line height, kept
+   as the box grows, so a tall box rounds only its ends. The buttons inside
+   the box are circles. These are true round ends, not squircles. */
+.reply { --reply-r: 1.375rem; --send-inset: .375rem; --send-r: 1rem; }
+[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); }
 /* The bar keeps one inset on every side, phone too; its top border counts
    toward the top one. An empty banner row takes no grid row or gap. */
 [data-skin="air"] .reply { padding: calc(var(--bar-inset) - 1px) var(--bar-inset) var(--bar-inset); }
 .reply-banners { display: grid; gap: .5rem; }
 .reply-banners > p { margin: 0; }
 .reply-banners:empty { display: none; }
-@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply, .reply-text, .send-btn, .reply-archive) { corner-shape: squircle; } }
+@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply) { corner-shape: squircle; } }
 .reply-field { position: relative; }
-.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem .75rem; border-radius: var(--reply-r); }
+.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem 1rem; border-radius: var(--reply-r); }
 :root .reply .reply-field > button.send-btn { position: absolute; right: var(--send-inset); bottom: var(--send-inset); width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 0; border-radius: var(--send-r); display: grid; place-items: center; font-size: 1.1rem; color: var(--bg); background: color-mix(in srgb, var(--text) 88%, var(--bg)); box-shadow: none; }
 .send-btn::after { content: ""; position: absolute; inset: -.375rem; }
 .send-btn .icon { transform: translate(-.0625rem, .0625rem); }

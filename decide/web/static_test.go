@@ -315,19 +315,18 @@ func TestChromeIsReadyForAnIOSHomeScreenApp(t *testing.T) {
 }
 
 // One line fills the 44px box with the text centered. The bar's corner
-// follows the pane's; the box and Send & Archive share the bar's curvature;
-// the send button nests in the box, its radius the box's minus the gap, with
-// a floor. The send button has a 44px hit area, and the text keeps room on
+// follows the pane's; the box and Send & Archive are 22px capsules with true
+// round ends, and the send button is a 32px circle. The send button has a 44px hit area, and the text keeps room on
 // its right so no line runs under it.
 func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
-		`.reply { --reply-r: .5rem; --send-inset: .375rem; --send-r: max(.25rem, calc(var(--reply-r) - var(--send-inset))); }`,
-		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: var(--bar-r); }`,
+		`.reply { --reply-r: 1.375rem; --send-inset: .375rem; --send-r: 1rem; }`,
+		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); }`,
 		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
-		`@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply, .reply-text, .send-btn, .reply-archive) { corner-shape: squircle; } }`,
+		`@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply) { corner-shape: squircle; } }`,
 		`.reply-field { position: relative; }`,
-		`.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem .75rem; border-radius: var(--reply-r); }`,
+		`.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem 1rem; border-radius: var(--reply-r); }`,
 		`:root .reply .reply-field > button.send-btn { position: absolute; right: var(--send-inset); bottom: var(--send-inset); width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 0; border-radius: var(--send-r);`,
 		`.send-btn::after { content: ""; position: absolute; inset: -.375rem; }`,
 		`.reply-row { display: flex; gap: .5rem; align-items: flex-end; }`,
