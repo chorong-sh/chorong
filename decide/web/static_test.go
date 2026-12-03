@@ -218,18 +218,28 @@ func TestComposeIsInTheTopBar(t *testing.T) {
 
 // The pane's bottom padding below a sticky reply box lets messages scroll
 // through underneath it, so the box looks cut off: the reply box sits on the
-// pane's bottom edge as a full-width footer and carries its own padding. In
-// Air it is a card rounded on all four corners, nested in the pane's, with a
-// tighter inset so the box inside keeps a visible corner. Its focused field
-// gets a soft ring, not the heavy default outline.
+// pane's bottom edge as a full-width footer and carries its own padding. It
+// draws no card: the box floats on the pane over a fade of the page color,
+// so text scrolling under it does not read through. Its focused field gets a
+// soft ring, not the heavy default outline.
 func TestReplyBoxSitsOnThePaneBottom(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, banned := range []string{`[data-skin="air"] .reply { border-radius`, `[data-skin="air"] dialog.sheet, [data-skin="air"] .reply {`} {
+		if strings.Contains(css, banned) {
+			t.Errorf("the reply bar must draw no card, found %q", banned)
+		}
+	}
+	if line := css[strings.Index(css, ".reply { position: sticky;"):]; strings.Contains(line[:strings.Index(line, "\n")], "background") || strings.Contains(line[:strings.Index(line, "\n")], "border-top") {
+		t.Errorf("the reply bar must have no background or top border: %s", line[:strings.Index(line, "\n")])
+	}
 	for _, want := range []string{
-		"  .detail:has(.reply) { padding-bottom: 0; }",
+		"\n.detail:has(.reply) { padding-bottom: 0; }",
 		".reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem;",
 		"  .reply { bottom: 0; padding-bottom: 1rem; }",
-		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
-		`[data-skin="air"] .reply { padding: calc(var(--bar-inset) - 1px) var(--bar-inset) var(--bar-inset); }`,
+		`[data-skin="air"] .reply { padding: var(--bar-inset); }`,
+		`.reply::before { content: ""; position: absolute; inset: -.75rem 0 0; z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--bg) 70%, transparent);`,
+		`-webkit-mask-image: linear-gradient(transparent, #000 60%); mask-image: linear-gradient(transparent, #000 60%); }`,
+		`:root[data-skin="air"] .reply :is(textarea.reply-text, button.reply-archive) { background: linear-gradient(var(--well), var(--well)), var(--bg); }`,
 		`.reply-banners { display: grid; gap: .5rem; }`,
 		`.reply-banners > p { margin: 0; }`,
 		`.reply-banners:empty { display: none; }`,
@@ -322,8 +332,7 @@ func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
 		`.reply { --reply-r: 1.375rem; --send-inset: .375rem; --send-r: 1rem; }`,
-		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); }`,
-		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
+		`[data-skin="air"] .reply { --bar-inset: .5rem; }`,
 		`@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply) { corner-shape: squircle; } }`,
 		`.reply-field { position: relative; }`,
 		`.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem 1rem; border-radius: var(--reply-r); }`,

@@ -286,11 +286,15 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .closed-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; font-size: .9rem; font-weight: 600; color: var(--muted); }
 .closed-card-head time { font-weight: 400; }
 .closed-card-body { margin-top: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
-.reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem; background: var(--bg); border-top: 1px solid var(--border); display: grid; gap: .5rem; z-index: 2; }
+.reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem; display: grid; gap: .5rem; z-index: 2; }
+/* No card behind the box: it floats on the pane. A fade of the page color
+   keeps text scrolling under it from reading through. No blur: inside a
+   glass pane it would blur the pane alone and draw a light band. */
+.reply::before { content: ""; position: absolute; inset: -.75rem 0 0; z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--bg) 70%, transparent);
+  -webkit-mask-image: linear-gradient(transparent, #000 60%); mask-image: linear-gradient(transparent, #000 60%); }
+.detail:has(.reply) { padding-bottom: 0; }
 @media (min-width: 640px) {
-  .detail:has(.reply) { padding-bottom: 0; }
   .reply { bottom: 0; padding-bottom: 1rem; }
-  [data-skin="air"] .reply { border-radius: var(--bar-r); }
 }
 .reply-text { width: 100%; resize: none; min-height: 44px; max-height: 40vh; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); transition: height .12s ease; }
 .reply-text:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -303,15 +307,18 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .reply.collapsed .reply-archive { display: none; }
 :root .reply-row > button.reply-archive { flex: none; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; display: grid; place-items: center; font-size: 1.1rem; color: var(--text); border: 1px solid var(--border); border-radius: var(--reply-r); background: var(--bg); box-shadow: none; }
 [data-skin="air"] .reply-row > button.reply-archive { background: var(--well); box-shadow: inset 0 .5px 1px rgba(0, 0, 0, .10); }
-:root .reply-row > button.reply-archive:disabled { cursor: default; color: var(--muted); opacity: .5; }
+/* With no card behind them the box and Send & Archive float on the pane, so
+   their fill is opaque, the well laid over the page color. */
+:root[data-skin="air"] .reply :is(textarea.reply-text, button.reply-archive) { background: linear-gradient(var(--well), var(--well)), var(--bg); }
+:root .reply-row > button.reply-archive:disabled { cursor: default; color: color-mix(in srgb, var(--muted) 50%, transparent); }
 /* The box and Send & Archive are capsules: half the one-line height, kept
    as the box grows, so a tall box rounds only its ends. The buttons inside
    the box are circles. These are true round ends, not squircles. */
 .reply { --reply-r: 1.375rem; --send-inset: .375rem; --send-r: 1rem; }
-[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); }
-/* The bar keeps one inset on every side, phone too; its top border counts
-   toward the top one. An empty banner row takes no grid row or gap. */
-[data-skin="air"] .reply { padding: calc(var(--bar-inset) - 1px) var(--bar-inset) var(--bar-inset); }
+[data-skin="air"] .reply { --bar-inset: .5rem; }
+/* The bar keeps one inset on every side, phone too. An empty banner row
+   takes no grid row or gap. */
+[data-skin="air"] .reply { padding: var(--bar-inset); }
 .reply-banners { display: grid; gap: .5rem; }
 .reply-banners > p { margin: 0; }
 .reply-banners:empty { display: none; }
@@ -616,7 +623,7 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   background-attachment: fixed;
 }
 [data-skin="air"] .topbar, [data-skin="air"] .nav, [data-skin="air"] .list, [data-skin="air"] .detail,
-[data-skin="air"] dialog.sheet, [data-skin="air"] .reply {
+[data-skin="air"] dialog.sheet {
   background: var(--glass);
   -webkit-backdrop-filter: blur(32px) saturate(160%); backdrop-filter: blur(32px) saturate(160%);
 }
@@ -737,7 +744,8 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 }
 @media (prefers-reduced-transparency: reduce) {
   [data-skin="air"] .topbar, [data-skin="air"] .nav, [data-skin="air"] .list, [data-skin="air"] .detail,
-  [data-skin="air"] dialog.sheet, [data-skin="air"] .reply { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-skin="air"] dialog.sheet { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .reply::before { background: var(--bg); }
 }
 [data-skin="air"] input[type="checkbox"] { accent-color: var(--accent); }
 
