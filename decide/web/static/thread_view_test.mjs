@@ -251,3 +251,28 @@ test('an option answer shows once, as its key and label', async () => {
   assert.ok(line, 'expected one answer line');
   assert.match(line.allText(), /a\s+전수조사/);
 });
+
+test('thread actions sit in one grouped ⋮ menu in the header, with no Close row', async () => {
+  const now = new Date().toISOString();
+  const item = { id: 'D-1', kind: 'relay', state: 'open', owner: 'bea', manager: 'ada', question: 'Check?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Check?' }] };
+  const root = await renderThread(item);
+  const [head] = find(root, (n) => n.tagName === 'HEADER');
+  const [more] = find(head, (n) => label(n) === 'More actions D-1');
+  assert.ok(more, 'expected a ⋮ button in the header');
+  assert.equal(more.attrs['aria-haspopup'], 'menu');
+  const [menu] = find(head, (n) => n.attrs.id === more.attrs.popovertarget);
+  assert.equal(menu.attrs.popover, 'auto');
+  assert.deepEqual(menu.children.map((n) => (n.attrs.role === 'separator' ? '-' : label(n))), [
+    'Hand off D-1', 'Return D-1 to ada', 'Thumbs up D-1', 'Flag D-1', '-',
+    'Archive D-1 with a note', 'Snooze D-1', 'Forward D-1', '-',
+    'Copy ID of D-1', 'Copy link to D-1', 'Copy thread D-1',
+  ]);
+  assert.equal(find(head, (n) => n.tagName === 'BUTTON' && n.attrs.role !== 'menuitem').length, 1, 'the ⋮ is the only header button');
+
+  const closed = await renderThread({ ...item, state: 'done', manager: undefined });
+  const [cmenu] = find(closed, (n) => n.attrs.role === 'menu' && /^thread-menu-/.test(n.attrs.id ?? ''));
+  assert.deepEqual(cmenu.children.map((n) => (n.attrs.role === 'separator' ? '-' : label(n))), [
+    'Thumbs up D-1', 'Flag D-1', '-', 'Forward D-1', '-', 'Copy ID of D-1', 'Copy link to D-1', 'Copy thread D-1',
+  ]);
+});

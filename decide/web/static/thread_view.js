@@ -18,7 +18,7 @@ import { loadLocalDraft, saveLocalDraft, busDown } from './store.js';
 import { openSheet } from './sheet.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
-import { moreMenu } from './more_menu.js';
+import { moreMenu, SEP } from './more_menu.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
 
 export const verbatimCard = (text) => el('figure', { class: 'verbatim' },
@@ -155,17 +155,27 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
   }
 
   // ---- header and overflow ----
-  function overflow(it) {
-    const actions = [];
-    if (it.state !== 'done' && it.state !== 'withdrawn') {
-      actions.push({ label: 'Archive with note', run: () => doneSheet(it) });
-      actions.push({ label: it.snoozedUntil ? 'Snooze / Unsnooze' : 'Snooze', run: () => snoozeSheet(it) });
+  // threadActions is the header's ⋮ menu: act on the thread, file it,
+  // then copy it out. Closed threads can't be handed off, archived or snoozed.
+  function threadActions(it) {
+    const id = it.id;
+    const isClosed = it.state === 'done' || it.state === 'done-unread' || it.state === 'withdrawn';
+    const act = [];
+    if (!isClosed) {
+      act.push({ text: 'Hand off', label: `Hand off ${id}`, hint: hint('detail.handoff'), run: () => handoffTarget(it) });
+      if (isHandedOff(it)) act.push({ text: 'Return', label: `Return ${id} to ${it.manager}`, hint: hint('detail.return'), run: () => returnTarget(it) });
     }
-    actions.push({ label: 'Forward', run: () => { location.hash = '#/compose/' + encodeURIComponent(it.id); } },
-      { label: 'Copy ID', run: () => copy(it.id, toast, 'ID') },
-      { label: 'Copy Link', run: () => copy(`${location.origin}/#/item/${encodeURIComponent(it.id)}`, toast, 'link') },
-      { label: 'Copy Thread', run: () => copy(threadText(it), toast, 'thread') });
-    openSheet({ title: it.id, actions, cancelLabel: 'Close' });
+    act.push({ text: el('span', { class: 'act-icon' }, icon('good'), 'Good'), label: `Thumbs up ${id}`, hint: hint('detail.good'), run: () => goodTarget(it, null) },
+      { text: 'Flag', label: `Flag ${id}`, hint: hint('detail.flag'), run: () => flagTarget(it, null) });
+    const file = it.state === 'done' || it.state === 'withdrawn' ? [] : [
+      { text: 'Archive with note', label: `Archive ${id} with a note`, run: () => doneSheet(it) },
+      { text: it.snoozedUntil ? 'Snooze / Unsnooze' : 'Snooze', label: `Snooze ${id}`, run: () => snoozeSheet(it) },
+    ];
+    file.push({ text: 'Forward', label: `Forward ${id}`, run: () => { location.hash = '#/compose/' + encodeURIComponent(id); } });
+    return [...act, SEP, ...file, SEP,
+      { text: 'Copy ID', label: `Copy ID of ${id}`, run: () => copy(id, toast, 'ID') },
+      { text: 'Copy Link', label: `Copy link to ${id}`, run: () => copy(`${location.origin}/#/item/${encodeURIComponent(id)}`, toast, 'link') },
+      { text: 'Copy Thread', label: `Copy thread ${id}`, run: () => copy(threadText(it), toast, 'thread') }];
   }
   function doneSheet(it) {
     const input = el('input', { type: 'text', id: 'outcome', 'aria-label': 'Outcome', placeholder: 'Outcome (optional)', maxlength: '2000' });
@@ -269,26 +279,6 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     if (it.snoozedUntil && Date.parse(it.snoozedUntil) > Date.now()) {
       pills.push(pill('snoozed until ' + new Date(it.snoozedUntil).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }), 'warn'));
     }
-    const isClosed = it.state === 'done' || it.state === 'done-unread' || it.state === 'withdrawn';
-    const handoffBtns = [];
-    if (!isClosed) {
-      const handoffBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Hand off ${it.id}` },
-        'Hand off', keyHint(hint('detail.handoff')));
-      handoffBtn.addEventListener('click', () => handoffTarget(it));
-      handoffBtns.push(handoffBtn);
-      if (isHandedOff(it)) {
-        const returnBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Return ${it.id} to ${it.manager}` },
-          'Return', keyHint(hint('detail.return')));
-        returnBtn.addEventListener('click', () => returnTarget(it));
-        handoffBtns.push(returnBtn);
-      }
-    }
-    const goodBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Thumbs up ${it.id}` },
-      icon('good'), keyHint(hint('detail.good')));
-    goodBtn.addEventListener('click', () => goodTarget(it, null));
-    const flagBtn = el('button', { type: 'button', class: 'act', 'aria-label': `Flag ${it.id}` },
-      'Flag', keyHint(hint('detail.flag')));
-    flagBtn.addEventListener('click', () => flagTarget(it, null));
     return el('header', { class: 'thread-head' },
       el('a', { class: 'back', href: '#/inbox', 'aria-label': 'Back to inbox', text: '←' }),
       el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) }),
@@ -296,10 +286,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       ...(it.worker ? [pill(`Working on it: ${it.worker}`, 'warn')] : []),
       ...pills,
-      ...handoffBtns,
-      goodBtn,
-      flagBtn,
-      withIcon(btn('', () => overflow(it), 'menu-btn', { 'aria-label': 'More actions' }), 'moreH'));
+      el('span', { class: 'thread-menu' }, ...moreMenu({ id: `thread-menu-${it.id}`, label: `More actions ${it.id}`, actions: threadActions(it) })));
   }
 
   // ---- messages ----
