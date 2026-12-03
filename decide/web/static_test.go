@@ -228,7 +228,11 @@ func TestReplyBoxSitsOnThePaneBottom(t *testing.T) {
 		"  .detail:has(.reply) { padding-bottom: 0; }",
 		".reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem;",
 		"  .reply { bottom: 0; padding-bottom: 1rem; }",
-		`  [data-skin="air"] .reply { padding: var(--bar-inset); border-radius: var(--bar-r); }`,
+		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
+		`[data-skin="air"] .reply { padding: calc(var(--bar-inset) - 1px) var(--bar-inset) var(--bar-inset); }`,
+		`.reply-banners { display: grid; gap: .5rem; }`,
+		`.reply-banners > p { margin: 0; }`,
+		`.reply-banners:empty { display: none; }`,
 		".reply-text:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }",
 	} {
 		if !strings.Contains(css, want) {
@@ -321,7 +325,7 @@ func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	for _, want := range []string{
 		`.reply { --reply-r: .5rem; --send-inset: .375rem; --send-r: max(.25rem, calc(var(--reply-r) - var(--send-inset))); }`,
 		`[data-skin="air"] .reply { --bar-inset: .5rem; --bar-r: calc(var(--pane-radius) - 1px); --reply-r: max(.375rem, calc(var(--bar-r) - var(--bar-inset))); }`,
-		`  [data-skin="air"] .reply { padding: var(--bar-inset); border-radius: var(--bar-r); }`,
+		`  [data-skin="air"] .reply { border-radius: var(--bar-r); }`,
 		`@supports (corner-shape: squircle) { :is(.topbar, .nav, .list, .detail, .reply, .reply-text, .send-btn, .reply-archive) { corner-shape: squircle; } }`,
 		`.reply-field { position: relative; }`,
 		`.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem .75rem; border-radius: var(--reply-r); }`,
