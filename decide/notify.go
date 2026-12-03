@@ -246,6 +246,11 @@ type InboxUI struct {
 	// OutboxStaleAfter is how long an outbox entry may wait before the
 	// inbox shows a status-line warning. Empty is five minutes.
 	OutboxStaleAfter string `json:"outboxStaleAfter,omitempty"`
+	// AutoArchiveQuietMinutes archives a thread that does not need me
+	// (QuietArchivable) once it has had no new message for this many
+	// minutes: one of AutoArchiveQuietChoices, 0 for off. Nil is
+	// DefaultAutoArchiveQuietMinutes. decide web runs it.
+	AutoArchiveQuietMinutes *int `json:"autoArchiveQuietMinutes,omitempty"`
 	// ArchiveGrace is how long a new message holds inbox archive,
 	// such as "2s". Empty is 2 seconds.
 	ArchiveGrace string `json:"archiveGrace,omitempty"`
@@ -648,6 +653,7 @@ func validateConfig(cfg Config) error {
 		func() error { return checkWebConfig(cfg.Web) },
 		func() error { return CheckClipboard(cfg.UI.Clipboard) },
 		func() error { return CheckAnswerAction(cfg.UI.AnswerAction) },
+		func() error { return CheckAutoArchiveQuietMinutes(cfg.UI.AutoArchiveQuietMinutes) },
 		func() error { return CheckOpenAt(cfg.UI.OpenAt) },
 		func() error { return checkUIDurations(cfg.UI) },
 		func() error { return checkShapeConfig(cfg) },

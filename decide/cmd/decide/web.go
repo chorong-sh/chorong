@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/chorong-sh/chorong/decide"
 	"github.com/chorong-sh/chorong/decide/tui"
@@ -55,6 +56,9 @@ func cmdWeb(args []string, stdout, stderr io.Writer) int {
 		Agentbus:            cfg.Recipients.Agentbus,
 		AllowInsecureUnauth: *insecure,
 		Report:              func(err error) { fmt.Fprintf(stderr, "decide web: %v\n", err) },
+		QuietArchive:        localQuietArchive,
+		SetQuietArchive:     func(m int) error { _, err := decide.SetConfigValue("ui.autoArchiveQuietMinutes", m); return err },
+		Logf:                func(format string, args ...any) { fmt.Fprintf(stderr, "decide web: "+format+"\n", args...) },
 	}
 	if !*noFollow {
 		s.FollowEvery = followEvery
@@ -79,6 +83,16 @@ func localDashboardConfig() ([]decide.DashboardPanelConfig, error) {
 		return nil, err //nolint:wrapcheck // LoadConfig names the config path
 	}
 	return cfg.UI.Dashboard.Panels, nil
+}
+
+// localQuietArchive reads ui.autoArchiveQuietMinutes from config.json on
+// each call, so a change in Settings applies without a restart.
+func localQuietArchive() (time.Duration, error) {
+	cfg, err := decide.LoadConfig()
+	if err != nil {
+		return 0, err //nolint:wrapcheck // LoadConfig names the config path
+	}
+	return cfg.AutoArchiveQuiet(), nil
 }
 
 func cmdWebSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

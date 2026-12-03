@@ -1,0 +1,111 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/chorong-sh/chorong/decide"
+)
+
+// quietArchiveLoop archives quiet threads that do not need me every
+// QuietArchiveEvery until ctx is done. It runs in the server, so it works
+// with no browser open.
+func (s *Server) quietArchiveLoop(ctx context.Context) {
+	every := s.QuietArchiveEvery
+	if every <= 0 {
+		every = time.Minute
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.quietArchivePass()
+		}
+	}
+}
+
+// quietArchivePass archives every thread decide.QuietArchivable picks.
+// Each archive is guarded by the thread's last message time, so a
+// message that lands meanwhile keeps the thread open.
+func (s *Server) quietArchivePass() {
+	quiet, err := s.QuietArchive()
+	if err != nil {
+		s.report(fmt.Errorf("quiet archive: %w", err))
+		return
+	}
+	if quiet <= 0 {
+		return
+	}
+	items, err := s.Backend.List()
+	if err != nil {
+		s.report(fmt.Errorf("quiet archive: %w", err))
+		return
+	}
+	now := s.now()
+	archived := false
+	for i := range items {
+		it := &items[i]
+		if !decide.QuietArchivable(it, quiet, now) {
+			continue
+		}
+		if _, err := s.Backend.Archive(it.ID, it.LastMessageAt()); err != nil {
+			if !errors.Is(err, decide.ErrNewerMessage) {
+				s.report(fmt.Errorf("quiet archive %s: %w", it.ID, err))
+			}
+			continue
+		}
+		archived = true
+		if s.Logf != nil {
+			s.Logf("archived %s after %s with no new message", it.ID, quiet)
+		}
+	}
+	if archived {
+		s.Watcher().Signal()
+	}
+}
+
+type settingsBody struct {
+	AutoArchiveQuietMinutes *int `json:"autoArchiveQuietMinutes"`
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
+	if s.QuietArchive == nil {
+		writeError(w, http.StatusNotFound, "no server settings")
+		return
+	}
+	quiet, err := s.QuietArchive()
+	if err != nil {
+		fail(w, err, http.StatusInternalServerError)
+		return
+	}
+	m := int(quiet / time.Minute)
+	writeJSON(w, http.StatusOK, settingsBody{AutoArchiveQuietMinutes: &m})
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	if s.SetQuietArchive == nil {
+		writeError(w, http.StatusNotFound, "no server settings")
+		return
+	}
+	var body settingsBody
+	if err := decodeBody(w, r, &body); err != nil {
+		fail(w, err, 0)
+		return
+	}
+	if body.AutoArchiveQuietMinutes == nil || !slices.Contains(decide.AutoArchiveQuietChoices, *body.AutoArchiveQuietMinutes) {
+		fail(w, badRequest("autoArchiveQuietMinutes must be one of %v", decide.AutoArchiveQuietChoices), 0)
+		return
+	}
+	if err := s.SetQuietArchive(*body.AutoArchiveQuietMinutes); err != nil {
+		fail(w, fmt.Errorf("store setting: %w", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, body)
+}

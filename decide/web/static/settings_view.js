@@ -17,6 +17,11 @@ const env = () => ({
   standalone: window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true,
 });
 
+// QUIET_CHOICES are the minutes the server waits before archiving a quiet
+// thread that does not need me; 0 is off.
+export const QUIET_CHOICES = [0, 5, 10, 30, 60];
+export const quietLabel = (m) => (m ? `${m} min` : 'Off');
+
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
 export function createSettingsView({ root, toast, themes, getTheme, setTheme, connection, signOut }) {
@@ -147,6 +152,29 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, co
     return [fs, quiet, el('div', { class: 'reply-actions' }, btn('Save', save, 'primary'), btn('Send test notification', test))];
   }
 
+  // quietArchiveBox is the server's quiet-archive setting. It stays hidden
+  // when the server has no settings to offer.
+  function quietArchiveBox() {
+    const box = el('section', { 'aria-label': 'Inbox', hidden: true });
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Archive quiet threads after' });
+    let current = null;
+    const draw = () => seg.replaceChildren(...QUIET_CHOICES.map((m) => btn(quietLabel(m), async () => {
+      try {
+        await api.putSettings({ autoArchiveQuietMinutes: m });
+        current = m;
+        draw();
+      } catch { toast('Could not save. Try again.'); }
+    }, '', { 'aria-pressed': String(m === current) })));
+    box.append(el('h3', { text: 'Inbox' }), el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
+      el('p', { class: 'muted', text: 'A thread that does not need you (a report after your answer, a closed thread, a note) is archived once it has had no new message for this long. Threads waiting on your answer never are. The server does this, so it works with no browser open.' }));
+    api.settings().then((st) => {
+      current = st?.autoArchiveQuietMinutes ?? null;
+      draw();
+      box.hidden = false;
+    }, () => {});
+    return box;
+  }
+
   function build() {
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Theme' });
     const draw = () => seg.replaceChildren(...themes.map((t) => btn(t[0].toUpperCase() + t.slice(1),
@@ -156,7 +184,7 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, co
     connNode = el('p', { role: 'status' });
     const session = el('section', { 'aria-label': 'Session' }, el('h3', { text: 'Session' }), connNode);
     if (authRequired) session.append(el('p', {}, btn('Sign out', signOut)));
-    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), seg, pushBox, session);
+    root.replaceChildren(el('h2', { text: 'Settings' }), el('h3', { text: 'Appearance' }), seg, quietArchiveBox(), pushBox, session);
     drawPush();
   }
 

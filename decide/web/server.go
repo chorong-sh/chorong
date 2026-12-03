@@ -60,6 +60,20 @@ type Server struct {
 	// WatchEvery is the watcher fallback poll interval. Zero means 2s.
 	WatchEvery time.Duration
 
+	// QuietArchive reads, live, how long a thread that does not need me
+	// stays quiet before Serve archives it; zero is off. Nil turns the
+	// quiet archive and its setting off.
+	QuietArchive func() (time.Duration, error)
+	// SetQuietArchive stores the quiet-archive minutes from Settings. Nil
+	// refuses the write.
+	SetQuietArchive func(minutes int) error
+	// QuietArchiveEvery is how often Serve checks for quiet threads.
+	// Zero means a minute.
+	QuietArchiveEvery time.Duration
+	// Logf receives info lines, such as each quiet archive. Nil drops
+	// them.
+	Logf func(format string, args ...any)
+
 	// PushPath is the Web Push state file. Empty means
 	// $XDG_STATE_HOME/decide/webpush.json.
 	PushPath string
@@ -146,6 +160,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 				s.Report(err)
 			}
 		})
+	}
+	if s.Backend != nil && s.QuietArchive != nil {
+		go s.quietArchiveLoop(ctx)
 	}
 	if s.Backend != nil {
 		go s.busLoop(ctx)

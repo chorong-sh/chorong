@@ -87,6 +87,8 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/contacts/favorites", s.setFavorites)
 	mux.HandleFunc("PUT /api/v1/drafts/{key}", s.putDraft)
 	mux.HandleFunc("DELETE /api/v1/drafts/{key}", s.deleteDraft)
+	mux.HandleFunc("GET /api/v1/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/v1/settings", s.putSettings)
 }
 
 type apiError struct {

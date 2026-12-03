@@ -66,5 +66,8 @@ export const draftConflict = (e) => e instanceof ApiError && e.status === 409 &&
 // one conflict copy, and resolves {draft} for the latter.
 export const putDraft = (key, draft, baseRev) =>
   call('PUT', `/drafts/${encodeURIComponent(key)}`, { draft, baseRev });
+// Server settings stored in config.json, such as the quiet archive.
+export const settings = () => get('/settings');
+export const putSettings = (body) => call('PUT', '/settings', body);
 export const removeDraft = (key, conflictId) =>
   call('DELETE', `/drafts/${encodeURIComponent(key)}` + (conflictId ? `?conflictId=${encodeURIComponent(conflictId)}` : ''));

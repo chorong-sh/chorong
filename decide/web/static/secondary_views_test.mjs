@@ -343,6 +343,12 @@ test('liveness and detail rows', () => {
 });
 
 // --- push / settings ---
+test('quiet archive choices: off and four waits, labeled for Settings', async () => {
+  const { QUIET_CHOICES, quietLabel } = await import('./settings_view.js');
+  assert.deepEqual(QUIET_CHOICES, [0, 5, 10, 30, 60]);
+  assert.deepEqual(QUIET_CHOICES.map(quietLabel), ['Off', '5 min', '10 min', '30 min', '60 min']);
+});
+
 test('VAPID base64url converts to bytes', () => {
   assert.deepEqual([...urlBase64ToUint8Array('AQID')], [1, 2, 3]);
   assert.deepEqual([...urlBase64ToUint8Array('-_8')], [251, 255]); // url alphabet, no padding
