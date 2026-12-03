@@ -313,6 +313,8 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 /* A channel's message box sits under its feed like a thread's reply box. */
 .feed-compose { position: sticky; bottom: 0; margin-top: .5rem; }
 .app[data-mode="feed"] .list { display: flex; flex-direction: column; }
+.app[data-mode="feed"] .list > * { flex-shrink: 0; }
+.list:has(> .feed-compose:not([hidden])) { padding-bottom: 0; }
 .app[data-mode="feed"] .feed-compose { margin-top: auto; }
 @media (max-width: 639px) { .feed-compose { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); } }
 .feed-compose-form { display: flex; gap: .5rem; align-items: flex-end; }

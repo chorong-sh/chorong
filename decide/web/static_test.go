@@ -921,3 +921,21 @@ func TestChannelMessageBoxIsWired(t *testing.T) {
 		}
 	}
 }
+
+// A channel feed lays the list out as a column so the message box sits at
+// the bottom. The folder tabs and class chips scroll sideways, so as flex
+// items they could shrink to nothing under a long feed; nothing in the
+// column may shrink, the list scrolls instead.
+func TestLongFeedKeepsFolderAndChipRows(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.app[data-mode="feed"] .list > * { flex-shrink: 0; }`,
+		// The box sits on the pane's bottom edge, as the thread's reply box
+		// does, so no strip of the feed shows below it.
+		`.list:has(> .feed-compose:not([hidden])) { padding-bottom: 0; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
