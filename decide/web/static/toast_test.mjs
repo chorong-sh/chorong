@@ -18,13 +18,13 @@ function clock() {
   };
 }
 
-test('every toast lasts TOAST_MS, five seconds', () => {
-  assert.equal(TOAST_MS, 5000);
+test('every toast lasts TOAST_MS, three seconds', () => {
+  assert.equal(TOAST_MS, 3000);
   const c = clock();
   let gone = 0;
   const t = createToastTimer({ onExpire: () => gone++, ...c });
   t.start();
-  c.advance(4999);
+  c.advance(TOAST_MS - 1);
   assert.equal(gone, 0);
   c.advance(1);
   assert.equal(gone, 1);
@@ -35,15 +35,15 @@ test('pause keeps the time left; resume runs only that', () => {
   let gone = 0;
   const t = createToastTimer({ onExpire: () => gone++, ...c });
   t.start();
-  c.advance(2000);
+  c.advance(1000);
   t.pause();
   c.advance(60000);
   assert.equal(gone, 0, 'paused: never expires');
-  assert.equal(t.remaining(), 3000);
+  assert.equal(t.remaining(), TOAST_MS - 1000);
   t.pause();
-  assert.equal(t.remaining(), 3000, 'a second pause changes nothing');
+  assert.equal(t.remaining(), TOAST_MS - 1000, 'a second pause changes nothing');
   t.resume();
-  c.advance(2999);
+  c.advance(TOAST_MS - 1001);
   assert.equal(gone, 0);
   c.advance(1);
   assert.equal(gone, 1);
@@ -57,11 +57,11 @@ test('a new toast restarts the full time and drops the old timer', () => {
   let gone = 0;
   const t = createToastTimer({ onExpire: () => gone++, ...c });
   t.start();
-  c.advance(4000);
+  c.advance(TOAST_MS - 500);
   t.pause();
   t.start();
   assert.equal(c.pending(), 1);
-  c.advance(4999);
+  c.advance(TOAST_MS - 1);
   assert.equal(gone, 0);
   c.advance(1);
   assert.equal(gone, 1);

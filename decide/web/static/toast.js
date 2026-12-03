@@ -3,7 +3,7 @@
 // both stop while the pointer or focus is on the toast.
 import { el } from './dom.js';
 
-export const TOAST_MS = 5000;
+export const TOAST_MS = 3000;
 
 // createToastTimer counts TOAST_MS down to onExpire, with pause and
 // resume keeping the time left. set, clear and now are injectable for tests.
