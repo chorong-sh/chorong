@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe, keyboardInset, drawerMode } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe, keyboardInset, drawerMode, widthKey } from './layout_model.js';
 
 test('normalizeLayout keeps valid widths and flags, drops the rest', () => {
-  assert.deepEqual(normalizeLayout(null), { navW: 0, listW: 0, hideNav: false, hideList: false });
-  assert.deepEqual(normalizeLayout({ navW: 300, listW: 'x', hideNav: 1, hideList: true, extra: 1 }),
-    { navW: 300, listW: 0, hideNav: true, hideList: true });
-  assert.deepEqual(normalizeLayout({ navW: 5, listW: 99999 }),
-    { navW: LIMITS.nav[0], listW: LIMITS.list[1], hideNav: false, hideList: false });
+  assert.deepEqual(normalizeLayout(null), { navW: 0, listW: 0, splitListW: 0, hideNav: false, hideList: false });
+  assert.deepEqual(normalizeLayout({ navW: 300, listW: 'x', splitListW: 320, hideNav: 1, hideList: true, extra: 1 }),
+    { navW: 300, listW: 0, splitListW: 320, hideNav: true, hideList: true });
+  assert.deepEqual(normalizeLayout({ navW: 5, listW: 99999, splitListW: -3 }),
+    { navW: LIMITS.nav[0], listW: LIMITS.list[1], splitListW: 0, hideNav: false, hideList: false });
 });
 
 test('clampWidth keeps each pane inside its limits and rounds', () => {
@@ -46,4 +46,11 @@ test('keyboardInset is the height the on-screen keyboard covers, 0 when it is cl
 
 test('the sidebar toggle opens a drawer on the phone and the rail on the middle tiers', () => {
   assert.deepEqual(['phone', 'single', 'split', 'full'].filter(drawerMode), ['phone', 'single', 'split']);
+});
+
+test('widthKey keeps the split tier list width apart from the full layout', () => {
+  assert.equal(widthKey('list', 'split'), 'splitListW');
+  assert.equal(widthKey('list', 'full'), 'listW');
+  assert.equal(widthKey('nav', 'full'), 'navW');
+  assert.equal(widthKey('nav', 'split'), 'navW');
 });

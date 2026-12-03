@@ -1,10 +1,11 @@
 // Desktop pane layout: topbar toggles hide the sidebar and the list, and a
 // handle on each pane's right edge resizes it (drag, arrow keys, double-click
-// resets). Saved per browser. Below the full layout the sidebar toggle opens
+// resets). Saved per browser. The split tier resizes only the list, from its
+// own saved width. Below the full layout the sidebar toggle opens
 // the sidebar over the content instead: a drawer on the phone, the slim rail
 // at full width on the middle tiers.
 import { el, btn } from './dom.js';
-import { normalizeLayout, clampWidth, LIMITS, layoutMode, drawerMode, backSwipe, keyboardInset } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, drawerMode, backSwipe, keyboardInset, widthKey } from './layout_model.js';
 
 const KEY = 'layout';
 const STEP = 16;
@@ -71,8 +72,9 @@ export function createLayout(app, bar) {
     swipe = null;
   });
 
+  const key = (name) => widthKey(name, layoutMode(innerWidth));
   function setWidth(name, px) {
-    layout[name + 'W'] = clampWidth(name, px);
+    layout[key(name)] = clampWidth(name, px);
     apply();
   }
 
@@ -101,11 +103,12 @@ export function createLayout(app, bar) {
       setWidth(name, pane(name).getBoundingClientRect().width + d);
       save();
     });
-    h.addEventListener('dblclick', () => { layout[name + 'W'] = 0; apply(); save(); });
+    h.addEventListener('dblclick', () => { layout[key(name)] = 0; apply(); save(); });
     return h;
   }
 
   function apply() {
+    if (layout.splitListW) app.style.setProperty('--split-list-w', layout.splitListW + 'px'); else app.style.removeProperty('--split-list-w');
     for (const name of Object.keys(PANES)) {
       const hidden = layout[hideKey(name)];
       const w = layout[name + 'W'];
@@ -113,7 +116,7 @@ export function createLayout(app, bar) {
       if (v) app.style.setProperty(`--${name}-w`, v); else app.style.removeProperty(`--${name}-w`);
       app.toggleAttribute('data-hide-' + name, hidden);
       toggles[name].setAttribute('aria-pressed', String(!hidden));
-      if (!hidden) handles[name].setAttribute('aria-valuenow', String(Math.round(w || pane(name).getBoundingClientRect().width)));
+      if (!hidden) handles[name].setAttribute('aria-valuenow', String(Math.round(layout[key(name)] || pane(name).getBoundingClientRect().width)));
     }
   }
   apply();

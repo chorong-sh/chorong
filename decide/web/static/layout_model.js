@@ -1,5 +1,7 @@
 // Pure model for the desktop pane layout: sidebar and list widths in px
-// (0 means the stylesheet default) and whether each pane is hidden. No DOM.
+// (0 means the stylesheet default) and whether each pane is hidden. The
+// split tier keeps its own list width, since its list sits beside a rail
+// rather than the full sidebar. No DOM.
 export const LIMITS = { nav: [192, 448], list: [240, 900] };
 
 // clampWidth keeps a dragged width inside its pane's limits; 0 for junk.
@@ -14,8 +16,11 @@ const width = (pane, v) => (typeof v === 'number' && v > 0 ? clampWidth(pane, v)
 // normalizeLayout turns whatever localStorage held into a valid layout.
 export function normalizeLayout(raw) {
   const o = raw && typeof raw === 'object' ? raw : {};
-  return { navW: width('nav', o.navW), listW: width('list', o.listW), hideNav: !!o.hideNav, hideList: !!o.hideList };
+  return { navW: width('nav', o.navW), listW: width('list', o.listW), splitListW: width('list', o.splitListW), hideNav: !!o.hideNav, hideList: !!o.hideList };
 }
+
+// widthKey is the layout field a pane's width is saved under in a tier.
+export const widthKey = (pane, mode) => (pane === 'list' && mode === 'split' ? 'splitListW' : pane + 'W');
 
 // TIERS are the CSS widths where each layout starts; styles.css uses the same
 // numbers, and a Go test keeps the two in step. Below the first is 'phone'.
