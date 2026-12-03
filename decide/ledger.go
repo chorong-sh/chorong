@@ -195,6 +195,9 @@ type Item struct {
 	// ReadAt is when the item was last marked read. A mark before
 	// AnsweredAt has not seen this answer.
 	ReadAt *time.Time `json:"readAt,omitempty"`
+	// ArchivedAt is when the quiet archive hid the item from the inbox. A
+	// later message shows it again. It changes nothing an agent reads.
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// FollowUp is why a stale answer was not re-sent. Empty means none.
 	// A new answer clears it.
 	FollowUp   string `json:"followUp,omitempty"`
@@ -2220,6 +2223,7 @@ func cloneItem(src *Item) Item {
 	item.SnoozedUntil = cloneTime(src.SnoozedUntil)
 	item.SnoozedAt = cloneTime(src.SnoozedAt)
 	item.ReadAt = cloneTime(src.ReadAt)
+	item.ArchivedAt = cloneTime(src.ArchivedAt)
 	if src.Messages != nil {
 		item.Messages = append([]Message(nil), src.Messages...)
 		for i := range item.Messages {
@@ -2266,6 +2270,10 @@ func normalizeTimes(item *Item) {
 	if item.ReadAt != nil {
 		t := item.ReadAt.UTC()
 		item.ReadAt = &t
+	}
+	if item.ArchivedAt != nil {
+		t := item.ArchivedAt.UTC()
+		item.ArchivedAt = &t
 	}
 	for i := range item.Messages {
 		item.Messages[i].Time = item.Messages[i].Time.UTC()

@@ -10,20 +10,17 @@ import (
 	"github.com/chorong-sh/chorong/decide"
 )
 
-func TestQuietArchivePassArchivesOnlyQuietThreadsThatDoNotNeedMe(t *testing.T) {
+func TestQuietArchivePassHidesReadQuietThreadsAndChangesNoState(t *testing.T) {
 	a := newAPI(t)
 	led := a.open()
 	ask := func() decide.Item {
 		return a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
 	}
-	fyi := ask()
-	if _, err := led.Answer(fyi.ID, "a", decide.ViaUI); err != nil {
+	read := ask()
+	if _, err := led.MarkRead(read.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := led.Reply(fyi.ID, "ada", "done", nil, false); err != nil {
-		t.Fatal(err)
-	}
-	open := ask()
+	unread := ask()
 
 	var mu sync.Mutex
 	var logs []string
@@ -37,20 +34,24 @@ func TestQuietArchivePassArchivesOnlyQuietThreadsThatDoNotNeedMe(t *testing.T) {
 
 	a.server.Clock = func() time.Time { return testNow().Add(5 * time.Minute) }
 	a.server.quietArchivePass()
-	if got := a.get(fyi).State; got != decide.StateOpen {
-		t.Fatalf("after 5 quiet minutes the FYI thread is %s, want open", got)
+	if early := a.get(read); early.QuietArchived() {
+		t.Fatal("hidden after 5 quiet minutes")
 	}
 
 	a.server.Clock = func() time.Time { return testNow().Add(15 * time.Minute) }
 	a.server.quietArchivePass()
-	if got := a.get(fyi).State; got != decide.StateDone {
-		t.Errorf("after 15 quiet minutes the FYI thread is %s, want done", got)
+	got := a.get(read)
+	if !got.QuietArchived() {
+		t.Error("a read question quiet for 15 minutes is not hidden")
 	}
-	if got := a.get(open).State; got != decide.StateOpen {
-		t.Errorf("an unanswered question is %s, want open", got)
+	if got.State != decide.StateOpen {
+		t.Errorf("hiding changed the state to %s", got.State)
 	}
-	if len(logs) != 1 || !strings.Contains(logs[0], fyi.ID) {
-		t.Errorf("logs = %q, want one line naming %s", logs, fyi.ID)
+	if u := a.get(unread); u.QuietArchived() {
+		t.Error("an unread question was hidden")
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], read.ID) {
+		t.Errorf("logs = %q, want one line naming %s", logs, read.ID)
 	}
 
 	quiet = 0

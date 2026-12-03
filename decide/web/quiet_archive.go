@@ -11,7 +11,7 @@ import (
 	"github.com/chorong-sh/chorong/decide"
 )
 
-// quietArchiveLoop archives quiet threads that do not need me every
+// quietArchiveLoop hides read threads that went quiet every
 // QuietArchiveEvery until ctx is done. It runs in the server, so it works
 // with no browser open.
 func (s *Server) quietArchiveLoop(ctx context.Context) {
@@ -55,7 +55,7 @@ func (s *Server) quietArchivePass() {
 		if !decide.QuietArchivable(it, quiet, now) {
 			continue
 		}
-		if _, err := s.Backend.Archive(it.ID, it.LastMessageAt()); err != nil {
+		if _, err := s.Backend.QuietArchive(it.ID, it.LastMessageAt()); err != nil {
 			if !errors.Is(err, decide.ErrNewerMessage) {
 				s.report(fmt.Errorf("quiet archive %s: %w", it.ID, err))
 			}
@@ -63,7 +63,7 @@ func (s *Server) quietArchivePass() {
 		}
 		archived = true
 		if s.Logf != nil {
-			s.Logf("archived %s after %s with no new message", it.ID, quiet)
+			s.Logf("quiet archive hid %s after %s with no new message", it.ID, quiet)
 		}
 	}
 	if archived {

@@ -17,8 +17,8 @@ const env = () => ({
   standalone: window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true,
 });
 
-// QUIET_CHOICES are the minutes the server waits before archiving a quiet
-// thread that does not need me; 0 is off.
+// QUIET_CHOICES are the minutes a read thread stays quiet before the server
+// moves it out of the inbox; 0 is off.
 export const QUIET_CHOICES = [0, 5, 10, 30, 60];
 export const quietLabel = (m) => (m ? `${m} min` : 'Off');
 
@@ -174,7 +174,7 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, ge
       } catch { toast('Could not save. Try again.'); }
     }, '', { 'aria-pressed': String(m === current) })));
     box.append(el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
-      el('p', { class: 'muted', text: 'A thread that does not need you (a report after your answer, a closed thread, a note) is archived once it has had no new message for this long. Threads waiting on your answer never are. The server does this, so it works with no browser open.' }));
+      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long, open questions included. It only moves: the agent still sees it as before, you can still answer it, and its next message brings it back. Unread threads stay. The server does this, so it works with no browser open.' }));
     api.settings().then((st) => {
       current = st?.autoArchiveQuietMinutes ?? null;
       draw();

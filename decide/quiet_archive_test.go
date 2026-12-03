@@ -1,6 +1,7 @@
 package decide
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -8,11 +9,11 @@ import (
 func TestQuietArchivable(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	ago := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
-	ask := Message{Author: "ada", Time: ago(60), Text: "Which?", Options: []Option{{Key: "a", Label: "x"}}}
-	answer := Message{Author: Human, Time: ago(50), Text: "a: x", OptionKey: "a", OptionLabel: "x"}
-	report := func(m int) Message { return Message{Author: "ada", Time: ago(m), Text: "done"} }
-	followUp := Message{Author: "ada", Time: ago(20), Text: "Next?", Options: []Option{{Key: "b", Label: "y"}}}
-	answered := &Answer{Value: "a", Key: "a", Label: "x"}
+	read := func(m int) *time.Time { t := ago(m); return &t }
+	ask := func(m int) Message {
+		return Message{Author: "ada", Time: ago(m), Text: "Which?", Options: []Option{{Key: "a", Label: "x"}}}
+	}
+	mine := func(m int) Message { return Message{Author: Human, Time: ago(m), Text: "a: x", OptionKey: "a"} }
 	snooze := now.Add(time.Hour)
 	tenMin := 10 * time.Minute
 	for _, tc := range []struct {
@@ -21,25 +22,86 @@ func TestQuietArchivable(t *testing.T) {
 		quiet time.Duration
 		want  bool
 	}{
-		{"FYI quiet long enough", Item{State: StateOpen, Answer: answered, Messages: []Message{ask, answer, report(20)}}, tenMin, true},
-		{"FYI still within the quiet time", Item{State: StateOpen, Answer: answered, Messages: []Message{ask, answer, report(5)}}, tenMin, false},
-		{"off", Item{State: StateOpen, Answer: answered, Messages: []Message{ask, answer, report(20)}}, 0, false},
-		{"done-unread", Item{State: StateDoneUnread, Messages: []Message{report(30)}}, tenMin, true},
-		{"note", Item{State: StateOpen, Class: ClassNote, Messages: []Message{report(30)}}, tenMin, true},
-		{"open question never answered", Item{State: StateOpen, Messages: []Message{ask}}, tenMin, false},
-		{"follow-up with options after my answer", Item{State: StateOpen, Answer: answered, Messages: []Message{ask, answer, followUp}}, tenMin, false},
-		{"my message is the last word", Item{State: StateOpen, Answer: answered, Messages: []Message{ask, answer}}, tenMin, false},
-		{"answered, agent has not reported", Item{State: StateAnswered, Answer: answered, Messages: []Message{ask, answer}}, tenMin, false},
-		{"snoozed", Item{State: StateOpen, Answer: answered, SnoozedUntil: &snooze, Messages: []Message{ask, answer, report(20)}}, tenMin, false},
-		{"already done", Item{State: StateDone, Messages: []Message{report(30)}}, tenMin, false},
-		{"withdrawn", Item{State: StateWithdrawn, Messages: []Message{report(30)}}, tenMin, false},
-		{"system note last does not count as the agent", Item{State: StateOpen, Messages: []Message{ask, {Author: "system", Time: ago(30), Text: "moved"}}}, tenMin, false},
+		{"read and quiet long enough", Item{State: StateOpen, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, true},
+		{"an unanswered question counts too", Item{State: StateOpen, Options: []Option{{Key: "a"}}, ReadAt: read(15), Messages: []Message{ask(20)}}, tenMin, true},
+		{"my answer is the last word", Item{State: StateAnswered, Messages: []Message{ask(30), mine(20)}}, tenMin, true},
+		{"read but still within the quiet time", Item{State: StateOpen, ReadAt: read(1), Messages: []Message{ask(5)}}, tenMin, false},
+		{"unread", Item{State: StateOpen, Messages: []Message{ask(30)}}, tenMin, false},
+		{"marked unread", Item{State: StateOpen, Unread: true, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
+		{"off", Item{State: StateOpen, ReadAt: read(25), Messages: []Message{ask(30)}}, 0, false},
+		{"snoozed", Item{State: StateOpen, ReadAt: read(25), SnoozedUntil: &snooze, Messages: []Message{ask(30)}}, tenMin, false},
+		{"already done", Item{State: StateDone, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
+		{"withdrawn", Item{State: StateWithdrawn, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, false},
+		{"already hidden", Item{State: StateOpen, ReadAt: read(25), ArchivedAt: read(15), Messages: []Message{ask(30)}}, tenMin, false},
+		{"hidden, then a new message I read", Item{State: StateOpen, ReadAt: read(15), ArchivedAt: read(25), Messages: []Message{ask(30), ask(20)}}, tenMin, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := QuietArchivable(&tc.it, tc.quiet, now); got != tc.want {
 				t.Errorf("QuietArchivable = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestQuietArchivedEndsWithTheNextMessage(t *testing.T) {
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	it := Item{ArchivedAt: &at, Messages: []Message{{Author: "ada", Time: at.Add(-time.Minute)}}}
+	if !it.QuietArchived() {
+		t.Fatal("QuietArchived = false right after the archive")
+	}
+	it.Messages = append(it.Messages, Message{Author: "ada", Time: at.Add(time.Minute)})
+	if it.QuietArchived() {
+		t.Error("a newer message left the thread hidden")
+	}
+}
+
+// The quiet archive only hides a thread: an agent waiting on it sees the
+// same state and messages, I can still answer it, and its next message
+// brings it back.
+func TestQuietArchiveChangesNothingAnAgentReads(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { tick = tick.Add(time.Second); return tick }
+	q, err := l.Create(&Item{Class: ClassDecision, Kind: KindRelay, Owner: "ada", Question: "Which?", Options: []Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.QuietArchive(q.ID, q.LastMessageAt())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateOpen || len(got.Messages) != len(q.Messages) || got.Outcome != "" || !got.QuietArchived() {
+		t.Fatalf("after QuietArchive: state %s, %d messages, outcome %q, hidden %v", got.State, len(got.Messages), got.Outcome, got.QuietArchived())
+	}
+	ans, err := l.Answer(q.ID, "a", ViaUI)
+	if err != nil {
+		t.Fatalf("answering a hidden question: %v", err)
+	}
+	if ans.State != StateAnswered {
+		t.Fatalf("state after answer = %s", ans.State)
+	}
+	if _, err := l.QuietArchive(q.ID, ans.LastMessageAt()); err != nil {
+		t.Fatal(err)
+	}
+	shown, err := l.Get(q.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown.State != StateAnswered || shown.Answer == nil {
+		t.Errorf("a hidden answered thread shows state %s, answer %v; want answered", shown.State, shown.Answer)
+	}
+	if _, err := l.QuietArchive(q.ID, ans.LastMessageAt().Add(-time.Second)); !errors.Is(err, ErrNewerMessage) {
+		t.Errorf("an archive older than the last message: err = %v, want ErrNewerMessage", err)
+	}
+	back, err := l.Reply(q.ID, "ada", "done", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.QuietArchived() {
+		t.Error("the agent's next message left the thread hidden")
 	}
 }
 

@@ -177,9 +177,19 @@ export function selectFolder(items, folder, now = Date.now()) {
     return items.filter((it) => snoozed(it, now))
       .sort((a, b) => ms(a.snoozedUntil) - ms(b.snoozedUntil));
   }
-  const states = { inbox: ['open', 'done-unread'], answered: ['answered'], done: ['done'], withdrawn: ['withdrawn'] }[folder] ?? ['open', 'done-unread'];
-  return sortItems(items.filter((it) => states.includes(it.state) && !snoozed(it, now)));
+  const inInbox = (it) => ['open', 'done-unread'].includes(it.state);
+  const pick = {
+    inbox: (it) => inInbox(it) && !quietArchived(it),
+    answered: (it) => it.state === 'answered',
+    done: (it) => it.state === 'done' || (inInbox(it) && quietArchived(it)),
+    withdrawn: (it) => it.state === 'withdrawn',
+  }[folder] ?? ((it) => inInbox(it) && !quietArchived(it));
+  return sortItems(items.filter((it) => pick(it) && !snoozed(it, now)));
 }
+
+// quietArchived: the server's quiet archive hid it and no message came
+// since. It moves from the inbox to Done; its state is untouched.
+export const quietArchived = (it) => hasTime(it.archivedAt) && ms(lastStamp(it)) <= ms(it.archivedAt);
 
 // undelivered is the failed-answer marker: the latest delivery attempt
 // since the answer failed. Compose attempts are ignored.

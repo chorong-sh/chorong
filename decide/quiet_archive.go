@@ -33,51 +33,44 @@ func (c Config) AutoArchiveQuiet() time.Duration {
 	return time.Duration(m) * time.Minute
 }
 
-// QuietArchivable reports whether it does not need me and has had no new
-// message for at least quiet before now, so archiving it hides nothing I
-// owe an answer to. It does not need me when it is done-unread, a note
-// whose last word is the agent's, or an answered thread whose agent
-// reported back without asking again. An open question I have not
-// answered, a follow-up with options, a thread waiting on the agent and a
-// snoozed one never qualify.
+// QuietArchivable reports whether the quiet archive should hide it now:
+// I have read it, no message came in the last quiet, and it is not
+// already hidden, snoozed, done or withdrawn.
 func QuietArchivable(it *Item, quiet time.Duration, now time.Time) bool {
-	if quiet <= 0 || now.Sub(it.LastMessageAt()) < quiet {
+	if quiet <= 0 || it.State == StateDone || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() {
 		return false
 	}
-	if it.State == StateDoneUnread {
-		return true
-	}
-	if it.State != StateOpen || it.Snoozed() {
-		return false
-	}
-	last := lastWord(it)
-	if last == nil || last.Author == Human {
-		return false
-	}
-	if it.EffectiveClass() == ClassNote {
-		return true
-	}
-	return humanAnswered(it) && len(last.Options) == 0
+	return !hasUnread(it) && now.Sub(it.LastMessageAt()) >= quiet
 }
 
-// lastWord is the newest message that is not a system note, or nil.
-func lastWord(it *Item) *Message {
-	for i := len(it.Messages) - 1; i >= 0; i-- {
-		if it.Messages[i].Author != "system" {
-			return &it.Messages[i]
-		}
-	}
-	return nil
+// QuietArchived reports whether the quiet archive hid it and no message
+// came since.
+func (it *Item) QuietArchived() bool {
+	return it.ArchivedAt != nil && !it.LastMessageAt().After(*it.ArchivedAt)
 }
 
-func humanAnswered(it *Item) bool {
-	if it.Answer != nil {
-		return true
-	}
-	for _, m := range it.Messages {
-		if m.Author == Human && (m.OptionKey != "" || m.AnswerType != "") {
-			return true
+// QuietArchive hides id from the inbox when every message is at or before
+// seen; a newer message returns ErrNewerMessage. Unlike Archive it leaves
+// the state, outcome and messages alone, so an agent waiting on the item
+// sees no change and I can still answer it. Its next message shows it
+// again.
+func (l *Ledger) QuietArchive(id string, seen time.Time) (Item, error) {
+	var updated Item
+	err := l.locked(true, func(st *store) error {
+		it, err := findItem(st, id)
+		if err != nil {
+			return err
 		}
+		if it.LastMessageAt().After(seen) {
+			return ErrNewerMessage
+		}
+		now := l.clock().UTC()
+		it.ArchivedAt = &now
+		updated = *it
+		return nil
+	})
+	if err != nil {
+		return Item{}, err
 	}
-	return false
+	return updated, nil
 }
