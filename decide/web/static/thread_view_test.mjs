@@ -31,7 +31,7 @@ class FakeEl {
     this.attrs[k] = String(v);
     if (k === 'class') this.className = String(v);
   }
-  addEventListener() {}
+  addEventListener(type, fn) { (this.listeners ??= {})[type] = fn; }
   focus() {}
   showModal() {}
   close() {}
@@ -275,4 +275,56 @@ test('thread actions sit in one grouped ⋮ menu in the header, with no Close ro
   assert.deepEqual(cmenu.children.map((n) => (n.attrs.role === 'separator' ? '-' : label(n))), [
     'Thumbs up D-1', 'Flag D-1', '-', 'Forward D-1', '-', 'Copy ID of D-1', 'Copy link to D-1', 'Copy thread D-1',
   ]);
+});
+
+test('a reply on a closed thread no agent pulls from asks to be sent twice', async () => {
+  const savedFetch = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === 'POST') posts.push(url);
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const now = new Date().toISOString();
+  const { root, cleanup } = await mountThread({ id: 'D-1', kind: 'relay', state: 'done', owner: 'ada', question: 'Ship?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Ship?' }] });
+  try {
+    const [form] = find(root, (n) => n.tagName === 'FORM');
+    const [ta] = find(root, (n) => n.tagName === 'TEXTAREA');
+    const sendBtn = () => find(form, (n) => n.tagName === 'BUTTON' && n.attrs.type === 'submit')[0];
+    assert.match(form.allText(), /This thread is closed\. ada may not see a reply\./, 'the hint shows before typing');
+    ta.value = 'one more thing';
+    await form.listeners.submit({ preventDefault() {} });
+    assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 0, 'the first Enter only arms');
+    assert.match(sendBtn().allText(), /Send anyway/);
+    await form.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 1, 'the second Enter sends');
+  } finally {
+    cleanup();
+    globalThis.fetch = savedFetch;
+  }
+});
+
+test('a closed thread whose agent has a pane sends on the first Enter', async () => {
+  const savedFetch = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === 'POST') posts.push(url);
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const now = new Date().toISOString();
+  const { root, cleanup } = await mountThread({ id: 'D-2', kind: 'relay', state: 'done', owner: 'ada', notifyPane: 'agentbus:ada', question: 'Ship?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Ship?' }] });
+  try {
+    const [form] = find(root, (n) => n.tagName === 'FORM');
+    const [ta] = find(root, (n) => n.tagName === 'TEXTAREA');
+    assert.doesNotMatch(form.allText(), /may not see a reply/);
+    ta.value = 'one more thing';
+    await form.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 1);
+  } finally {
+    cleanup();
+    globalThis.fetch = savedFetch;
+  }
 });

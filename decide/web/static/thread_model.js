@@ -161,6 +161,26 @@ export function replyOnBus(it, route) {
   return panes.some(busName);
 }
 
+// replyReaches mirrors ReplyTargets: does a plain reply have a pane, bus or
+// target to go to? ponytail: the config-wide notifyPane is not in the
+// item, so with one set this reads "no" for items without their own pane.
+function replyReaches(it) {
+  if (it?.digestManagers?.length) return true;
+  if (String(it.notifyPane ?? '').trim() && !it.notifyClosed) return true;
+  return hasOtherWorker(it) && !!(it.workerNotifyPane || it.worker);
+}
+
+// closedReplyHint is the line the reply box shows on a closed thread, or
+// null. A done thread still stores a reply and delivers it to the agent's
+// pane when it has one; with none (an agent that only pulls), nobody may
+// read it, so the reply asks to be sent twice. A withdrawn thread refuses
+// replies.
+export function closedReplyHint(it) {
+  if (it.state === 'withdrawn') return { text: 'This thread was withdrawn. decide does not accept a reply here.', confirm: false };
+  if ((it.state !== 'done' && it.state !== 'done-unread') || replyReaches(it)) return null;
+  return { text: `This thread is closed. ${it.owner} may not see a reply.`, confirm: true };
+}
+
 // --- drafts ---
 // mergeMarkers is the "Merge both" text, as the TUI writes it.
 export function mergeMarkers(current, other, { updatedBy = '', updatedAt = '' } = {}) {

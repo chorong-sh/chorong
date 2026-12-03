@@ -12,7 +12,7 @@ import { inputSummary } from './ui_model.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, approvalStep, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
-  closedCard, nearBottom, scrollAfterUpdate, answerLine,
+  closedCard, nearBottom, scrollAfterUpdate, answerLine, closedReplyHint,
 } from './thread_model.js';
 import { createDraftSync } from './draft_sync.js';
 import { loadLocalDraft, saveLocalDraft, busDown } from './store.js';
@@ -449,6 +449,12 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
       notes.push(el('div', { class: 'draft-banner', role: 'alert' },
         el('p', { text: cur.sendError.text }), btn('Retry', () => send(cur.sendError.archive))));
     }
+    const closedHint = closedReplyHint(cur.item);
+    if (closedHint) {
+      notes.push(el('p', { class: 'muted reply-hint', role: cur.closedArmed ? 'alert' : null,
+        text: closedHint.text + (cur.closedArmed ? ' Press Enter again or click Send anyway.' : '') }));
+    }
+    cur.refs.send.replaceChildren(cur.closedArmed ? 'Send anyway' : 'Send', keyHint(hint('compose.send')));
     banner.replaceChildren(...notes);
   }
 
@@ -468,6 +474,12 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     const it = cur.item;
     const text = cur.refs.ta.value;
     if (text.trim() === '' && !cur.pending) return;
+    // A reply nobody may read waits for a second Enter or Send anyway.
+    if (!cur.pending && closedReplyHint(it)?.confirm && !cur.closedArmed) {
+      cur.closedArmed = true;
+      updateReplyChrome();
+      return;
+    }
     cur.sendError = null;
     const plain = !cur.pending && !(isOpenQuestion(it) && it.freeText);
     const go = (route) => {
@@ -506,6 +518,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
       cur.pending = null;
       cur.route = '';
       cur.sentByMe = true;
+      cur.closedArmed = false;
       autosize();
       await cur.sync.discard();
       if (andArchive) {
@@ -560,7 +573,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
 
   function refreshHints() {
     if (!cur) return;
-    cur.refs.send.replaceChildren('Send', keyHint(hint('compose.send')));
+    cur.refs.send.replaceChildren(cur.closedArmed ? 'Send anyway' : 'Send', keyHint(hint('compose.send')));
     cur.refs.archiveBtn.replaceChildren('Send & Archive', keyHint(hint('compose.sendAndArchive')));
     cur.refs.discardBtn.replaceChildren('Discard', keyHint(hint('compose.discard')));
   }
@@ -572,7 +585,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     const refs = { head: el('header', { class: 'thread-head' }), body: el('div', { class: 'thread-body' }) };
     cur = {
       id, item: it, refs, pending: null, route: '', notice: '', sendError: null, markedCount: 0, markedClosed: false,
-      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false,
+      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false, closedArmed: false,
     };
     const idx = openAtIndex(it);
     if (idx > 0) { cur.dividerIdx = idx; cur.dividerLabel = newDividerLabel(it.readAt); }
