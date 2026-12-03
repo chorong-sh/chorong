@@ -427,3 +427,21 @@ func TestAirRowSubjectsLineUp(t *testing.T) {
 		}
 	}
 }
+
+// On a hover device Air shows a row's ⋮ over the row's time: a bare circle,
+// not a padded pill, and the time hides while the ⋮ shows.
+func TestAirRowMoreIsABareCircleOverTheTime(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`[data-skin="air"] .row-actions { position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); padding: 0; border: 0; background: none; box-shadow: none; }`,
+		`[data-skin="air"] .row-actions > .row-more { aspect-ratio: 1; border: 1px solid var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow); }`,
+		`[data-skin="air"] .row-wrap:is(:hover, :focus-within) .row .when { visibility: hidden; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	if strings.Contains(css, `[data-skin="air"] .row-actions .act { min-height: 26px;`) {
+		t.Error("the Air row actions rule still stretches the ⋮ to 26px")
+	}
+}
