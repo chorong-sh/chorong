@@ -124,7 +124,7 @@ export const loadLocalDraft = (key) => idb('localDrafts', 'readonly', (s) => s.g
 
 // createStore hydrates from IndexedDB, then follows the event stream.
 // subscribe(fn) calls fn(state, conn) on every change.
-export function createStore() {
+export function createStore({ loadCached = loadSnapshot } = {}) {
   let state = emptyState();
   let conn = 'offline';
   let es = null;
@@ -133,9 +133,9 @@ export function createStore() {
   const persist = () => saveSnapshot(state).catch(() => {});
   const set = (s) => { state = s; persist(); emit(); };
 
-  function connect() {
+  function connect(since = state.seq) {
     es?.close();
-    es = new EventSource('/api/v1/events?since=' + state.seq);
+    es = new EventSource('/api/v1/events?since=' + since);
     es.addEventListener('open', () => { conn = 'connected'; emit(); });
     es.addEventListener('resync', (e) => set(applyResync(state, JSON.parse(e.data))));
     es.addEventListener('delta', (e) => set(applyDelta(state, JSON.parse(e.data))));
@@ -150,12 +150,15 @@ export function createStore() {
     get state() { return state; },
     async start() {
       try {
-        const cached = await loadSnapshot();
+        const cached = await loadCached();
         if (cached) { state = { ...emptyState(), ...cached }; emit(); }
       } catch { /* no cache */ }
-      connect();
+      // The cache only paints the first frame. Its seq can be past a change
+      // its items never took (tabs share one snapshot), and resuming from it
+      // would never resend that change, so a page load resyncs in full.
+      connect(0);
     },
     stop() { es?.close(); es = null; conn = 'offline'; emit(); },
-    reconnect: connect,
+    reconnect: () => connect(),
   };
 }
