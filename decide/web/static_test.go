@@ -743,7 +743,7 @@ func TestConnectionStateShowsAsADot(t *testing.T) {
 // On touch a message's ⋮ is a bare icon, with no circle drawn on every bubble.
 func TestTouchMessageMenuIsABareIcon(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
-	want := `@media (hover: none) { :root .msg-actions > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }`
+	want := `@media (hover: none) { :root .msg-actions > button.row-more { border-color: transparent; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }`
 	if !strings.Contains(css, want) {
 		t.Errorf("styles.css is missing %q", want)
 	}
