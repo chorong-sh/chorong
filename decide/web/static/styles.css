@@ -43,11 +43,16 @@ a { color: var(--accent); }
 .topbar { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; padding-top: calc(.5rem + env(safe-area-inset-top, 0px)); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 2; }
 .topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; }
 .fresh { color: var(--muted); font-size: .8rem; }
-/* A phone shows a connected stream as a dot; the text stays for screen
-   readers, and every other state keeps its words. */
+/* The connection state is a colored dot beside its word. A phone shows a
+   connected stream as the dot alone; the word stays for screen readers,
+   and every other state keeps its words. */
+.fresh::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .375rem; border-radius: 50%; vertical-align: middle; background: var(--danger); }
+.fresh[data-conn="connected"]::before { background: var(--c-T); }
+.fresh[data-conn="reconnecting"]::before { background: var(--c-R); }
 @media (max-width: 839px) {
   .fresh[data-conn="connected"] { font-size: 0; }
-  .fresh[data-conn="connected"]::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--c-T); }
+  .fresh[data-conn="connected"]::before { margin-right: 0; }
+}
 }
 .icon-btn { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
 .icon { flex: none; width: 1em; height: 1em; vertical-align: -.125em; }
