@@ -2,7 +2,7 @@
 // table and the Chart sparkline. Text is set with textContent and SVG
 // nodes use createElementNS + setAttribute only.
 import { el } from './dom.js';
-import { chartModel } from './status_model.js';
+import { chartModel, shortWhen } from './status_model.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -49,6 +49,6 @@ export function chartNodes(data, label) {
   const svg = svgEl('svg', { class: 'chart-svg', viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': label }, ...shapes);
   const parts = [`latest ${cm.latest}${cm.unit} (min ${cm.min}, max ${cm.max})`];
   if (cm.limit !== null) parts.push(`limit ${cm.limit}${cm.unit}`);
-  if (cm.projection) parts.push(`projected ${cm.projection.to}${cm.unit} at ${cm.projection.at}`);
+  if (cm.projection) parts.push(`projected ${cm.projection.to}${cm.unit} at ${shortWhen(cm.projection.at)}`);
   return [svg, el('p', { class: 'panel-meta', text: parts.join(' · ') })];
 }

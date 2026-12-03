@@ -5,7 +5,7 @@ import {
 } from './compose_model.js';
 import {
   isStale, ageLabel, formatUpdatedAgo, agentRows, resourceRows, leaseLabel, panelRows,
-  busHealthRows, resolveDashboardPanels, buildDashboardPanels, gaugeModel, chartModel,
+  busHealthRows, resolveDashboardPanels, buildDashboardPanels, gaugeModel, chartModel, shortWhen,
   tableSlice, formatUnknownText,
 } from './status_model.js';
 import {
@@ -278,13 +278,14 @@ test('status view renders all panel kinds, unknown as Text, stale dimming, and b
     const text = root.allText();
     for (const want of [
       'hello world', 'ci', 'pass', 'ok', '82/100% (82%)',
-      'latest 40%', 'limit 100%', 'projected 100% at 2026-11-26T20:00:00Z',
+      'latest 40%', 'limit 100%', `projected 100% at ${shortWhen('2026-11-26T20:00:00Z')}`,
       '+1 more', '"ok": true', 'stale · updated 3h ago',
       'ada', 'fixing', 'Bus Health', 'daemon',
     ]) {
       assert.ok(text.includes(want), `missing ${want} in:\n${text}`);
     }
     assert.equal(text.includes('Resources and checkouts'), false);
+    assert.equal(text.includes('T20:00:00Z'), false, 'the chart caption prints a raw ISO time');
     assert.equal(root.querySelectorAll('svg').length, 2);
   } finally {
     globalThis.document = prevDoc;
@@ -556,4 +557,11 @@ test('asks sorting, panel visibility, safe URLs, and SSE state updates', () => {
   assert.equal(s1.asks.length, 1);
   const s2 = applyDelta(s1, { seq: 3, changes: [], asks: list });
   assert.equal(s2.asks.length, 3);
+});
+
+test('shortWhen prints a time in local time, short, and passes junk through', () => {
+  const iso = '2026-12-09T00:00:00Z';
+  assert.equal(shortWhen(iso), new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+  assert.equal(shortWhen(iso).includes('Z'), false);
+  assert.equal(shortWhen('soon'), 'soon');
 });

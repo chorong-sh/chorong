@@ -10,6 +10,8 @@ const valid = (t) => !!t && !String(t).startsWith('0001-') && !Number.isNaN(Date
 
 export const isStale = (t, now = Date.now()) => !valid(t) || now - Date.parse(t) > STALE_MS;
 export const ageLabel = (t, now = Date.now()) => (valid(t) ? relativeAge(t, now) : '');
+// shortWhen is a time in the viewer's zone, short; anything else as given.
+export const shortWhen = (t) => (valid(t) ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : String(t ?? ''));
 
 export function formatUpdatedAgo(t, now = Date.now()) {
   const age = ageLabel(t, now);
