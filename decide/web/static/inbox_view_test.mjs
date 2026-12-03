@@ -22,7 +22,7 @@ class FakeEl {
       this.dataset[key] = String(v);
     }
   }
-  addEventListener() {}
+  addEventListener(type, fn) { (this.listeners ??= {})[type] = fn; }
   contains(node) {
     if (node === this) return true;
     return this.children.some((c) => c.contains?.(node));
@@ -385,6 +385,14 @@ test('an open channel that is a compose recipient gets a message box at the bott
     assert.ok(ta, 'the box shows although the snapshot had no targets');
     assert.equal(ta.attrs.placeholder, 'Message PR Reviewer…');
     assert.ok(view.isComposerTarget(ta));
+    const [field] = find(root, (n) => n.className === 'reply-field');
+    const [send] = find(field, (n) => n.tagName === 'BUTTON');
+    assert.ok(field.contains(ta), 'the send icon sits inside the box');
+    assert.equal(send.attrs['aria-label'], 'Send');
+    assert.equal(send.disabled, true, 'an empty box cannot send');
+    ta.value = 'x';
+    ta.listeners.input();
+    assert.equal(send.disabled, false);
 
     ta.value = 'please rerun';
     await view.sendComposer();

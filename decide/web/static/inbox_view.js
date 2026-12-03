@@ -1,7 +1,7 @@
 // Inbox list view: folders, class chips, search, grouped rows, and
 // Archive/Snooze by swipe, button or key. All text is set with
 // textContent; item text is never parsed as HTML.
-import { icon } from './icons.js';
+import { icon, sendButton } from './icons.js';
 import * as api from './api.js';
 import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
@@ -62,13 +62,15 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   // feed; Enter sends a new thread to it through the Compose send path.
   function createFeedComposer({ onShown }) {
     const ta = el('textarea', { class: 'reply-text', rows: '1', 'aria-label': 'Message' });
-    const send = el('button', { type: 'submit', class: 'primary' }, 'Send');
+    const send = sendButton();
     const error = el('p', { class: 'error', role: 'alert', hidden: true });
-    const form = el('form', { class: 'feed-compose-form', autocomplete: 'off' }, ta, send);
+    const form = el('form', { class: 'feed-compose-form', autocomplete: 'off' }, el('div', { class: 'reply-field' }, ta, send));
     const none = el('p', { class: 'muted', hidden: true });
     const box = el('div', { class: 'reply feed-compose', hidden: true }, error, form, none);
     const c = { agent: '', rec: null, ready: false, sending: false, wantFocus: false };
     form.addEventListener('submit', (e) => { e.preventDefault(); sendNow(); });
+    const syncSend = () => { send.disabled = c.sending || !ta.value.trim(); };
+    ta.addEventListener('input', syncSend);
     const draw = () => {
       const wasHidden = box.hidden;
       box.hidden = !c.agent || !c.ready;
@@ -77,7 +79,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       none.textContent = c.rec ? '' : `You can't message ${c.agent} from here.`;
       ta.setAttribute('placeholder', `Message ${c.agent}…`);
       ta.setAttribute('aria-label', `Message ${c.agent}`);
-      send.disabled = c.sending;
+      syncSend();
       if (c.rec && c.wantFocus) { c.wantFocus = false; ta.focus?.(); }
       if (wasHidden && !box.hidden) onShown();
     };
