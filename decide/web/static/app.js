@@ -364,6 +364,7 @@ function dispatchAction(action, target) {
   }
 }
 
+const coarsePointer = matchMedia('(pointer: coarse)');
 document.addEventListener('keydown', (e) => {
   if (!started || !keymap) return;
   if (isHelpOpen()) {
@@ -373,7 +374,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (document.querySelector('dialog[open]')) return;
 
-  const res = keymap.handleKey(e, { scope: currentScope(), typing: isTextField(e.target) });
+  const res = keymap.handleKey(e, { scope: currentScope(), typing: isTextField(e.target), touch: coarsePointer.matches });
   if (!res) return;
   e.preventDefault();
   if (res.type === 'action') dispatchAction(res.action, e.target);

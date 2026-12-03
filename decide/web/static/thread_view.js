@@ -1,7 +1,7 @@
 // Thread detail view: header, safe message rendering, approval cards,
 // decision options, and the pinned reply box with draft sync. All text is
 // set with textContent or text nodes; item text is never parsed as HTML.
-import { icon, withIcon } from './icons.js';
+import { icon, withIcon, sendButton } from './icons.js';
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { renderText } from './text_view.js';
@@ -464,8 +464,16 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       notes.push(el('p', { class: 'muted reply-hint', role: cur.closedArmed ? 'alert' : null,
         text: closedHint.text + (cur.closedArmed ? ' Press Enter again or click Send anyway.' : '') }));
     }
-    cur.refs.send.replaceChildren(cur.closedArmed ? 'Send anyway' : 'Send', keyHint(hint('compose.send')));
+    cur.refs.send.disabled = !!cur.sending || (empty && !cur.pending);
+    labelSend();
     banner.replaceChildren(...notes);
+  }
+
+  function labelSend() {
+    const text = cur.closedArmed ? 'Send anyway' : 'Send';
+    const key = hint('compose.send');
+    cur.refs.send.setAttribute('aria-label', text);
+    cur.refs.send.setAttribute('title', key ? `${text} (${key})` : text);
   }
 
   async function resolve(action) {
@@ -518,7 +526,8 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   async function deliver(andArchive, route) {
     const it = cur.item;
     const plan = replyPlan(it, cur.refs.ta.value, { route, pending: cur.pending, values: valuesFor(cur.pending?.item ?? it) });
-    cur.refs.send.disabled = true;
+    cur.sending = true;
+    updateReplyChrome();
     try {
       const res = await (plan.op === 'answer' ? api.answer(plan.id, plan.body) : api.reply(plan.id, plan.body));
       cur.notice = res.notifyError ? `Sent, but notifying the agent failed: ${res.notifyError}` : '';
@@ -536,7 +545,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       const msg = e?.data?.error;
       cur.sendError = { text: api.conflict(e) ? `Not sent: ${msg}. Your text is kept.` : (msg ? `Not sent: ${msg}. Your text is kept.` : 'Could not send. Your text is kept.'), archive: andArchive };
     } finally {
-      if (cur) { cur.refs.send.disabled = false; update(); }
+      if (cur) { cur.sending = false; update(); }
     }
   }
 
@@ -555,17 +564,15 @@ export function createThreadView({ root, toast, hint = () => '' }) {
 
   function buildReply() {
     const ta = el('textarea', { class: 'reply-text', rows: '1', placeholder: 'Reply…', 'aria-label': 'Reply', maxlength: '60000' });
-    const send_ = el('button', { type: 'submit', class: 'primary' }, 'Send', keyHint(hint('compose.send')));
+    const send_ = sendButton();
     const archiveBtn = el('button', { type: 'button', hidden: true }, 'Send & Archive', keyHint(hint('compose.sendAndArchive')));
     archiveBtn.addEventListener('click', () => send(true));
-    const discardBtn = el('button', { type: 'button' }, 'Discard', keyHint(hint('compose.discard')));
-    discardBtn.addEventListener('click', discard);
     const chip = el('div', { class: 'pending-chip', hidden: true });
     const banner = el('div', { class: 'reply-banners' });
-    const actions = el('div', { class: 'reply-actions' }, send_, archiveBtn, discardBtn);
+    const actions = el('div', { class: 'reply-actions' }, archiveBtn);
     const pill = btn('New message ↓', () => { toBottom(); pill.hidden = true; }, 'new-pill');
     pill.hidden = true;
-    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, ta, actions);
+    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, el('div', { class: 'reply-field' }, ta, send_), actions);
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
     ta.addEventListener('input', () => {
       cur.sync.edit(ta.value);
@@ -574,14 +581,13 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     });
     form.addEventListener('focusin', updateReplyChrome);
     form.addEventListener('focusout', () => setTimeout(() => { if (cur) updateReplyChrome(); }, 0));
-    return { form, ta, send: send_, archiveBtn, discardBtn, chip, banner, pill };
+    return { form, ta, send: send_, archiveBtn, chip, banner, pill };
   }
 
   function refreshHints() {
     if (!cur) return;
-    cur.refs.send.replaceChildren(cur.closedArmed ? 'Send anyway' : 'Send', keyHint(hint('compose.send')));
+    labelSend();
     cur.refs.archiveBtn.replaceChildren('Send & Archive', keyHint(hint('compose.sendAndArchive')));
-    cur.refs.discardBtn.replaceChildren('Discard', keyHint(hint('compose.discard')));
   }
 
   // ---- lifecycle ----

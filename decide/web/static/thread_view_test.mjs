@@ -295,7 +295,7 @@ test('a reply on a closed thread no agent pulls from asks to be sent twice', asy
     ta.value = 'one more thing';
     await form.listeners.submit({ preventDefault() {} });
     assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 0, 'the first Enter only arms');
-    assert.match(sendBtn().allText(), /Send anyway/);
+    assert.equal(label(sendBtn()), 'Send anyway');
     await form.listeners.submit({ preventDefault() {} });
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(posts.filter((u) => u.endsWith('/reply')).length, 1, 'the second Enter sends');
@@ -326,5 +326,33 @@ test('a closed thread whose agent has a pane sends on the first Enter', async ()
   } finally {
     cleanup();
     globalThis.fetch = savedFetch;
+  }
+});
+
+test('the reply box sends from a round icon inside it, off while the box is empty; no Discard button', async () => {
+  const now = new Date().toISOString();
+  const { root, cleanup } = await mountThread({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'Ship?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Ship?' }] });
+  try {
+    const [form] = find(root, (n) => n.tagName === 'FORM');
+    const buttons = find(form, (n) => n.tagName === 'BUTTON' && !n.hidden && !('hidden' in n.attrs));
+    assert.ok(!buttons.some((b) => /Discard|^Send/.test(b.allText())), 'no text Send or Discard button');
+    const [field] = find(form, (n) => (n.attrs.class ?? '').split(' ').includes('reply-field'));
+    const [ta] = find(field, (n) => n.tagName === 'TEXTAREA');
+    const [send] = find(field, (n) => n.tagName === 'BUTTON');
+    assert.equal(send.attrs['aria-label'], 'Send');
+    assert.equal(send.attrs.type, 'submit');
+    assert.equal(send.disabled, true, 'an empty box cannot send');
+    const savedTimer = globalThis.setTimeout;
+    globalThis.setTimeout = () => 0; // the draft autosave would outlive the fake document
+    try {
+      ta.value = 'ok';
+      ta.listeners.input();
+    } finally {
+      globalThis.setTimeout = savedTimer;
+    }
+    assert.equal(send.disabled, false);
+  } finally {
+    cleanup();
   }
 });

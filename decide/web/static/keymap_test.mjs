@@ -289,3 +289,12 @@ test('Shift with a named key is left to the browser, Shift with a character is n
   assert.equal(eventToStroke(ev('?', { shiftKey: true })), '?');
   assert.equal(eventToStroke(ev('G', { shiftKey: true })), 'G');
 });
+
+test('on a touch screen Enter is a newline; Esc still leaves the box', () => {
+  const payload = defaultPayload();
+  payload.actions.find((a) => a.name === 'compose.send').keys = ['enter', 'ctrl+s'];
+  const km = createKeymap(payload);
+  assert.deepEqual(km.handleKey(ev('Enter'), { scope: 'detail', typing: true }), { type: 'action', action: 'compose.send' });
+  assert.equal(km.handleKey(ev('Enter'), { scope: 'detail', typing: true, touch: true }), null);
+  assert.deepEqual(km.handleKey(ev('Escape'), { scope: 'detail', typing: true, touch: true }), { type: 'action', action: 'compose.cancel' });
+});

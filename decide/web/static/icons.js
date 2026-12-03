@@ -4,6 +4,7 @@
 export const ICONS = {
   plus: ['M12 5v14', 'M5 12h14'],
   x: ['M6 6l12 12', 'M18 6L6 18'],
+  send: ['M12 19V5', 'M6 11l6-6l6 6'],
   more: ['M12 5h.01', 'M12 12h.01', 'M12 19h.01'],
   moreH: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
   good: ['M7 11v9H4.5a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 4.5 11z',
@@ -34,6 +35,19 @@ export function icon(name) {
     svg.append(p);
   }
   return svg;
+}
+
+// sendButton is the round ↑ that sends from inside a message box. It starts
+// disabled; the box enables it once it holds text.
+export function sendButton() {
+  const b = document.createElement('button');
+  for (const [k, v] of Object.entries({ type: 'submit', class: 'send-btn', 'aria-label': 'Send', title: 'Send' })) b.setAttribute(k, v);
+  const dot = document.createElement('span');
+  dot.setAttribute('class', 'send-dot');
+  dot.append(icon('send'));
+  b.append(dot);
+  b.disabled = true;
+  return b;
 }
 
 // withIcon appends the named icon to node and returns node.

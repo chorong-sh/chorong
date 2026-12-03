@@ -244,14 +244,16 @@ export function createKeymap(data, {
   //   { type: 'chord-start', prefix: string, entries: Array<{next, action, helpNext}> }
   //   { type: 'chord-cancel' }
   //   { type: 'chord-miss', seq: string }
-  function handleKey(e, { scope = 'list', typing = false } = {}) {
+  function handleKey(e, { scope = 'list', typing = false, touch = false } = {}) {
     const stroke = eventToStroke(e);
     if (!stroke) return null;
 
     if (typing) {
       clearChord();
       if (stroke === 'esc') return { type: 'action', action: 'compose.cancel' };
-      if (isSendStroke(stroke)) return { type: 'action', action: 'compose.send' };
+      // With no hardware keyboard Enter is the only newline, so a touch
+      // screen sends from the box's icon instead.
+      if (isSendStroke(stroke) && !(touch && stroke === 'enter')) return { type: 'action', action: 'compose.send' };
       return null;
     }
 
