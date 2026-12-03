@@ -392,3 +392,22 @@ func TestAirHeaderPillsSkipMenuItems(t *testing.T) {
 		t.Error("Air menu items must not blur what is behind them")
 	}
 }
+
+// My messages are flat tinted pills with the time outside, agent bubbles
+// have no depth, and neither carries a shadow or gradient.
+func TestAirBubblesAreFlat(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`border-radius: 4px 16px 16px 16px; background: var(--surface); box-shadow: none;`,
+		`align-self: flex-end; max-width: 70%; border: 0; border-radius: 14px; color: var(--text); background: var(--mine-tint); box-shadow: none;`,
+		`[data-skin="air"] .msg.mine:not(.pending-answer) .msg-head { position: absolute; top: 100%; right: .25rem;`,
+		`[data-skin="air"] .msg.mine:not(.pending-answer) .msg-head .who { display: none; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	if strings.Contains(css, "linear-gradient(160deg, var(--primary-top), var(--accent))") {
+		t.Error("my bubble still has a gradient")
+	}
+}
