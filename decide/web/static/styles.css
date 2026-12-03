@@ -691,8 +691,6 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 [data-skin="air"] .row .id { display: none; }
 [data-skin="air"] .row .when { order: 2; margin-left: 0; font-size: .75rem; }
 [data-skin="air"] .row .pill { order: 1; }
-[data-skin="air"] .row .cls-D { visibility: hidden; }
-@media (max-width: 639px) { [data-skin="air"] .row .cls-slot:has(.cls-D) { display: none; } }
 /* Fixed slots for the badge and the unread dot keep every subject on one
    x. The phone keeps its width for the subject instead. */
 @media (min-width: 640px) {

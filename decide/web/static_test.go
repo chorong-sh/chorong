@@ -377,7 +377,6 @@ func TestAirPhoneTabBarAndRowsHaveNoBlocksOrGaps(t *testing.T) {
 	for _, want := range []string{
 		`[data-skin="air"] .nav a[aria-current="page"] { color: var(--text); }`,
 		"@media (min-width: 640px) {\n  [data-skin=\"air\"] .nav a[aria-current=\"page\"] { background: var(--surface);",
-		`@media (max-width: 639px) { [data-skin="air"] .row .cls-slot:has(.cls-D) { display: none; } }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
@@ -656,6 +655,20 @@ func TestAirRowsStackInANarrowList(t *testing.T) {
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
+
+// Every row shows its class badge, Decision included, so no row starts with
+// an empty slot.
+func TestAirRowsShowTheDecisionBadge(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, gone := range []string{
+		`[data-skin="air"] .row .cls-D { visibility: hidden; }`,
+		`[data-skin="air"] .row .cls-slot:has(.cls-D) { display: none; }`,
+	} {
+		if strings.Contains(css, gone) {
+			t.Errorf("styles.css still hides the Decision badge: %q", gone)
 		}
 	}
 }
