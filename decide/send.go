@@ -428,12 +428,18 @@ func OpenBusThread(led *Ledger, dir, forward, name, text, via string, run Agentb
 
 // OpenBusThreadVerbatim is OpenBusThread with an optional verbatim block.
 func OpenBusThreadVerbatim(led *Ledger, dir, forward, name, text, verbatim, via string, run AgentbusRunner) (Item, error) {
+	return OpenBusThreadAttach(led, dir, forward, name, text, verbatim, via, run, nil)
+}
+
+// OpenBusThreadAttach is OpenBusThreadVerbatim with stored images; the
+// bus note names each stored file.
+func OpenBusThreadAttach(led *Ledger, dir, forward, name, text, verbatim, via string, run AgentbusRunner, atts []Attachment) (Item, error) {
 	pane := BusPanePrefix + name
-	item, err := led.ForwardThreadVerbatim(forward, name, pane, text, verbatim, via)
+	item, err := led.ForwardThreadAttachAt(forward, name, pane, text, verbatim, via, time.Time{}, atts)
 	if err != nil {
 		return Item{}, fmt.Errorf("store decide thread: %w", err)
 	}
-	d, err := SendBus(context.Background(), run, name, busDeliveryNoteVerbatim(item.ID, forward, text, verbatim))
+	d, err := SendBus(context.Background(), run, name, busDeliveryNoteVerbatim(item.ID, forward, led.WithImageLines(text, atts), verbatim))
 	if err != nil {
 		if derr := led.Delete(item.ID); derr != nil {
 			return Item{}, fmt.Errorf("%w; %w", err, derr)

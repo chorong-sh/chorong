@@ -7,6 +7,7 @@ import { el, btn, keyHint } from './dom.js';
 import { createDraftSync } from './draft_sync.js';
 import { loadLocalDraft, saveLocalDraft } from './store.js';
 import { openSheet } from './sheet.js';
+import { createAttachTray } from './attach_view.js';
 import {
   recipientsFrom, filterRecipients, sendBody, needsBusConfirm, composeDraftBody, composePlan, forwardPreview,
 } from './compose_model.js';
@@ -33,6 +34,7 @@ export function createComposeView({ root, toast, hint = () => '' }) {
     const note = el('p', { class: 'muted' });
     const restore = el('div', { class: 'draft-banner', hidden: true, role: 'group', 'aria-label': 'Saved draft' });
     const ta = el('textarea', { class: 'reply-text compose-text', rows: '6', 'aria-label': 'Message', placeholder: 'Message' });
+    const attach = createAttachTray({ toast });
     const send = el('button', { type: 'button', class: 'primary' }, 'Send', keyHint(hint('compose.send')));
     send.addEventListener('click', () => trySend());
     c.sendBtn = send;
@@ -59,7 +61,8 @@ export function createComposeView({ root, toast, hint = () => '' }) {
       if (c.sending) return;
       const text = ta.value;
       if (!c.selected) { toast('Pick a recipient first.'); return; }
-      if (!text.trim()) { toast('Write a message first.'); return; }
+      if (!text.trim() && !attach.count()) { toast('Write a message first.'); return; }
+      if (attach.busy()) { toast('Wait for the images to finish uploading.'); return; }
       if (needsBusConfirm(c.selected, state.busHealth)) {
         openSheet({
           title: 'Bus is down',
@@ -74,7 +77,8 @@ export function createComposeView({ root, toast, hint = () => '' }) {
       c.sending = true;
       send.disabled = true;
       try {
-        const res = await api.post('/send', sendBody(c.selected, text, c.forward));
+        const res = await api.post('/send', sendBody(c.selected, text, c.forward, attach.refs()));
+        attach.clear();
         if (c.sync) { await c.sync.discard(); }
         toast(res?.notifyError ? `Sent, but notifying failed: ${res.notifyError}` : `Sent to ${c.selected.name}`);
         location.hash = '#/inbox';
@@ -85,13 +89,15 @@ export function createComposeView({ root, toast, hint = () => '' }) {
       }
     }
 
-    root.replaceChildren(el('div', { class: 'compose' },
+    const box = el('div', { class: 'compose' },
       el('h2', { text: forward ? `Forward ${forward}` : 'New message' }),
       restore,
       ...(it ? [el('section', { 'aria-label': 'Forwarded thread' }, el('h3', { text: 'Forwarding' }), el('pre', { class: 'code fwd', text: forwardPreview(it) }))] : []),
       el('h3', { text: 'To' }), chosen, filter, picker, note,
-      el('h3', { text: forward ? 'Add a note' : 'Message' }), ta,
-      el('div', { class: 'reply-actions' }, send, status)));
+      el('h3', { text: forward ? 'Add a note' : 'Message' }), attach.tray, ta,
+      el('div', { class: 'reply-actions' }, ...(attach.button ? [attach.button] : []), send, status), attach.input);
+    root.replaceChildren(box);
+    attach.listen(ta, box);
     drawChosen();
     drawPicker();
 

@@ -392,9 +392,7 @@ func (b *LocalBackend) ReplyAttachAt(id, text, route string, writtenAt time.Time
 	}
 	updated, err := b.with(func(led *decide.Ledger) (decide.Item, error) {
 		it, err := led.ComposeAttachAt(id, text, "", decide.ViaUI, "", writtenAt, atts)
-		for _, a := range led.WithPaths(atts) {
-			text = strings.TrimSpace(text + "\n[image " + a.Name + ": " + a.Path + "]")
-		}
+		text = led.WithImageLines(text, atts)
 		return it, err //nolint:wrapcheck // the ledger names its failure
 	})
 	if err != nil {
@@ -610,28 +608,34 @@ func (b *LocalBackend) Send(forward string, tg Target, text string) error {
 
 // SendAt is Send with an optional client writtenAt timestamp.
 func (b *LocalBackend) SendAt(forward string, tg Target, text string, writtenAt time.Time) error {
+	return b.SendAttachAt(forward, tg, text, writtenAt, nil)
+}
+
+// SendAttachAt is SendAt with stored images; the note names each file.
+func (b *LocalBackend) SendAttachAt(forward string, tg Target, text string, writtenAt time.Time, atts []decide.Attachment) error {
 	if tg.Bus {
-		return b.sendBus(forward, tg, text)
+		return b.sendBus(forward, tg, text, atts)
 	}
 	if rec, ok := decide.AgentbusPaneRecipient(tg.Pane); ok {
 		tg.Name = rec.Name
 		tg.Pane = rec.Pane
-		return b.sendBus(forward, tg, text)
+		return b.sendBus(forward, tg, text, atts)
 	}
 	// The thread id has to exist before the pane note is built.
 	led, err := b.ledger()
 	if err != nil {
 		return err
 	}
-	item, err := led.ForwardThreadAt(forward, tg.Name, tg.Pane, text, decide.ViaUI, writtenAt)
+	item, err := led.ForwardThreadAttachAt(forward, tg.Name, tg.Pane, text, "", decide.ViaUI, writtenAt, atts)
 	if err != nil {
 		return fmt.Errorf("store decide thread: %w", err)
 	}
+	note := led.WithImageLines(text, atts)
 	var d decide.Delivery
 	if scheme := decide.ParseTarget(tg.Pane, "").Scheme; scheme != "" && scheme != decide.SchemeHerdr {
-		d, err = decide.NotifyItemVerbatim(&item, tg.Pane, "", text, "")
+		d, err = decide.NotifyItemVerbatim(&item, tg.Pane, "", note, "")
 	} else {
-		err = b.runSend(decide.SendArgv(b.SendTemplate, tg.Pane, deliveryNote(item.ID, forward, text)))
+		err = b.runSend(decide.SendArgv(b.SendTemplate, tg.Pane, deliveryNote(item.ID, forward, note)))
 		if err == nil {
 			d = decide.Delivery{Target: tg.Pane, Outcome: decide.OutcomeDelivered}
 		}
@@ -651,12 +655,12 @@ func (b *LocalBackend) SendAt(forward string, tg Target, text string, writtenAt 
 	return nil
 }
 
-func (b *LocalBackend) sendBus(forward string, tg Target, text string) error {
+func (b *LocalBackend) sendBus(forward string, tg Target, text string, atts []decide.Attachment) error {
 	led, err := b.ledger()
 	if err != nil {
 		return err
 	}
-	_, err = decide.OpenBusThread(led, b.Dir, forward, tg.Name, text, decide.ViaUI, b.busRunner())
+	_, err = decide.OpenBusThreadAttach(led, b.Dir, forward, tg.Name, text, "", decide.ViaUI, b.busRunner(), atts)
 	return err //nolint:wrapcheck // OpenBusThread names the failure, and a bus error is the status line
 }
 

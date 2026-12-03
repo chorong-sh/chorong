@@ -60,6 +60,9 @@ test('send body and bus-down confirmation', () => {
   const [builder, coord] = recipientList({ targets, contacts: bus, favorites: [] });
   assert.deepEqual(sendBody(builder, 'hi', ''), { to: 'builder', bus: false, text: 'hi' });
   assert.deepEqual(sendBody(coord, 'hi', 'D-1'), { to: 'coord/primary', bus: true, forward: 'D-1', text: 'hi' });
+  const att = [{ name: 'shot.png', sha256: 'ab' }];
+  assert.deepEqual(sendBody(builder, '', '', att), { to: 'builder', bus: false, text: '', attachments: att }, 'images go with a new message too');
+  assert.equal('attachments' in sendBody(builder, 'hi', '', []), false);
   assert.equal(needsBusConfirm(builder, { daemon: 'down' }), false);
   assert.equal(needsBusConfirm(coord, { daemon: 'down' }), true);
   assert.equal(needsBusConfirm(coord, { transport: 'down' }), true);

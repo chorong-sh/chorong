@@ -60,12 +60,13 @@ export function filterRecipients(list, query) {
 
 // sendBody is the POST /send body. A target whose pane is agentbus:<name>
 // goes over the bus.
-export function sendBody(rec, text, forward) {
+export function sendBody(rec, text, forward, attachments = []) {
   const pane = rec.pane?.startsWith(BUS_PANE) ? rec.pane.slice(BUS_PANE.length).trim() : '';
   const bus = rec.bus || !!pane;
   const body = { to: pane || rec.name, bus };
   if (forward) body.forward = forward;
   body.text = text;
+  if (attachments.length) body.attachments = attachments;
   return body;
 }
 

@@ -579,7 +579,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const attach = createAttachTray({ toast, onChange: () => { if (cur?.refs.attach === attach) updateReplyChrome(); } });
     const pill = btn('New message ↓', () => { toBottom(); pill.hidden = true; }, 'new-pill');
     pill.hidden = true;
-    const row = el('div', { class: 'reply-row' }, attach.button, el('div', { class: 'reply-field' }, ta, send_), archiveBtn);
+    const row = el('div', { class: 'reply-row' }, ...(attach.button ? [attach.button] : []), el('div', { class: 'reply-field' }, ta, send_), archiveBtn);
     const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, attach.tray, row, attach.input);
     attach.listen(ta, form);
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });

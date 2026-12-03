@@ -437,8 +437,15 @@ test('a pasted image shows as a thumbnail, × drops it, and Send posts the image
   }
 });
 
+const onTouch = (coarse) => {
+  const saved = globalThis.matchMedia;
+  globalThis.matchMedia = (q) => ({ matches: q === '(pointer: coarse)' && coarse });
+  return () => { globalThis.matchMedia = saved; };
+};
+
 test('images also come by drag and drop and by the attach button; other files are refused', async () => {
   const now = new Date().toISOString();
+  const restore = onTouch(true);
   const t = await mountWithUploads({ id: 'D-2', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now,
     messages: [{ author: 'ada', time: now, text: 'Look?' }] });
   try {
@@ -458,6 +465,7 @@ test('images also come by drag and drop and by the attach button; other files ar
     assert.equal(JSON.parse(reply.init.body).text, 'both of these');
   } finally {
     t.cleanup();
+    restore();
   }
 });
 
@@ -471,4 +479,46 @@ test('my image-only reply shows its image in the thread', async () => {
   const imgs = find(mine, (n) => n.tagName === 'IMG');
   assert.equal(imgs.length, 1);
   assert.equal(imgs[0].attrs.src, '/api/v1/attachments/' + sha);
+});
+
+test('the attach button is for touch screens only; a desktop pastes or drops', async () => {
+  const now = new Date().toISOString();
+  const item = { id: 'D-4', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now, messages: [{ author: 'ada', time: now, text: 'Look?' }] };
+  for (const [coarse, want] of [[false, 0], [true, 1]]) {
+    const restore = onTouch(coarse);
+    const t = await mountWithUploads(item);
+    try {
+      assert.equal(find(t.form, (n) => label(n) === 'Attach image').length, want, coarse ? 'touch' : 'desktop');
+      await fire(t.ta, 'paste', { clipboardData: { files: [png()], getData: () => '' } });
+      assert.equal(t.thumbs().length, 1, 'paste works either way');
+    } finally {
+      t.cleanup();
+      restore();
+    }
+  }
+});
+
+test('a failed upload shows an error on its thumbnail and stays out of the send', async () => {
+  const now = new Date().toISOString();
+  const t = await mountWithUploads({ id: 'D-5', kind: 'relay', state: 'open', owner: 'ada', question: 'Look?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Look?' }] });
+  const ok = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (url.includes('name=bad.png')
+    ? (t.calls.push({ url, init }), { ok: false, status: 400, json: async () => ({ error: 'decide attachment bad.png is text/plain' }) })
+    : ok(url, init));
+  try {
+    await fire(t.ta, 'paste', { clipboardData: { files: [png('bad.png')], getData: () => '' } });
+    await fire(t.ta, 'paste', { clipboardData: { files: [png('good.png')], getData: () => '' } });
+    const [bad, good] = t.thumbs();
+    assert.ok(bad.className.split(' ').includes('error'), bad.className);
+    assert.match(bad.attrs.title, /text\/plain/, 'the reason shows on hover');
+    assert.ok(!good.className.split(' ').includes('error'));
+    t.ta.value = 'here';
+    await fire(t.form, 'submit');
+    const [reply] = t.calls.filter((c) => c.url.endsWith('/reply'));
+    assert.deepEqual(JSON.parse(reply.init.body).attachments.map((a) => a.name), ['good.png']);
+  } finally {
+    globalThis.fetch = ok;
+    t.cleanup();
+  }
 });

@@ -165,22 +165,11 @@ func (s *Server) answer(id string, r *itemReq) (decide.Item, error) {
 // checkReply also resolves the reply's images, each one stored by an
 // upload; an image alone needs no text.
 func (s *Server) checkReply(r *itemReq) error {
-	if len(r.Attachments) > 0 {
-		led, err := decide.Open(s.Backend.Dir)
-		if err != nil {
-			return fmt.Errorf("open decide ledger: %w", err)
-		}
-		for _, ref := range r.Attachments {
-			a, err := led.StoredAttachment(ref.Name, ref.SHA256)
-			if err != nil {
-				return badRequest("%v", err)
-			}
-			r.atts = append(r.atts, a)
-		}
-		if err := decide.CheckUIAttachments(nil, r.atts); err != nil {
-			return badRequest("%v", err)
-		}
+	atts, err := s.storedAttachments(r.Attachments)
+	if err != nil {
+		return err
 	}
+	r.atts = atts
 	if r.Text == "" && len(r.atts) == 0 {
 		return badRequest("text is required")
 	}
@@ -291,6 +280,8 @@ type sendReq struct {
 	Forward   string     `json:"forward"`
 	Text      string     `json:"text"`
 	WrittenAt *time.Time `json:"writtenAt"`
+	// Attachments name uploaded images, as on a reply.
+	Attachments []attachmentRef `json:"attachments"`
 }
 
 // send starts a thread to a configured target or an agentbus name,
@@ -301,11 +292,16 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		fail(w, err, 0)
 		return
 	}
+	atts, err := s.storedAttachments(body.Attachments)
+	if err != nil {
+		fail(w, err, http.StatusInternalServerError)
+		return
+	}
 	switch {
 	case body.To == "":
 		fail(w, badRequest("to is required"), 0)
 		return
-	case body.Text == "":
+	case body.Text == "" && len(atts) == 0:
 		fail(w, badRequest("text is required"), 0)
 		return
 	case len(body.To) > 256 || len(body.Forward) > 128:
@@ -329,7 +325,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	if body.WrittenAt != nil {
 		writtenAt = *body.WrittenAt
 	}
-	err := s.Backend.SendAt(body.Forward, tg, body.Text, writtenAt)
+	err = s.Backend.SendAttachAt(body.Forward, tg, body.Text, writtenAt, atts)
 	var notify *tui.NotifyError
 	switch {
 	case errors.As(err, &notify):
@@ -502,6 +498,29 @@ func (s *Server) closeAskHandler(status string) http.HandlerFunc {
 		s.Watcher().Signal()
 		writeJSON(w, http.StatusOK, map[string]any{"ask": closed})
 	}
+}
+
+// storedAttachments resolves a message's image refs; each must be stored.
+func (s *Server) storedAttachments(refs []attachmentRef) ([]decide.Attachment, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	led, err := decide.Open(s.Backend.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("open decide ledger: %w", err)
+	}
+	atts := make([]decide.Attachment, 0, len(refs))
+	for _, ref := range refs {
+		a, err := led.StoredAttachment(ref.Name, ref.SHA256)
+		if err != nil {
+			return nil, badRequest("%v", err)
+		}
+		atts = append(atts, a)
+	}
+	if err := decide.CheckUIAttachments(nil, atts); err != nil {
+		return nil, badRequest("%v", err)
+	}
+	return atts, nil
 }
 
 // uploadAttachment stores the request body, a png, jpeg or webp image,

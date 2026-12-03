@@ -208,6 +208,15 @@ func checkUIImageURL(u string) error {
 	return nil
 }
 
+// WithImageLines ends text with one "[image <name>: <path>]" line per
+// stored image, so an agent reading the note can open each file.
+func (l *Ledger) WithImageLines(text string, atts []Attachment) string {
+	for _, a := range l.WithPaths(atts) {
+		text = strings.TrimSpace(text + "\n[image " + a.Name + ": " + a.Path + "]")
+	}
+	return text
+}
+
 // attachmentNote names images as text, for where only text fits.
 func attachmentNote(atts []Attachment) string {
 	parts := make([]string, len(atts))

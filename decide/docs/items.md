@@ -239,11 +239,13 @@ stored file's path (`attachment: <name> (<type>, <size> bytes) <path>`, and
 Another A2UI renderer cannot load them, so say in the text what the image
 shows.
 
-In decide web, a reply takes images too: paste (Cmd/Ctrl+V), drop, or the
-image button. Each one uploads at once (`POST /api/v1/attachments?name=`,
-the raw image as the body) and the reply names the uploads
-(`"attachments": [{"name", "sha256"}]`); an image alone is a reply. The
-note to the agent ends with one `[image <name>: <path>]` line per image.
+In decide web, a reply or a new message takes images too: paste
+(Cmd/Ctrl+V) or drop them, or, on a touch screen, use the image button.
+Each one uploads at once (`POST /api/v1/attachments?name=`, the raw image
+as the body), and the reply or `/api/v1/send` names the uploads
+(`"attachments": [{"name", "sha256"}]`); an image alone is a message. A
+failed upload stays marked in the tray and is not sent. The note to the
+agent ends with one `[image <name>: <path>]` line per image.
 
 ```bash
 decide ask --owner ada --kind relay --option fix:Fix --option skip:Skip --rec fix \

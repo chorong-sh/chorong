@@ -1120,3 +1120,65 @@ func TestUploadRefusesWhatIsNotAnImage(t *testing.T) {
 		t.Fatalf("refused uploads left files: %v", ents)
 	}
 }
+
+// A new message from the composer (#/compose, a channel feed) takes
+// images as a reply does, to a pane target and on the bus.
+func TestSendWithPastedImages(t *testing.T) {
+	a := newAPI(t)
+	up := a.wantOK(a.post("/api/v1/attachments?name=shot.png", testPNG(4)), 200)
+	sha := up["sha256"].(string)
+	path, _, err := a.open().AttachmentFile(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := `[{"name":"shot.png","sha256":"` + sha + `"}]`
+	want := decide.Attachment{Name: "shot.png", Type: "image/png", Size: 40, SHA256: sha}
+	newest := func() decide.Item {
+		items, err := a.open().List()
+		if err != nil || len(items) == 0 {
+			t.Fatalf("list = %v, %v", items, err)
+		}
+		newest := items[0]
+		for _, it := range items {
+			if it.ID > newest.ID {
+				newest = it
+			}
+		}
+		return newest
+	}
+
+	a.wantOK(a.post("/api/v1/send", `{"to":"builder","text":"","attachments":`+ref+`}`), 200)
+	it := newest()
+	if len(it.Messages) != 1 || it.Messages[0].Text != "" || len(it.Messages[0].Attachments) != 1 || it.Messages[0].Attachments[0] != want {
+		t.Fatalf("pane thread = %+v", it.Messages)
+	}
+	if it.Question == "" {
+		t.Fatal("an image-only thread has no question line")
+	}
+	a.mu.Lock()
+	note := strings.Join(a.sends[len(a.sends)-1], " ")
+	a.mu.Unlock()
+	if !strings.Contains(note, "[image shot.png: "+path+"]") {
+		t.Fatalf("pane note = %q, want the image path", note)
+	}
+
+	a.wantOK(a.post("/api/v1/send", `{"to":"coord/primary","bus":true,"text":"look","attachments":`+ref+`}`), 200)
+	it = newest()
+	if it.Messages[0].Text != "look" || len(it.Messages[0].Attachments) != 1 {
+		t.Fatalf("bus thread = %+v", it.Messages)
+	}
+	a.mu.Lock()
+	bus := strings.Join(a.bus[len(a.bus)-1], " ")
+	a.mu.Unlock()
+	if !strings.Contains(bus, "[image shot.png: "+path+"]") {
+		t.Fatalf("bus note = %q, want the image path", bus)
+	}
+
+	count := func() int { items, _ := a.open().List(); return len(items) }
+	n := count()
+	a.wantErr(a.post("/api/v1/send", `{"to":"builder","text":""}`), 400)
+	a.wantErr(a.post("/api/v1/send", `{"to":"builder","text":"","attachments":[{"name":"x.png","sha256":"`+strings.Repeat("d", 64)+`"}]}`), 400)
+	if got := count(); got != n {
+		t.Fatalf("a refused send stored a thread: %d items, want %d", got, n)
+	}
+}
