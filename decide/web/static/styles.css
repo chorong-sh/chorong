@@ -896,6 +896,9 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .app[data-thread] { padding-bottom: 0; }
   .app[data-thread]:not([data-rail-open]) .nav { display: none; }
   .app[data-thread] .reply { bottom: 0; }
+  /* With the tab bar gone the box sits over the home indicator, so the bar
+     adds the safe area below its inset; the keyboard covers that area. */
+  .app[data-thread]:not([data-kb]) .reply { padding-bottom: calc(var(--bar-inset, .5rem) + env(safe-area-inset-bottom, 0px)); }
 }
 @media (pointer: coarse) { :root :is(input, textarea, select) { font-size: max(16px, 1em); } }
 @media (pointer: coarse) {

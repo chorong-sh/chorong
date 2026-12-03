@@ -863,7 +863,7 @@ func TestSizeSettingScalesTheRoot(t *testing.T) {
 // Inside a thread the top bar names the thread, and below 900px it carries
 // the back arrow, so going back never needs a scroll to the thread head. On
 // a phone the tab bar steps aside while a thread is open and the reply box
-// sits at the bottom.
+// sits at the bottom, clear of the home indicator unless the keyboard is up.
 func TestThreadTopBarNamesTheThreadAndKeepsBackInReach(t *testing.T) {
 	h := tokenHandler(t)
 	page := do(h, req{method: "GET", path: "/"}).Body.String()
@@ -885,6 +885,7 @@ func TestThreadTopBarNamesTheThreadAndKeepsBackInReach(t *testing.T) {
 		`  .app[data-thread] .pane-toggle[data-pane="nav"] { display: none; }`,
 		`  .app[data-thread]:not([data-rail-open]) .nav { display: none; }`,
 		`  .app[data-thread] .reply { bottom: 0; }`,
+		`  .app[data-thread]:not([data-kb]) .reply { padding-bottom: calc(var(--bar-inset, .5rem) + env(safe-area-inset-bottom, 0px)); }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
