@@ -3,7 +3,7 @@
 // set with textContent or text nodes; item text is never parsed as HTML.
 import { icon, withIcon, sendButton } from './icons.js';
 import * as api from './api.js';
-import { el, btn, keyHint } from './dom.js';
+import { el, btn, keyHint, autosize as fitText } from './dom.js';
 import { renderText } from './text_view.js';
 import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel } from './inbox_model.js';
 import { renderUI, attachmentGallery } from './ui_view.js';
@@ -421,11 +421,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   }
 
   // ---- reply box ----
-  const autosize = () => {
-    const ta = cur.refs.ta;
-    ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.4) + 'px';
-  };
+  const autosize = () => fitText(cur.refs.ta);
 
   function updateReplyChrome() {
     const { ta, form, archiveBtn, chip, banner } = cur.refs;
@@ -565,14 +561,13 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   function buildReply() {
     const ta = el('textarea', { class: 'reply-text', rows: '1', placeholder: 'Reply…', 'aria-label': 'Reply', maxlength: '60000' });
     const send_ = sendButton();
-    const archiveBtn = el('button', { type: 'button', hidden: true }, 'Send & Archive', keyHint(hint('compose.sendAndArchive')));
+    const archiveBtn = el('button', { type: 'button', class: 'reply-archive', hidden: true }, 'Send & Archive', keyHint(hint('compose.sendAndArchive')));
     archiveBtn.addEventListener('click', () => send(true));
     const chip = el('div', { class: 'pending-chip', hidden: true });
     const banner = el('div', { class: 'reply-banners' });
-    const actions = el('div', { class: 'reply-actions' }, archiveBtn);
     const pill = btn('New message ↓', () => { toBottom(); pill.hidden = true; }, 'new-pill');
     pill.hidden = true;
-    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, el('div', { class: 'reply-field' }, ta, send_), actions);
+    const form = el('form', { class: 'reply collapsed', autocomplete: 'off' }, pill, banner, chip, el('div', { class: 'reply-row' }, el('div', { class: 'reply-field' }, ta, send_), archiveBtn));
     form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
     ta.addEventListener('input', () => {
       cur.sync.edit(ta.value);

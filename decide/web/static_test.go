@@ -311,14 +311,19 @@ func TestChromeIsReadyForAnIOSHomeScreenApp(t *testing.T) {
 
 // Turning shortcut hints off in Settings hides every hint chip and the key
 // on answer options; the shortcuts keep working.
-// The send icon sits in the box's bottom-right corner with a 44px hit area,
-// and the text keeps room on its right so no line runs under the icon.
+// One line fills the 44px box with the text centered. The send button sits
+// inside the box's padding, its corner concentric with the box's, with a
+// 44px hit area, and the text keeps room on its right so no line runs
+// under it. Send & Archive sits beside the box on the same row.
 func TestSendIconSitsInsideTheMessageBox(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
-		`.reply-field { position: relative; }`,
-		`.reply-field > .reply-text { display: block; padding-right: 3rem; }`,
-		`:root .reply-field > button.send-btn { position: absolute; right: 0; bottom: 0; width: 2.75rem; height: 2.75rem;`,
+		`.reply-field { position: relative; --reply-r: .5rem; --send-inset: .375rem; }`,
+		`.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem .75rem; border-radius: var(--reply-r); }`,
+		`:root .reply .reply-field > button.send-btn { position: absolute; right: var(--send-inset); bottom: var(--send-inset); width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 0; border-radius: calc(var(--reply-r) - var(--send-inset));`,
+		`.send-btn::after { content: ""; position: absolute; inset: -.375rem; }`,
+		`.reply-row { display: flex; gap: .5rem; align-items: flex-end; }`,
+		`:root .reply-row > button.reply-archive { min-height: 2.75rem; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)

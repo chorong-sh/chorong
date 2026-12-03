@@ -352,6 +352,9 @@ test('the reply box sends from a round icon inside it, off while the box is empt
       globalThis.setTimeout = savedTimer;
     }
     assert.equal(send.disabled, false);
+    const [row] = find(form, (n) => (n.attrs.class ?? '').split(' ').includes('reply-row'));
+    assert.ok(row.contains(field), 'the box sits in a row');
+    assert.ok(row.children.some((c) => /Send & Archive/.test(c.allText?.() ?? '')), 'Send & Archive sits beside the box, not under it');
   } finally {
     cleanup();
   }

@@ -20,6 +20,15 @@ export const btn = (text, fn, cls = '', attrs = {}) => {
 };
 
 // keyHint builds a desktop-only key hint badge, or '' when unbound.
+// autosize fits a textarea to its text, up to 40% of the window. A hidden
+// box measures 0, so it drops back to its CSS height instead.
+export function autosize(ta) {
+  ta.style.height = 'auto';
+  if (!ta.scrollHeight) { ta.style.height = ''; return; }
+  const border = (ta.offsetHeight - ta.clientHeight) || 0;
+  ta.style.height = Math.min(ta.scrollHeight + border, (globalThis.innerHeight ?? Infinity) * 0.4) + 'px';
+}
+
 export const keyHint = (text) => (text ? el('kbd', { class: 'key-hint', text, 'aria-hidden': 'true' }) : '');
 
 // linked turns text into text nodes with http(s) links as anchors.

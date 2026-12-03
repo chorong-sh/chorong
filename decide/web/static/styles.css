@@ -295,15 +295,21 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .reply-text { width: 100%; resize: none; min-height: 44px; max-height: 40vh; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); transition: height .12s ease; }
 .reply-text:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .reply.collapsed .reply-actions { display: none; }
-/* Send is a round icon in the box's bottom-right corner: faint and off while
-   the box is empty, charcoal once it holds text. */
-.reply-field { position: relative; }
-.reply-field > .reply-text { display: block; padding-right: 3rem; }
-:root .reply-field > button.send-btn { position: absolute; right: 0; bottom: 0; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--bg); display: grid; place-items: center; }
-.send-dot { width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; font-size: 1.1rem; background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
-.send-btn:disabled { cursor: default; }
-.send-btn:disabled > .send-dot { background: color-mix(in srgb, var(--text) 18%, var(--bg)); }
-.reply-actions:not(:has(> :not([hidden]))) { display: none; }
+/* One line fills the box with the text centered; more lines grow it. Send
+   sits inside the box's padding in its bottom-right corner, its corner
+   concentric with the box's: faint and off while the box is empty, charcoal
+   once it holds text. Send & Archive sits beside the box. */
+.reply-row { display: flex; gap: .5rem; align-items: flex-end; }
+.reply-row > .reply-field { flex: 1; min-width: 0; }
+.reply.collapsed .reply-archive { display: none; }
+:root .reply-row > button.reply-archive { min-height: 2.75rem; }
+.reply-field { position: relative; --reply-r: .5rem; --send-inset: .375rem; }
+[data-skin="air"] .reply-field { --reply-r: .4375rem; }
+.reply-field > .reply-text { display: block; min-height: 2.75rem; line-height: 1.5rem; padding: .5625rem 3rem .5625rem .75rem; border-radius: var(--reply-r); }
+:root .reply .reply-field > button.send-btn { position: absolute; right: var(--send-inset); bottom: var(--send-inset); width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 0; border-radius: calc(var(--reply-r) - var(--send-inset)); display: grid; place-items: center; font-size: 1.1rem; color: var(--bg); background: color-mix(in srgb, var(--text) 88%, var(--bg)); box-shadow: none; }
+.send-btn::after { content: ""; position: absolute; inset: -.375rem; }
+.send-btn .icon { transform: translate(-.0625rem, .0625rem); }
+:root .reply .reply-field > button.send-btn:disabled { cursor: default; background: color-mix(in srgb, var(--text) 18%, var(--bg)); }
 .new-pill { position: absolute; top: -2.75rem; left: 50%; transform: translateX(-50%); min-height: 32px; padding: 0 .9rem; border-radius: 999px; font-size: .85rem; background: var(--accent); color: var(--accent-text); border-color: transparent; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
 .reply-actions, .row-btns { display: flex; gap: .5rem; flex-wrap: wrap; }
 .pending-chip { display: flex; align-items: center; gap: .5rem; background: var(--surface); border-radius: 999px; padding: 0 .5rem 0 .75rem; font-size: .85rem; }
