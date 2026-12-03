@@ -616,3 +616,19 @@ func TestChannelCountsNeverSitUnderTheMoreButton(t *testing.T) {
 		}
 	}
 }
+
+// A narrow list pane stacks each Air row: line one carries the badge, dot,
+// owner and time, line two the subject, so the subject keeps its width.
+func TestAirRowsStackInANarrowList(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.list { container: list / inline-size; }`,
+		"@container list (max-width: 30rem) {\n  [data-skin=\"air\"] .row-wrap .row { flex-direction: column; align-items: stretch; gap: .15rem; }",
+		`  [data-skin="air"] .row-top, [data-skin="air"] .row-bottom { display: flex; }`,
+		`  [data-skin="air"] .row .q { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

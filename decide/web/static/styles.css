@@ -699,6 +699,18 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   [data-skin="air"] .row .cls-slot { flex: 0 0 4.75rem; }
   [data-skin="air"] .row:not(.unread) .owner { margin-left: 1.1rem; }
 }
+/* A narrow list leaves one line too little room for the subject, so the
+   row stacks: badge, dot, owner and time, then the subject below. */
+.list { container: list / inline-size; }
+@container list (max-width: 30rem) {
+  [data-skin="air"] .row-wrap .row { flex-direction: column; align-items: stretch; gap: .15rem; }
+  [data-skin="air"] .row-top, [data-skin="air"] .row-bottom { display: flex; }
+  [data-skin="air"] .row .cls-slot { flex: none; }
+  [data-skin="air"] .row:not(.unread) .owner { margin-left: 0; }
+  [data-skin="air"] .row .when { margin-left: auto; }
+  [data-skin="air"] .row .q { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  [data-skin="air"] .row-wrap .row-actions { top: .45rem; transform: none; }
+}
 /* Each sidebar section is one frosted card: its header row and its
    channels inside, collapsing to the header alone. Sidebar buttons drop the
    frosted fill, which drew every header and channel as a pill of its own. */
