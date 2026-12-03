@@ -91,6 +91,12 @@ export function freshness(conn, syncedAt) {
   return `offline · copy from ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// STREAM_STALE_MS is how long the event stream may stay silent. The
+// server pings every 25s, so a longer gap means the connection died
+// without an error, as after a laptop sleeps or a PWA resumes.
+export const STREAM_STALE_MS = 60000;
+export const streamStale = (lastFrameAt, now) => now - lastFrameAt > STREAM_STALE_MS;
+
 // --- browser only below ---
 
 const DB = 'decide-web';
@@ -128,6 +134,7 @@ export function createStore({ loadCached = loadSnapshot } = {}) {
   let state = emptyState();
   let conn = 'offline';
   let es = null;
+  let lastFrameAt = 0;
   const subs = new Set();
   const emit = () => subs.forEach((fn) => fn(state, conn));
   const persist = () => saveSnapshot(state).catch(() => {});
@@ -136,13 +143,22 @@ export function createStore({ loadCached = loadSnapshot } = {}) {
   function connect(since = state.seq) {
     es?.close();
     es = new EventSource('/api/v1/events?since=' + since);
-    es.addEventListener('open', () => { conn = 'connected'; emit(); });
-    es.addEventListener('resync', (e) => set(applyResync(state, JSON.parse(e.data))));
-    es.addEventListener('delta', (e) => set(applyDelta(state, JSON.parse(e.data))));
+    lastFrameAt = Date.now();
+    const seen = () => { lastFrameAt = Date.now(); };
+    es.addEventListener('open', () => { seen(); conn = 'connected'; emit(); });
+    es.addEventListener('ping', seen);
+    es.addEventListener('resync', (e) => { seen(); set(applyResync(state, JSON.parse(e.data))); });
+    es.addEventListener('delta', (e) => { seen(); set(applyDelta(state, JSON.parse(e.data))); });
     es.addEventListener('error', () => {
       conn = es.readyState === EventSource.CLOSED ? 'offline' : 'reconnecting';
       emit();
     });
+  }
+
+  // revive reopens a stream that closed or went silent; it resumes from
+  // state.seq, so changes made meanwhile (a quiet archive) still arrive.
+  function revive() {
+    if (es && (es.readyState === EventSource.CLOSED || streamStale(lastFrameAt, Date.now()))) connect();
   }
 
   return {
@@ -157,6 +173,10 @@ export function createStore({ loadCached = loadSnapshot } = {}) {
       // its items never took (tabs share one snapshot), and resuming from it
       // would never resend that change, so a page load resyncs in full.
       connect(0);
+      setInterval(revive, STREAM_STALE_MS / 4);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revive(); });
+      window.addEventListener('pageshow', revive);
+      window.addEventListener('online', revive);
     },
     stop() { es?.close(); es = null; conn = 'offline'; emit(); },
     reconnect: () => connect(),

@@ -80,3 +80,28 @@ func TestSettingsReadAndStoreTheQuietArchiveMinutes(t *testing.T) {
 		t.Errorf("a refused write stored %d", stored)
 	}
 }
+
+// An open page learns of a quiet archive from the event stream, so the
+// row leaves without a reload.
+func TestQuietArchivePassSendsADelta(t *testing.T) {
+	a, srv := newSSE(t)
+	n := a.create(&decide.Item{Class: decide.ClassNote, Question: "Deployed."})
+	if _, err := a.open().MarkRead(n.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := openSSE(t, srv, "/api/v1/events", nil)
+	if f := c.next(true); f.event != "resync" {
+		t.Fatalf("first frame = %+v", f)
+	}
+	a.server.QuietArchive = func() (time.Duration, error) { return 10 * time.Minute, nil }
+	a.server.Clock = func() time.Time { return testNow().Add(15 * time.Minute) }
+	a.server.quietArchivePass()
+	d := c.next(true)
+	ch, _ := d.data["changes"].([]any)
+	if d.event != "delta" || len(ch) != 1 {
+		t.Fatalf("frame = %+v", d)
+	}
+	if item, _ := ch[0].(map[string]any)["item"].(map[string]any); item["id"] != n.ID {
+		t.Errorf("delta item = %v, want %s", item, n.ID)
+	}
+}

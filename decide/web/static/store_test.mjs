@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore, emptyState, applyResync, applyDelta, parseRoute, freshness, busDown } from './store.js';
+import { createStore, emptyState, applyResync, applyDelta, parseRoute, freshness, busDown, streamStale, STREAM_STALE_MS } from './store.js';
 
 const item = (id, o = {}) => ({ id, question: id, state: 'open', unread: true, createdAt: '2026-01-01T00:00:00Z', ...o });
 
@@ -99,4 +99,10 @@ test('start draws the cached snapshot, then resyncs from 0, so a stale cached it
   } finally {
     Object.assign(globalThis, saved);
   }
+});
+
+test('a stream with no frame for longer than STREAM_STALE_MS is stale', () => {
+  assert.ok(!streamStale(1000, 1000 + STREAM_STALE_MS), 'at the limit it is still live');
+  assert.ok(streamStale(1000, 1001 + STREAM_STALE_MS));
+  assert.ok(STREAM_STALE_MS > 25000, 'longer than the server ping interval');
 });
