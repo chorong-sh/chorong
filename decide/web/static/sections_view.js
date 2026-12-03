@@ -1,10 +1,12 @@
 // Sidebar channels: one per sending agent, grouped into sections the user
 // names. The layout is kept per browser. Picking a channel narrows the
-// inbox list to that agent. All text is set with textContent.
+// inbox list to that agent. Sections and channels reorder by native drag
+// and drop, or by Move up/down in their ⋮ menu. All text is set with
+// textContent.
 import { el, btn } from './dom.js';
 import {
   OTHER, channelList, layoutSections, normalizeConfig, addSection, renameSection, removeSection,
-  toggleCollapsed, moveChannel, initials, hue, hideChannel, unhideChannel, splitHidden, setPrefix, inlineOutcome,
+  toggleCollapsed, moveChannel, reorderSection, initials, hue, hideChannel, unhideChannel, splitHidden, setPrefix, inlineOutcome,
 } from './sections_model.js';
 
 const KEY = 'sections';
@@ -48,7 +50,15 @@ export function createSectionsView({ onOpen, current = () => '' }) {
   // editing is the inline name field shown in place of a control:
   // {kind: 'new'}, {kind: 'rename', id} or {kind: 'new-for', channel}.
   let editing = null;
+  // drag is {kind: 'section', id} or {kind: 'channel', name} while a drag
+  // is in flight; a render then waits for dragend so the source survives.
+  let drag = null;
+  let stale = false;
+  let laid = [];
+  // refocus is a selector to focus after the next render.
+  let refocus = '';
   const update = (next) => { cfg = next; saveConfig(cfg); render(); };
+  const names = (id) => laid.find((s) => s.id === id)?.channels.map((c) => c.name) ?? [];
   const edit = (e) => { editing = e; render(); };
 
   // inlineField is a name field that Enter or leaving saves and Esc or
@@ -103,14 +113,95 @@ export function createSectionsView({ onOpen, current = () => '' }) {
     return open;
   }
 
-  function channelRow(c, sections) {
-    const targets = [...cfg.sections.map((s) => ({ id: s.id, name: s.name })), { id: OTHER, name: 'Other' }];
-    const here = sections.find((s) => s.channels.some((x) => x.name === c.name))?.id;
-    const moves = targets.filter((t) => t.id !== here)
-      .map((t) => ({ label: `Move to ${t.name}`, run: () => update(moveChannel(cfg, c.name, t.id)) }));
+  // stepper gives Move up / Move down entries that put item at i±1 of n.
+  function stepper(i, n, move) {
+    return [
+      ...(i > 0 ? [{ label: 'Move up', run: () => move(i - 1) }] : []),
+      ...(i >= 0 && i < n - 1 ? [{ label: 'Move down', run: () => move(i + 1) }] : []),
+    ];
+  }
+
+  const clearMarks = () => root.querySelectorAll('.drop-before, .drop-after, .drop-into')
+    .forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into'));
+
+  function draggable(handle, what, dim) {
+    handle.draggable = true;
+    handle.addEventListener('dragstart', (e) => {
+      drag = what;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', what.id ?? what.name);
+      dim.classList.add('dragging');
+    });
+    handle.addEventListener('dragend', () => {
+      drag = null;
+      clearMarks();
+      dim.classList.remove('dragging');
+      if (stale) { stale = false; render(); }
+    });
+  }
+
+  const below = (e, node) => { const r = node.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+
+  // dropAt is where the drag over e would land: the node to mark, its
+  // mark, and the config it makes; null where a drop changes nothing.
+  function dropAt(e) {
+    const sec = e.target.closest?.('.side-section[data-id]');
+    if (!drag || !sec) return null;
+    const id = sec.dataset.id;
+    if (drag.kind === 'section') {
+      if (id === drag.id) return null;
+      const ids = cfg.sections.map((s) => s.id).filter((x) => x !== drag.id);
+      const after = id !== OTHER && below(e, sec);
+      const index = id === OTHER ? ids.length : ids.indexOf(id) + (after ? 1 : 0);
+      if (index === cfg.sections.findIndex((s) => s.id === drag.id)) return null;
+      return { node: sec, mark: after ? 'drop-after' : 'drop-before', next: () => reorderSection(cfg, drag.id, index) };
+    }
+    const shown = names(id);
+    const row = e.target.closest('.channel-row[data-name]');
+    if (row && id !== OTHER) {
+      if (row.dataset.name === drag.name) return null;
+      const after = below(e, row);
+      const index = shown.filter((n) => n !== drag.name).indexOf(row.dataset.name) + (after ? 1 : 0);
+      if (shown.indexOf(drag.name) === index) return null;
+      return { node: row, mark: after ? 'drop-after' : 'drop-before', next: () => moveChannel(cfg, drag.name, id, index, shown) };
+    }
+    if (shown.includes(drag.name)) return null;
+    return { node: sec, mark: 'drop-into', next: () => moveChannel(cfg, drag.name, id) };
+  }
+
+  root.addEventListener('dragover', (e) => {
+    const at = dropAt(e);
+    clearMarks();
+    if (!at) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    at.node.classList.add(at.mark);
+  });
+  root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) clearMarks(); });
+  root.addEventListener('drop', (e) => {
+    const at = dropAt(e);
+    if (!at) return;
+    e.preventDefault();
+    const next = at.next();
+    drag = null;
+    update(next);
+  });
+
+  function channelRow(c, s) {
+    const targets = [...cfg.sections.map((t) => ({ id: t.id, name: t.name })), { id: OTHER, name: 'Other' }];
+    const here = s.id;
+    const shown = s.channels.map((x) => x.name);
+    const moves = here === OTHER ? [] : stepper(shown.indexOf(c.name), shown.length, (i) => {
+      refocus = `.channel-row[data-name="${CSS.escape(c.name)}"] .side-more`;
+      update(moveChannel(cfg, c.name, here, i, shown));
+    });
+    moves.push(...targets.filter((t) => t.id !== here)
+      .map((t) => ({ label: `Move to ${t.name}`, run: () => update(moveChannel(cfg, c.name, t.id)) })));
     moves.push({ label: 'Move to a new section…', run: () => edit({ kind: 'new-for', channel: c.name }) });
     moves.push({ label: 'Hide channel', run: () => update(hideChannel(cfg, c.name, c.latest)) });
-    return el('li', { class: 'channel-row' }, channelButton(c), menuButton(`Channel ${c.name} actions`, moves));
+    const row = el('li', { class: 'channel-row', 'data-name': c.name }, channelButton(c), menuButton(`Channel ${c.name} actions`, moves));
+    draggable(row, { kind: 'channel', name: c.name }, row);
+    return row;
   }
 
   function hiddenBlock(hidden) {
@@ -123,33 +214,42 @@ export function createSectionsView({ onOpen, current = () => '' }) {
     return [el('section', { class: 'side-section', 'aria-label': 'Hidden channels' }, el('div', { class: 'section-head' }, toggle), ...rows)];
   }
 
-  function sectionBlock(s, sections) {
+  function sectionBlock(s) {
     const renaming = editing?.kind === 'rename' && editing.id === s.id;
     const head = el('div', { class: 'section-head' }, renaming
       ? inlineField({ value: s.name, label: `Rename section ${s.name}`, onSave: (n) => update(renameSection(cfg, s.id, n)) })
       : btn(`${s.collapsed ? '▸' : '▾'} ${s.name}${s.collapsed && s.channels.length ? ` · ${s.channels.length}` : ''}`, () => update(toggleCollapsed(cfg, s.id)), 'section-toggle', {
         'aria-expanded': String(!s.collapsed),
       }));
+    const block = el('section', { class: 'side-section', 'aria-label': s.name, 'data-id': s.id }, head);
     if (s.id !== OTHER && !renaming) {
+      const at = cfg.sections.findIndex((x) => x.id === s.id);
       const more = menuButton(`Edit section ${s.name}`, [
+        ...stepper(at, cfg.sections.length, (i) => {
+          refocus = `.side-section[data-id="${CSS.escape(s.id)}"] .section-head .side-more`;
+          update(reorderSection(cfg, s.id, i));
+        }),
         { label: 'Rename', run: () => edit({ kind: 'rename', id: s.id }) },
         { label: 'Auto-add rule…', run: () => openRule(more.querySelector('.side-more'), s) },
         { label: 'Delete section', run: () => update(removeSection(cfg, s.id)) },
       ]);
       head.append(more);
+      draggable(head, { kind: 'section', id: s.id }, block);
     }
-    const list = s.collapsed ? [] : [el('ul', {}, ...s.channels.map((c) => channelRow(c, sections)))];
-    return el('section', { class: 'side-section', 'aria-label': s.name }, head, ...list);
+    if (!s.collapsed) block.append(el('ul', {}, ...s.channels.map((c) => channelRow(c, s))));
+    return block;
   }
 
   function render() {
     if (!state) return;
+    if (drag) { stale = true; return; }
     const { visible, hidden } = splitHidden(channelList(state.items), cfg);
-    const sections = layoutSections(visible, cfg);
-    root.replaceChildren(...sections.map((s) => sectionBlock(s, sections)),
+    laid = layoutSections(visible, cfg);
+    root.replaceChildren(...laid.map(sectionBlock),
       newSectionControl(),
       ...hiddenBlock(hidden));
-    root.querySelector('.section-input')?.focus();
+    (root.querySelector('.section-input') ?? (refocus ? root.querySelector(refocus) : null))?.focus();
+    refocus = '';
   }
 
   // newSectionControl is "+ New section", or its inline name field.

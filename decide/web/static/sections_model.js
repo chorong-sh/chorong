@@ -1,9 +1,11 @@
 // Pure model for the sidebar: one channel per sending agent (item owner),
 // grouped into sections the user names. No DOM here: it runs under node.
 //
-// A config is { sections: [{ id, name, channels: [owner...], prefix?, collapsed? }] }.
+// A config is { sections: [{ id, name, channels: [owner...], prefix?, collapsed?, ordered? }] }.
 // A channel belongs to the first section that lists it, else the first
 // section whose prefix it starts with, else to the trailing "Other".
+// Channels show latest activity first; once a section is ordered by hand,
+// its listed channels come first in list order and the rest follow.
 import { selectFolder, needsMe, isFyi, lastStamp } from './inbox_model.js';
 
 export const OTHER = 'other';
@@ -53,9 +55,10 @@ export function normalizeConfig(raw) {
     out.sections.push({
       id: s.id,
       name: s.name.trim(),
-      channels: Array.isArray(s.channels) ? s.channels.filter((c) => typeof c === 'string') : [],
+      channels: [...new Set(Array.isArray(s.channels) ? s.channels.filter((c) => typeof c === 'string' && c) : [])],
       ...(typeof s.prefix === 'string' && s.prefix ? { prefix: s.prefix } : {}),
       ...(s.collapsed ? { collapsed: true } : {}),
+      ...(s.ordered ? { ordered: true } : {}),
     });
   }
   return out;
@@ -72,6 +75,11 @@ export function layoutSections(channels, config) {
   for (const c of channels) {
     const s = home(c.name);
     (s ? out.find((x) => x.id === s.id) : other).channels.push(c);
+  }
+  for (const s of cfg.sections) {
+    if (!s.ordered) continue;
+    const rank = (c) => { const i = s.channels.indexOf(c.name); return i < 0 ? Infinity : i; };
+    out.find((x) => x.id === s.id).channels.sort((a, b) => rank(a) - rank(b));
   }
   return other.channels.length || !out.length ? [...out, other] : out;
 }
@@ -126,13 +134,33 @@ export function toggleCollapsed(config, id) {
   return cfg;
 }
 
+const clamp = (i, n) => Math.max(0, Math.min(Number(i) || 0, n));
+
+// reorderSection moves section id to final position index.
+export function reorderSection(config, id, index) {
+  const cfg = normalizeConfig(config);
+  const i = cfg.sections.findIndex((s) => s.id === id);
+  if (i < 0) return cfg;
+  const [s] = cfg.sections.splice(i, 1);
+  cfg.sections.splice(clamp(index, cfg.sections.length), 0, s);
+  return cfg;
+}
+
 // moveChannel puts a channel in section id (or back to Other) and takes it
-// out of every other section's explicit list.
-export function moveChannel(config, channel, id) {
+// out of every other section's explicit list. With an index, shown is the
+// section's channels as displayed; the channel lands at that final
+// position and the section keeps this order from then on. Listed channels
+// not shown (hidden ones) stay listed.
+export function moveChannel(config, channel, id, index, shown) {
   const cfg = normalizeConfig(config);
   for (const s of cfg.sections) {
-    s.channels = s.channels.filter((c) => c !== channel);
-    if (s.id === id) s.channels.push(channel);
+    const rest = s.channels.filter((c) => c !== channel);
+    if (s.id !== id) { s.channels = rest; continue; }
+    if (index === undefined) { s.channels = [...rest, channel]; continue; }
+    const order = (shown ?? rest).filter((c) => c !== channel);
+    order.splice(clamp(index, order.length), 0, channel);
+    s.channels = [...order, ...rest.filter((c) => !order.includes(c))];
+    s.ordered = true;
   }
   return cfg;
 }

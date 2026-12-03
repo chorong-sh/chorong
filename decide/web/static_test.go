@@ -484,3 +484,17 @@ func TestToastSitsBottomLeftWithATimeBar(t *testing.T) {
 		t.Error("the toast is still a centered bar")
 	}
 }
+
+func TestSidebarDragMarksDoNotMoveTheLayout(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.side-section { position: relative; margin-top: .5rem;`,
+		`.side-section.dragging, .channel-row.dragging { opacity: .4; }`,
+		`.drop-before::before, .drop-after::before { content: ""; position: absolute;`,
+		`.channels .side-section.drop-into { background: color-mix(in srgb, var(--accent) 12%, transparent);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

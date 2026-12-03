@@ -389,7 +389,13 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .app { grid-template-columns: var(--nav-w, 16rem) var(--list-w, minmax(18rem, 26rem)) minmax(0, 1fr); }
   .channels { display: block; margin-top: .5rem; padding: .5rem .5rem 1rem; border-top: 1px solid var(--border); }
 }
-.side-section { margin-top: .5rem; }
+.side-section { position: relative; margin-top: .5rem; border-radius: 8px; }
+.section-head[draggable="true"] { cursor: grab; }
+.side-section.dragging, .channel-row.dragging { opacity: .4; }
+.drop-before::before, .drop-after::before { content: ""; position: absolute; left: .25rem; right: .25rem; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.drop-before::before { top: -1px; }
+.drop-after::before { bottom: -1px; }
+.channels .side-section.drop-into { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .side-section ul { list-style: none; margin: 0; padding: 0; }
 .section-head { display: flex; align-items: center; gap: .25rem; }
 .section-toggle { flex: 1; min-height: 28px; padding: 0 .25rem; border: 0; background: transparent; box-shadow: none; text-align: left;

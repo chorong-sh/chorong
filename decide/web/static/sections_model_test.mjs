@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   channelList, normalizeConfig, layoutSections, addSection, renameSection, removeSection,
-  toggleCollapsed, moveChannel, initials, hue, OTHER, hideChannel, unhideChannel, splitHidden,
+  toggleCollapsed, moveChannel, initials, hue, OTHER, hideChannel, unhideChannel, splitHidden, reorderSection,
 } from './sections_model.js';
 
 const now = Date.parse('2026-01-01T12:00:00Z');
@@ -134,4 +134,60 @@ test('inlineOutcome: Enter saves, Esc cancels, blur saves only with text', async
   assert.equal(inlineOutcome('blur', 'Ops'), 'save');
   assert.equal(inlineOutcome('blur', ''), 'cancel');
   assert.equal(inlineOutcome('a', 'Ops'), null);
+});
+
+test('reorderSection moves a section to a final index, clamped; Other and unknown ids are no-ops', () => {
+  const base = { sections: ['a', 'b', 'c'].map((id) => ({ id, name: id.toUpperCase(), channels: [] })) };
+  const ids = (cfg) => cfg.sections.map((s) => s.id);
+  assert.deepEqual(ids(reorderSection(base, 'c', 0)), ['c', 'a', 'b']);
+  assert.deepEqual(ids(reorderSection(base, 'a', 2)), ['b', 'c', 'a']);
+  assert.deepEqual(ids(reorderSection(base, 'a', 99)), ['b', 'c', 'a']);
+  assert.deepEqual(ids(reorderSection(base, 'b', -3)), ['b', 'a', 'c']);
+  assert.deepEqual(ids(reorderSection(base, OTHER, 0)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(reorderSection(base, 'nope', 0)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(base), ['a', 'b', 'c']);
+});
+
+test('moveChannel with an index keeps a manual order; unplaced channels follow by activity', () => {
+  // Activity order: p2, ruff, p1, pm.
+  const ch = ['[W] p2', 'ruff', '[W] p1', 'pm'].map((name) => ({ name }));
+  const base = { sections: [{ id: 'w', name: 'W', channels: ['ruff'], prefix: '[W]' }, { id: 'x', name: 'X', channels: [] }] };
+  const names = (cfg, id) => layoutSections(ch, cfg).find((s) => s.id === id).channels.map((c) => c.name);
+  assert.deepEqual(names(base, 'w'), ['[W] p2', 'ruff', '[W] p1']);
+
+  const shown = names(base, 'w');
+  let cfg = moveChannel(base, '[W] p1', 'w', 0, shown);
+  assert.deepEqual(names(cfg, 'w'), ['[W] p1', '[W] p2', 'ruff']);
+  assert.equal(cfg.sections[0].ordered, true);
+
+  cfg = moveChannel(cfg, 'pm', 'w', 1, names(cfg, 'w'));
+  assert.deepEqual(names(cfg, 'w'), ['[W] p1', 'pm', '[W] p2', 'ruff']);
+  assert.equal(layoutSections(ch, cfg).some((s) => s.id === OTHER), false);
+
+  cfg = moveChannel(cfg, 'pm', 'w', 99, names(cfg, 'w'));
+  assert.deepEqual(names(cfg, 'w'), ['[W] p1', '[W] p2', 'ruff', 'pm']);
+
+  cfg = moveChannel(cfg, 'ruff', 'x', 0, names(cfg, 'x'));
+  assert.deepEqual(names(cfg, 'w'), ['[W] p1', '[W] p2', 'pm']);
+  assert.deepEqual(names(cfg, 'x'), ['ruff']);
+  assert.deepEqual(base.sections[0], { id: 'w', name: 'W', channels: ['ruff'], prefix: '[W]' });
+});
+
+test('moveChannel keeps a hidden channel placed in a section it reorders', () => {
+  const base = { sections: [{ id: 's', name: 'S', channels: ['gone', 'a', 'b'] }] };
+  const cfg = moveChannel(base, 'b', 's', 0, ['a', 'b']);
+  assert.deepEqual(cfg.sections[0].channels, ['b', 'a', 'gone']);
+});
+
+test('moveChannel without an index appends; on an unordered section the layout stays by activity', () => {
+  const ch = ['b', 'a'].map((name) => ({ name }));
+  const cfg = moveChannel(moveChannel({ sections: [{ id: 's', name: 'S', channels: [] }] }, 'a', 's'), 'b', 's');
+  assert.deepEqual(cfg.sections[0].channels, ['a', 'b']);
+  assert.equal(cfg.sections[0].ordered, undefined);
+  assert.deepEqual(layoutSections(ch, cfg)[0].channels.map((c) => c.name), ['b', 'a']);
+});
+
+test('normalizeConfig keeps ordered, drops duplicate and non-string channels', () => {
+  const cfg = normalizeConfig({ sections: [{ id: 's', name: 'S', channels: ['a', 'b', 'a', 7, ''], ordered: true }] });
+  assert.deepEqual(cfg.sections[0], { id: 's', name: 'S', channels: ['a', 'b'], ordered: true });
 });
