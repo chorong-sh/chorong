@@ -188,14 +188,7 @@ const sectionsView = createSectionsView({
   onOpen: (name) => { inboxView.setAgent(inboxView.agent() === name ? '' : name); location.hash = '#/inbox'; render(); },
   current: () => inboxView.agent(),
 });
-// Answering, archiving or snoozing the open thread opens the list's next
-// row, or the list itself when nothing is left.
-const threadView = createThreadView({ root: $('main'), toast, hint, advance: (id) => {
-  if (route.name !== 'item' || route.arg !== id) return;
-  const next = inboxView.nextAfter(id);
-  if (next === undefined) return;
-  location.hash = next ? '#/item/' + encodeURIComponent(next) : lastFolderHash;
-} });
+const threadView = createThreadView({ root: $('main'), toast, hint });
 
 const composeView = createComposeView({ root: $('main'), toast, hint });
 const statusView = createStatusView({ root: $('main') });

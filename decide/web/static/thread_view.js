@@ -30,9 +30,7 @@ async function copy(text, toast, what) {
   try { await navigator.clipboard.writeText(text); toast(`Copied ${what}`); } catch { toast('Could not copy'); }
 }
 
-// advance(id) is called after the open thread was answered, archived or
-// snoozed, so the app can open the list's next row.
-export function createThreadView({ root, toast, hint = () => '', advance = () => {} }) {
+export function createThreadView({ root, toast, hint = () => '' }) {
   // A plain click on an attached image opens it in-page; modified clicks
   // keep the link's new tab.
   root.addEventListener?.('click', (e) => {
@@ -70,7 +68,6 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
       cur.notice = res.notifyError ? `Answer saved, but notifying the agent failed: ${res.notifyError}` : '';
       toast(`Answered ${target.id}: ${value}`);
       if (cur) { cur.sentByMe = true; update(); }
-      advance(target.id);
       return;
     } catch (e) {
       const msg = e?.data?.error;
@@ -202,7 +199,6 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     try {
       await api.archive(it.id, lastStamp(it));
       toast(`Archived ${it.id}`);
-      advance(it.id);
     } catch (e) {
       toast(api.newerMessage(e) ? 'New message arrived — review before archiving' : 'Could not archive. Try again.');
     }
@@ -211,7 +207,7 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
   function snoozeSheet(it) {
     openSnoozeSheet({
       title: `Snooze ${it.id}`,
-      pick: async (b) => { try { await api.snooze(it.id, b); toast(`Snoozed ${it.id}`); advance(it.id); } catch (e) { toast(e?.data?.error ?? 'Could not snooze.'); } },
+      pick: async (b) => { try { await api.snooze(it.id, b); toast(`Snoozed ${it.id}`); } catch (e) { toast(e?.data?.error ?? 'Could not snooze.'); } },
       unsnooze: it.snoozedUntil ? async () => { try { await api.unsnooze(it.id); toast(`Unsnoozed ${it.id}`); } catch { toast('Could not unsnooze.'); } } : null,
     });
   }
@@ -497,10 +493,8 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     const it = cur.item;
     const plan = replyPlan(it, cur.refs.ta.value, { route, pending: cur.pending, values: valuesFor(cur.pending?.item ?? it) });
     cur.refs.send.disabled = true;
-    let moveOn = false;
     try {
       const res = await (plan.op === 'answer' ? api.answer(plan.id, plan.body) : api.reply(plan.id, plan.body));
-      moveOn = plan.op === 'answer' || andArchive;
       cur.notice = res.notifyError ? `Sent, but notifying the agent failed: ${res.notifyError}` : '';
       cur.refs.ta.value = '';
       cur.pending = null;
@@ -517,8 +511,6 @@ export function createThreadView({ root, toast, hint = () => '', advance = () =>
     } finally {
       if (cur) { cur.refs.send.disabled = false; update(); }
     }
-    // A plain reply keeps the conversation open; an answer moves on.
-    if (moveOn && cur?.id === it.id) advance(it.id);
   }
 
   function discard() {

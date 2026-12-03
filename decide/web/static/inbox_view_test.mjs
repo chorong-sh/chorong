@@ -208,28 +208,6 @@ test('answered-and-reported threads sit in an FYI group, open unless I closed it
   }
 });
 
-test('nextAfter follows the list as shown, also after the row left it', async () => {
-  const prevDoc = globalThis.document;
-  globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (_, tag) => new FakeEl(tag), activeElement: null };
-  try {
-    const { createInboxView } = await import('./inbox_view.js');
-    const view = createInboxView({ root: new FakeEl('div'), toast: () => {} });
-    const now = new Date().toISOString();
-    const q = (id) => ({ id, class: 'decision', kind: 'relay', question: id, owner: 'ada', state: 'open', createdAt: now, options: [{ key: 'y', label: 'Yes' }] });
-    const items = [q('D-1'), q('D-2'), q('D-3')];
-    view.render({ items, drafts: [] }, { name: 'inbox', arg: '' });
-    const shown = view.shownIds();
-    assert.equal(shown.length, 3);
-    assert.equal(view.nextAfter(shown[0]), shown[1]);
-    assert.equal(view.nextAfter(shown[2]), shown[1], 'the last row steps back');
-    view.render({ items: items.filter((it) => it.id !== shown[1]), drafts: [] }, { name: 'inbox', arg: '' });
-    assert.equal(view.nextAfter(shown[1]), shown[2], 'an archived row still knows what came after it');
-    assert.equal(view.nextAfter('X-9'), undefined, 'a thread opened from elsewhere does not move');
-  } finally {
-    globalThis.document = prevDoc;
-  }
-});
-
 test('group heads carry their count in its own label', async () => {
   const prevDoc = globalThis.document;
   globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag), activeElement: null };

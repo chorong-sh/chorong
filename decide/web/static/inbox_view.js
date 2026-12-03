@@ -7,7 +7,7 @@ import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
   FOLDERS, CLASS_CHIPS, inboxView, badgeOf, classLabel, hasUnread, effectiveClass, snippet, undelivered,
-  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, nextRow,
+  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
@@ -202,10 +202,6 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       render();
     }
   }
-  // The row ids as shown now and before the last change, for nextAfter.
-  let order = [];
-  let prevOrder = [];
-  const track = (ids) => { if (ids.join() !== order.join()) { prevOrder = order; order = ids; } };
 
   function render() {
     if (!state) return;
@@ -236,7 +232,6 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     // A picked channel reads as a chat feed instead of grouped rows.
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
       const posts = feedPosts(state.items, filter.agent, folder);
-      track(posts.filter((p) => !p.fyi).map((p) => p.item.id));
       body.replaceChildren(posts.length
         ? renderFeed(posts, { onAnswer: answerFromFeed, current: route.name === 'item' ? route.arg : '' })
         : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
@@ -247,7 +242,6 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       return;
     }
     feedAgent = '';
-    track(view.grouped ? view.groups.flatMap((g) => g.entries.map((e) => e.item.id)) : view.rows.map((it) => it.id));
 
     const sections = [];
     if (view.grouped) {
@@ -339,10 +333,6 @@ export function createInboxView({ root, toast, hint = () => '' }) {
 
   return {
     render(s, r) { state = s; route = r; render(); },
-    shownIds() { return [...order]; },
-    // nextAfter is the row to open after acting on id, null when none is
-    // left, or undefined when id was not in the list (opened from elsewhere).
-    nextAfter(id) { return order.includes(id) || prevOrder.includes(id) ? nextRow(order, prevOrder, id) : undefined; },
     // setAgent narrows the list to one contact, for navigation from Contacts.
     setAgent(name) { filter.agent = name ?? ''; render(); },
     agent() { return filter.agent; },
