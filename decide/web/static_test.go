@@ -757,7 +757,7 @@ func TestFeedPostMenuSitsInTheBubbleCorner(t *testing.T) {
 	for _, want := range []string{
 		`.post-bubble { position: relative; border: 1px solid var(--border);`,
 		`.post-bubble > .post-menu { position: absolute; top: .35rem; right: .35rem; }`,
-		`@media (hover: none) { :root .post-menu > button.row-more { border-color: transparent; background: transparent; box-shadow: none; } }`,
+		`@media (hover: none) { :root .post-menu > button.row-more { border-color: transparent; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
