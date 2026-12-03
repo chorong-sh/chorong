@@ -77,8 +77,10 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 
 /* Desktop: three panes. */
 @media (min-width: 640px) {
-  .app { grid-template: "top top top" auto "nav list detail" 1fr / 14rem minmax(18rem, 26rem) 1fr; padding-bottom: 0; height: 100dvh; }
+  .app { grid-template: "top top top" auto "nav list detail" 1fr / 14rem minmax(18rem, 26rem) 1fr; height: 100dvh; }
+  .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
   .topbar { grid-area: top; }
+  .topbar { padding-top: .5rem; }
   .nav { position: static; grid-area: nav; flex-direction: column; border-top: 0; border-right: 1px solid var(--border); padding-top: .5rem; }
   .nav a { flex: none; min-height: 44px; flex-direction: row; justify-content: flex-start; padding: 0 1rem; font-size: 1rem; }
   .list { grid-area: list; border-right: 1px solid var(--border); overflow-y: auto; }

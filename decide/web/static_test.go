@@ -555,3 +555,17 @@ func TestPhoneTierDrawerInputsTargetsAndKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// From the middle tiers up the page keeps out of every safe area (status
+// bar, notch, home indicator) instead of padding only the top bar.
+func TestWideLayoutsKeepOutOfSafeAreas(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`  .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }`,
+		`  .topbar { padding-top: .5rem; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
