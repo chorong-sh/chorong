@@ -535,3 +535,23 @@ func TestMediaQueriesUseTheLayoutTiers(t *testing.T) {
 		}
 	}
 }
+
+// The phone tier: a channel drawer behind the sidebar toggle, inputs that
+// do not zoom iOS, ⋮ targets of 44px on touch, and the reply box seated on
+// the keyboard.
+func TestPhoneTierDrawerInputsTargetsAndKeyboard(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"@media (max-width: 639px) {\n  .pane-toggle[data-pane=\"nav\"] { display: grid;",
+		`.app[data-rail-open] .nav { top: 0; right: auto; width: min(85vw, 20rem);`,
+		`.app[data-rail-open] .channels { display: block;`,
+		`@media (pointer: coarse) { :root :is(input, textarea, select) { font-size: max(16px, 1em); } }`,
+		`:root button:is(.row-more, .side-more, .menu-btn)::after { content: ""; position: absolute; inset: -6px; }`,
+		`.app[data-kb]:not([data-rail-open]) .nav { display: none; }`,
+		`.app[data-kb] .reply { bottom: 0; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

@@ -36,3 +36,17 @@ export const railed = (mode) => mode === 'single' || mode === 'split';
 export function backSwipe(x0, dx, dy, edge = 24, min = 80) {
   return x0 <= edge && dx >= min && Math.abs(dy) * 2 < dx;
 }
+
+// drawerMode: the sidebar toggle opens the sidebar over the content (a
+// drawer on the phone, the full rail on the middle tiers) instead of hiding
+// a pane.
+export const drawerMode = (mode) => mode !== 'full';
+
+// keyboardInset is how much of the layout viewport the on-screen keyboard
+// covers, from window.innerHeight and the visual viewport. A change under
+// KEYBOARD_MIN is the browser's URL bar resizing, not a keyboard.
+const KEYBOARD_MIN = 120;
+export function keyboardInset(innerHeight, vvHeight, vvTop) {
+  const covered = Math.round(innerHeight - vvHeight - vvTop);
+  return Number.isFinite(covered) && covered >= KEYBOARD_MIN ? covered : 0;
+}

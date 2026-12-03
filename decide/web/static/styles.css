@@ -765,3 +765,25 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .list, .detail { grid-area: main; }
   .app[data-view="detail"] .list, .app:not([data-view="detail"]) .detail { display: none; }
 }
+
+/* Phone tier: the sidebar toggle opens the sidebar as a drawer with the
+   channels; inputs stay at 16px so iOS does not zoom on focus; ⋮ circles
+   get a 44px hit area on touch; while the keyboard is up the tab bar steps
+   aside and the reply box sits on the keyboard. */
+@media (max-width: 639px) {
+  .pane-toggle[data-pane="nav"] { display: grid; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 1.1rem; color: var(--muted); }
+  .app[data-rail-open] .nav { top: 0; right: auto; width: min(85vw, 20rem); flex-direction: column; overflow-y: auto; z-index: 30;
+    padding: calc(.5rem + env(safe-area-inset-top, 0px)) .5rem calc(.5rem + env(safe-area-inset-bottom, 0px)); border-top: 0; border-right: 1px solid var(--border);
+    background: var(--bg); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
+  .app[data-rail-open] .nav a { flex: none; min-height: 44px; flex-direction: row; justify-content: flex-start; gap: .5rem; padding: 0 1rem; font-size: 1rem; }
+  .app[data-rail-open] .channels { display: block; margin-top: .5rem; padding: .5rem .25rem 1rem; border-top: 1px solid var(--border); }
+  .app[data-rail-open]::after { content: ""; position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .3); }
+  .app[data-kb] { padding-bottom: 0; }
+  .app[data-kb]:not([data-rail-open]) .nav { display: none; }
+  .app[data-kb] .reply { bottom: 0; }
+}
+@media (pointer: coarse) { :root :is(input, textarea, select) { font-size: max(16px, 1em); } }
+@media (pointer: coarse) {
+  :root button:is(.row-more, .side-more, .menu-btn) { position: relative; }
+  :root button:is(.row-more, .side-more, .menu-btn)::after { content: ""; position: absolute; inset: -6px; }
+}

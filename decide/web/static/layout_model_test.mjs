@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe, keyboardInset, drawerMode } from './layout_model.js';
 
 test('normalizeLayout keeps valid widths and flags, drops the rest', () => {
   assert.deepEqual(normalizeLayout(null), { navW: 0, listW: 0, hideNav: false, hideList: false });
@@ -34,4 +34,16 @@ test('backSwipe wants a mostly horizontal rightward drag from the left edge', ()
   assert.equal(backSwipe(10, 40, 0), false, 'too short');
   assert.equal(backSwipe(10, 120, 90), false, 'too vertical');
   assert.equal(backSwipe(10, -120, 0), false, 'leftward');
+});
+
+test('keyboardInset is the height the on-screen keyboard covers, 0 when it is closed', () => {
+  assert.equal(keyboardInset(844, 844, 0), 0);
+  assert.equal(keyboardInset(844, 508, 0), 336);
+  assert.equal(keyboardInset(844, 508, 20), 316, 'a scrolled visual viewport covers less');
+  assert.equal(keyboardInset(844, 800, 0), 0, 'a small change is the URL bar, not a keyboard');
+  assert.equal(keyboardInset(844, NaN, 0), 0);
+});
+
+test('the sidebar toggle opens a drawer on the phone and the rail on the middle tiers', () => {
+  assert.deepEqual(['phone', 'single', 'split', 'full'].filter(drawerMode), ['phone', 'single', 'split']);
 });

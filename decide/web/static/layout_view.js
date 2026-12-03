@@ -1,9 +1,10 @@
 // Desktop pane layout: topbar toggles hide the sidebar and the list, and a
 // handle on each pane's right edge resizes it (drag, arrow keys, double-click
-// resets). Saved per browser. On the middle tiers the sidebar is a slim rail
-// that the sidebar toggle opens over the list instead.
+// resets). Saved per browser. Below the full layout the sidebar toggle opens
+// the sidebar over the content instead: a drawer on the phone, the slim rail
+// at full width on the middle tiers.
 import { el, btn } from './dom.js';
-import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, drawerMode, backSwipe, keyboardInset } from './layout_model.js';
 
 const KEY = 'layout';
 const STEP = 16;
@@ -23,7 +24,7 @@ export function createLayout(app, bar) {
   const handles = {};
   for (const [name, label] of Object.entries(PANES)) {
     toggles[name] = btn(name === 'nav' ? '◧' : '◫', () => {
-      if (name === 'nav' && railed(layoutMode(innerWidth))) { setRail(!app.hasAttribute('data-rail-open')); return; }
+      if (name === 'nav' && drawerMode(layoutMode(innerWidth))) { setRail(!app.hasAttribute('data-rail-open')); return; }
       layout[hideKey(name)] = !layout[hideKey(name)];
       apply();
       save();
@@ -44,6 +45,13 @@ export function createLayout(app, bar) {
   document.addEventListener('pointerdown', (e) => {
     if (app.hasAttribute('data-rail-open') && !e.target.closest('.nav, .pane-toggle, [popover]')) setRail(false);
   });
+
+  // While the on-screen keyboard is up, the bottom tab bar steps aside and
+  // the reply box sits on the keyboard.
+  const vv = globalThis.visualViewport;
+  const onViewport = () => app.toggleAttribute('data-kb', keyboardInset(innerHeight, vv.height, vv.offsetTop) > 0);
+  vv?.addEventListener('resize', onViewport);
+  vv?.addEventListener('scroll', onViewport);
 
   // A home-screen app has no browser edge swipe, so a one-pane thread takes
   // its own: swiping in from the left edge presses the thread's back link.
