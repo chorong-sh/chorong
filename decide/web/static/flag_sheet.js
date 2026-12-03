@@ -108,15 +108,15 @@ export function openFlagSheet({ item, messageIndex = null, reasons, onSubmit, re
   };
 
   for (const g of groupReasons(reasons)) {
-    const fs = el('fieldset', { class: 'flag-group' }, el('legend', { text: g.category }));
+    const group = el('section', { class: 'flag-group' }, el('h3', { class: 'flag-caption', text: g.category }));
     for (const r of g.items) {
-      const cb = el('input', { type: 'checkbox', class: 'check', value: r.id });
+      const cb = el('input', { type: 'checkbox', value: r.id, ...(checkboxes.size ? {} : { autofocus: '' }) });
       cb.addEventListener('change', syncEarlierVisibility);
       checkboxes.set(r.id, cb);
-      const labelText = r.label ? `${r.id} — ${r.label}` : r.id;
-      fs.append(el('label', { class: 'check-row' }, cb, el('span', { text: labelText })));
+      group.append(el('label', { class: 'flag-reason' }, cb, el('span', { class: 'flag-reason-text', text: r.label || r.id }),
+        ...(r.label ? [el('span', { class: 'flag-reason-id muted mono', text: r.id })] : [])));
     }
-    body.push(fs);
+    body.push(group);
   }
 
   const note = el('textarea', {
@@ -155,7 +155,7 @@ export function openFlagSheet({ item, messageIndex = null, reasons, onSubmit, re
     }
   });
 
-  dlg.append(header, ...body, el('div', { class: 'sheet-actions' }, save, cancel));
+  dlg.append(header, el('div', { class: 'flag-body' }, ...body), el('div', { class: 'sheet-actions' }, save, cancel));
   dlg.addEventListener('close', () => { dlg.remove(); restoreFocus?.(); });
   document.body.append(dlg);
   dlg.showModal();

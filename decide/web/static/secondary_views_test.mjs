@@ -491,6 +491,18 @@ test('flag sheet shows optional earlier item field for escalation and good sheet
       reasons,
       onSubmit: async (payload) => { submittedFlag = payload; },
     });
+    // Groups are captioned lists, not boxed fieldsets; each row reads as its
+    // description, with the id as a quiet suffix.
+    assert.equal(flagDlg.findAll((n) => n.tagName === 'FIELDSET').length, 0);
+    // The reasons scroll between a fixed title and fixed Save/Cancel.
+    assert.deepEqual(flagDlg.children.map((c) => c.attrs?.class ?? c.tagName), ['H2', 'flag-body', 'sheet-actions']);
+    assert.deepEqual(flagDlg.findAll((n) => n.attrs?.class === 'flag-caption').map((n) => n.textContent), ['main-text', 'escalation']);
+    const rows = flagDlg.findAll((n) => n.attrs?.class === 'flag-reason');
+    assert.deepEqual(rows.map((r) => 'autofocus' in r.children[0].attrs), [true, false], 'focus starts on the first reason, not the scrolling list');
+    assert.deepEqual(rows.map((r) => r.children.map((c) => [c.tagName, c.attrs?.class ?? '', c.textContent])), [
+      [['INPUT', '', ''], ['SPAN', 'flag-reason-text', 'vague pronoun'], ['SPAN', 'flag-reason-id muted mono', 'vague-pronoun']],
+      [['INPUT', '', ''], ['SPAN', 'flag-reason-text', 'should not have been asked: an earlier human decision covers it'], ['SPAN', 'flag-reason-id muted mono', 'already-decided']],
+    ]);
     const earlierWrap = flagDlg.findAll((n) => n.attrs?.class === 'flag-earlier-wrap')[0];
     const earlierInput = flagDlg.findAll((n) => n.attrs?.id === 'flag-earlier-item')[0];
     const escCheck = flagDlg.findAll((n) => n.attrs?.value === 'already-decided')[0];
