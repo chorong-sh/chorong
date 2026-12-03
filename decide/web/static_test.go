@@ -764,3 +764,20 @@ func TestFeedPostMenuSitsInTheBubbleCorner(t *testing.T) {
 		}
 	}
 }
+
+func TestTabsAreASegmentedControl(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.ui-tablist { display: inline-flex; gap: 2px; max-width: 100%; overflow-x: auto; padding: 2px; border-radius: 9px; background: var(--seg-track); }`,
+		`.ui-tablist .ui-tab { min-height: 28px; padding: 0 .75rem; border: 0; border-radius: 7px; background: transparent; box-shadow: none;`,
+		`.ui-tablist .ui-tab[aria-selected="true"] { background: var(--seg-on); color: var(--text); font-weight: 600;`,
+		`.ui-check input, .ui-option input { width: 1em; height: 1em; min-height: 0; margin: 0; accent-color: var(--accent); }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	if strings.Contains(css, "border-bottom-color: var(--accent)") {
+		t.Error("tabs still draw an underline")
+	}
+}
