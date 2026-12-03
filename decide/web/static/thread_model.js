@@ -72,13 +72,16 @@ export function deliveryMark(it, msg) {
 const cls = (it) => it.class || 'decision';
 
 // approvalCardFor is the open approval to act on for it: it itself when
-// it is an open approval, else the newest open approval filed under it.
+// it is an open approval, else the newest open approval filed under it. An
+// answered approval stays answered when an agent's later reply reopens it
+// as a notification, so it gets no card.
+const awaitsApproval = (a) => a.state === 'open' && !a.answer;
 export function approvalCardFor(items, it) {
   if (!it) return null;
-  if (cls(it) === 'approval') return it.state === 'open' ? it : null;
+  if (cls(it) === 'approval') return awaitsApproval(it) ? it : null;
   let best = null;
   for (const c of items ?? []) {
-    if (c.parent !== it.id || cls(c) !== 'approval' || c.state !== 'open') continue;
+    if (c.parent !== it.id || cls(c) !== 'approval' || !awaitsApproval(c)) continue;
     if (!best || ms(lastStamp(c)) >= ms(lastStamp(best))) best = c;
   }
   return best;

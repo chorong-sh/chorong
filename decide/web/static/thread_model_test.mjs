@@ -78,6 +78,17 @@ test('approvalCardFor: standalone open approval, nested newest open card, none',
   assert.equal(approvalCardFor([{ ...a, state: 'answered' }], { ...a, state: 'answered' }), null);
 });
 
+test('approvalCardFor: an answered approval an agent reply reopened gets no card', () => {
+  const answer = { value: 'yes', key: 'y', answeredBy: 'human', via: 'ui' };
+  const a = { id: 'A-1', class: 'approval', state: 'open', answer, messages: [{ time: T(1) }, { author: 'human', time: T(2) }, { author: 'agent', time: T(3) }] };
+  assert.equal(approvalCardFor([a], a), null, 'reopened by a reply, still answered');
+  const parent = { id: 'D-1', class: 'decision', state: 'open' };
+  const child = { ...a, id: 'A-2', parent: 'D-1', createdAt: T(1) };
+  assert.equal(approvalCardFor([parent, child], parent), null, 'nor under its parent');
+  const waiting = { id: 'A-3', class: 'approval', state: 'open', parent: 'D-1', createdAt: T(0) };
+  assert.equal(approvalCardFor([parent, child, waiting], parent).id, 'A-3', 'an unanswered one still gets its card');
+});
+
 test('isOpenQuestion and canSendAndArchive follow the TUI', () => {
   const q = { kind: 'relay', state: 'open', options: [{ key: 'a' }] };
   assert.equal(isOpenQuestion(q), true);
