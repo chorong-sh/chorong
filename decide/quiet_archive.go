@@ -35,9 +35,10 @@ func (c Config) AutoArchiveQuiet() time.Duration {
 
 // QuietArchivable reports whether the quiet archive should hide it now:
 // I have read it, no message came in the last quiet, and it is not
-// already hidden, snoozed, done or withdrawn.
+// already hidden, snoozed, done or withdrawn. A question still waiting
+// for my answer is never hidden.
 func QuietArchivable(it *Item, quiet time.Duration, now time.Time) bool {
-	if quiet <= 0 || it.State == StateDone || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() {
+	if quiet <= 0 || it.State == StateDone || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) {
 		return false
 	}
 	return !hasUnread(it) && now.Sub(it.LastMessageAt()) >= quiet

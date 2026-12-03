@@ -13,14 +13,15 @@ import (
 func TestQuietArchivePassHidesReadQuietThreadsAndChangesNoState(t *testing.T) {
 	a := newAPI(t)
 	led := a.open()
-	ask := func() decide.Item {
-		return a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+	note := func() decide.Item { return a.create(&decide.Item{Class: decide.ClassNote, Question: "Deployed."}) }
+	read := note()
+	waiting := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+	for _, id := range []string{read.ID, waiting.ID} {
+		if _, err := led.MarkRead(id); err != nil {
+			t.Fatal(err)
+		}
 	}
-	read := ask()
-	if _, err := led.MarkRead(read.ID); err != nil {
-		t.Fatal(err)
-	}
-	unread := ask()
+	unread := note()
 
 	var mu sync.Mutex
 	var logs []string
@@ -42,13 +43,16 @@ func TestQuietArchivePassHidesReadQuietThreadsAndChangesNoState(t *testing.T) {
 	a.server.quietArchivePass()
 	got := a.get(read)
 	if !got.QuietArchived() {
-		t.Error("a read question quiet for 15 minutes is not hidden")
+		t.Error("a read note quiet for 15 minutes is not hidden")
 	}
 	if got.State != decide.StateOpen {
 		t.Errorf("hiding changed the state to %s", got.State)
 	}
 	if u := a.get(unread); u.QuietArchived() {
-		t.Error("an unread question was hidden")
+		t.Error("an unread note was hidden")
+	}
+	if w := a.get(waiting); w.QuietArchived() {
+		t.Error("a read question still waiting for my answer was hidden")
 	}
 	if len(logs) != 1 || !strings.Contains(logs[0], read.ID) {
 		t.Errorf("logs = %q, want one line naming %s", logs, read.ID)

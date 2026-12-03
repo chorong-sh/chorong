@@ -174,7 +174,7 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, ge
       } catch { toast('Could not save. Try again.'); }
     }, '', { 'aria-pressed': String(m === current) })));
     box.append(el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
-      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long, open questions included. It only moves: the agent still sees it as before, you can still answer it, and its next message brings it back. Unread threads stay. The server does this, so it works with no browser open.' }));
+      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long. It only moves: the agent still sees it as before and its next message brings it back. Unread threads and questions still waiting for your answer stay. The server does this, so it works with no browser open.' }));
     api.settings().then((st) => {
       current = st?.autoArchiveQuietMinutes ?? null;
       draw();

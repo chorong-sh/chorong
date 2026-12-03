@@ -23,7 +23,9 @@ func TestQuietArchivable(t *testing.T) {
 		want  bool
 	}{
 		{"read and quiet long enough", Item{State: StateOpen, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, true},
-		{"an unanswered question counts too", Item{State: StateOpen, Options: []Option{{Key: "a"}}, ReadAt: read(15), Messages: []Message{ask(20)}}, tenMin, true},
+		{"a read note", Item{Kind: KindRelay, Class: ClassNote, State: StateOpen, ReadAt: read(25), Messages: []Message{ask(30)}}, tenMin, true},
+		{"an unanswered question stays", Item{Kind: KindRelay, State: StateOpen, Options: []Option{{Key: "a"}}, ReadAt: read(15), Messages: []Message{ask(20)}}, tenMin, false},
+		{"an unanswered free-text question stays", Item{Kind: KindRelay, Class: ClassFact, State: StateOpen, FreeText: true, ReadAt: read(15), Messages: []Message{ask(20)}}, tenMin, false},
 		{"my answer is the last word", Item{State: StateAnswered, Messages: []Message{ask(30), mine(20)}}, tenMin, true},
 		{"read but still within the quiet time", Item{State: StateOpen, ReadAt: read(1), Messages: []Message{ask(5)}}, tenMin, false},
 		{"unread", Item{State: StateOpen, Messages: []Message{ask(30)}}, tenMin, false},
