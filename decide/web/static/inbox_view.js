@@ -237,7 +237,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const folderName = FOLDERS.find(([id]) => id === folder)?.[1] ?? folder;
     // A picked channel reads as a chat feed instead of grouped rows.
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
-      const posts = feedPosts(state.items, filter.agent, folder);
+      const posts = feedPosts(state.items, filter.agent, folder, Date.now(), state.quietArchiveMinutes > 0);
       body.replaceChildren(posts.length
         ? renderFeed(posts, { onAnswer: answerFromFeed, menu: (it) => rowMenu(it, 'post-menu-'), current: route.name === 'item' ? route.arg : '' })
         : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));

@@ -7,10 +7,11 @@ const ms = (t) => Date.parse(t) || 0;
 
 // feedPosts returns [{ item, choices, approval, freeText, replies, last, fyi }].
 // choices are the options a post can answer in one click; approvals and
-// free-text answers still go through the thread.
-export function feedPosts(items, agent, folder = 'inbox', now = Date.now()) {
+// free-text answers still go through the thread. keepSettled is
+// selectFolder's: on while the quiet archive runs.
+export function feedPosts(items, agent, folder = 'inbox', now = Date.now(), keepSettled = false) {
   if (!agent) return [];
-  return selectFolder(items, folder, now)
+  return selectFolder(items, folder, now, keepSettled)
     .filter((it) => it.owner === agent)
     .sort((a, b) => ms(a.createdAt) - ms(b.createdAt))
     .map((it) => {
