@@ -1,8 +1,9 @@
 // Desktop pane layout: topbar toggles hide the sidebar and the list, and a
 // handle on each pane's right edge resizes it (drag, arrow keys, double-click
-// resets). Saved per browser.
+// resets). Saved per browser. On the middle tiers the sidebar is a slim rail
+// that the sidebar toggle opens over the list instead.
 import { el, btn } from './dom.js';
-import { normalizeLayout, clampWidth, LIMITS } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, railed, backSwipe } from './layout_model.js';
 
 const KEY = 'layout';
 const STEP = 16;
@@ -22,14 +23,45 @@ export function createLayout(app, bar) {
   const handles = {};
   for (const [name, label] of Object.entries(PANES)) {
     toggles[name] = btn(name === 'nav' ? '◧' : '◫', () => {
+      if (name === 'nav' && railed(layoutMode(innerWidth))) { setRail(!app.hasAttribute('data-rail-open')); return; }
       layout[hideKey(name)] = !layout[hideKey(name)];
       apply();
       save();
-    }, 'icon-btn pane-toggle', { 'aria-label': `Show ${label}`, title: `Show or hide the ${label}` });
+    }, 'icon-btn pane-toggle', { 'data-pane': name, 'aria-label': `Show ${label}`, title: `Show or hide the ${label}` });
     handles[name] = handle(name, label);
   }
   bar.prepend(toggles.nav, toggles.list);
   app.append(handles.nav, handles.list);
+
+  const setRail = (open) => {
+    app.toggleAttribute('data-rail-open', open);
+    toggles.nav.setAttribute('aria-expanded', String(open));
+  };
+  // The open rail closes once something in it is picked, on Escape, and on a
+  // press anywhere else.
+  pane('nav').addEventListener('click', (e) => { if (e.target.closest('a, .channel')) setRail(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app.hasAttribute('data-rail-open')) setRail(false); });
+  document.addEventListener('pointerdown', (e) => {
+    if (app.hasAttribute('data-rail-open') && !e.target.closest('.nav, .pane-toggle, [popover]')) setRail(false);
+  });
+
+  // A home-screen app has no browser edge swipe, so a one-pane thread takes
+  // its own: swiping in from the left edge presses the thread's back link.
+  const main = pane('detail');
+  const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  let swipe = null;
+  main.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    swipe = e.touches.length === 1 && standalone() ? { x0: t.clientX - main.getBoundingClientRect().left, x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  main.addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    const mode = layoutMode(innerWidth);
+    if (swipe && (mode === 'phone' || mode === 'single') && backSwipe(swipe.x0, t.clientX - swipe.x, t.clientY - swipe.y)) {
+      main.querySelector('.thread-head .back')?.click();
+    }
+    swipe = null;
+  });
 
   function setWidth(name, px) {
     layout[name + 'W'] = clampWidth(name, px);

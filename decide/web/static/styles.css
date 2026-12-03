@@ -76,7 +76,7 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .app:not([data-view="detail"]) .detail { display: none; }
 
 /* Desktop: three panes. */
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   .app { grid-template: "top top top" auto "nav list detail" 1fr / 14rem minmax(18rem, 26rem) 1fr; padding-bottom: 0; height: 100dvh; }
   .topbar { grid-area: top; }
   .nav { position: static; grid-area: nav; flex-direction: column; border-top: 0; border-right: 1px solid var(--border); padding-top: .5rem; }
@@ -126,7 +126,7 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
   .row-menu .act { min-height: 32px; }
 }
 .toast { position: fixed; left: calc(1rem + env(safe-area-inset-left, 0px)); right: auto; bottom: calc(var(--nav-h) + 5rem + env(safe-area-inset-bottom, 0px)); margin: 0; width: max-content; max-width: min(24rem, calc(100vw - 2rem)); overflow: hidden; background: var(--text); color: var(--bg); padding: .75rem 1rem; border-radius: 8px; z-index: 6; }
-@media (min-width: 840px) { .toast { bottom: 1rem; } }
+@media (min-width: 640px) { .toast { bottom: 1rem; } }
 .toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: currentColor; opacity: .45; transform-origin: left; animation: toast-time linear forwards; }
 .toast.paused .toast-bar { animation-play-state: paused; }
 @keyframes toast-time { to { transform: scaleX(0); } }
@@ -136,7 +136,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .5); }
 dialog.sheet { max-height: calc(100dvh - 1rem - env(safe-area-inset-top, 0px)); overflow-y: auto; }
 dialog.sheet :focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 dialog.sheet input:focus-visible, dialog.sheet textarea:focus-visible { border-color: var(--accent); }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   dialog.sheet:not(.side) { margin: auto; border-radius: 14px; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.25rem; box-shadow: 0 20px 50px rgba(0, 0, 0, .28); }
   .sheet-stack.sheet-compact { flex-direction: row; justify-content: flex-end; margin: 1rem 0 0; }
   .sheet-stack.sheet-compact button { width: auto; min-height: 32px; padding: 0 1rem; }
@@ -154,7 +154,7 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .thread-head .id { color: var(--muted); }
 .thread-head .owner { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .thread-head .back { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
-@media (min-width: 840px) { .thread-head .back { display: none; } }
+@media (min-width: 900px) { .thread-head .back { display: none; } }
 .menu-btn { font-size: 1.2rem; line-height: 1; }
 /* A ⋮ trigger is a fixed circle that a row's flex or grid can't stretch;
    :root lifts it over skins that pad every button. */
@@ -256,7 +256,7 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .closed-card-head time { font-weight: 400; }
 .closed-card-body { margin-top: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .reply { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); margin: 0 -1rem; padding: .5rem 1rem; background: var(--bg); border-top: 1px solid var(--border); display: grid; gap: .5rem; z-index: 2; }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   .detail:has(.reply) { padding-bottom: 0; }
   .reply { bottom: 0; padding-bottom: 1rem; }
   [data-skin="air"] .reply { border-radius: 0 0 calc(var(--pane-radius, 22px) - 1px) calc(var(--pane-radius, 22px) - 1px); }
@@ -323,7 +323,7 @@ fieldset.classes, fieldset.quiet { border: 1px solid var(--border); border-radiu
 input.check { width: 1.4rem; min-height: 1.4rem; }
 .time-row { display: flex; gap: 1rem; flex-wrap: wrap; }
 .time-row input { width: auto; }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   dialog.sheet.side { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; border-radius: 0; width: min(26rem, 100%); }
 }
 
@@ -384,9 +384,13 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 
 /* Sidebar channels and sections (desktop only; phones keep the bottom nav). */
 .channels { display: none; }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   .nav { overflow-y: auto; }
+}
+@media (min-width: 1100px) {
   .app { grid-template-columns: var(--nav-w, 16rem) var(--list-w, minmax(18rem, 26rem)) minmax(0, 1fr); }
+}
+@media (min-width: 640px) {
   .channels { display: block; margin-top: .5rem; padding: .5rem .5rem 1rem; border-top: 1px solid var(--border); }
 }
 .side-section { position: relative; margin-top: .5rem; border-radius: 8px; }
@@ -435,7 +439,7 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 .hidden-channel .channel { opacity: .6; }
 
 /* Channel feed: a picked channel's items as chat posts. */
-@media (min-width: 840px) {
+@media (min-width: 1100px) {
   .app[data-mode="feed"] { grid-template-columns: var(--nav-w, 16rem) var(--list-w, minmax(24rem, 1.3fr)) minmax(22rem, 1fr); }
 }
 .feed { list-style: none; margin: 0; padding: .25rem 0 1rem; display: flex; flex-direction: column; gap: .9rem; }
@@ -463,9 +467,11 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 
 /* Pane layout: hide or resize the sidebar and the list (desktop only). */
 .pane-toggle, .pane-handle { display: none; }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   .pane-toggle { display: grid; min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 1.1rem; color: var(--muted); }
   .pane-toggle[aria-pressed="true"] { color: var(--text); }
+}
+@media (min-width: 1100px) {
   .app[data-hide-nav] .nav, .app[data-hide-list] .list { display: none; }
   .pane-handle { display: block; position: relative; z-index: 2; justify-self: end; width: 7px; margin-right: -4px; cursor: col-resize; touch-action: none; }
   .pane-handle[data-pane="nav"] { grid-area: nav; }
@@ -546,7 +552,7 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 }
 [data-skin="air"] .topbar { border-bottom-color: var(--border); }
 [data-skin="air"] dialog.sheet { border-color: var(--glass-edge); box-shadow: var(--pane-shadow); }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   [data-skin="air"] .app { gap: 1rem; padding: max(var(--frame-inset), env(safe-area-inset-top, 0px)) max(var(--frame-inset), env(safe-area-inset-right, 0px)) max(var(--frame-inset), env(safe-area-inset-bottom, 0px)) max(var(--frame-inset), env(safe-area-inset-left, 0px)); }
   [data-skin="air"] .topbar { border: 1px solid var(--glass-edge); border-radius: var(--pane-radius); box-shadow: var(--pane-shadow); }
   [data-skin="air"] .nav, [data-skin="air"] .list, [data-skin="air"] .detail {
@@ -560,7 +566,7 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 /* On a phone the tab bar is one glass strip through the home indicator,
    so the current tab is only its text; the raised block is for the sidebar. */
 [data-skin="air"] .nav a[aria-current="page"] { color: var(--text); }
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   [data-skin="air"] .nav a[aria-current="page"] { background: var(--surface); box-shadow: inset 0 1px 0 var(--btn-sheen), 0 2px 8px rgba(0, 0, 0, .10); }
 }
 [data-skin="air"] .badge-count {
@@ -678,10 +684,10 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 [data-skin="air"] .row .when { order: 2; margin-left: 0; font-size: .75rem; }
 [data-skin="air"] .row .pill { order: 1; }
 [data-skin="air"] .row .cls-D { visibility: hidden; }
-@media (max-width: 839px) { [data-skin="air"] .row .cls-slot:has(.cls-D) { display: none; } }
+@media (max-width: 639px) { [data-skin="air"] .row .cls-slot:has(.cls-D) { display: none; } }
 /* Fixed slots for the badge and the unread dot keep every subject on one
    x. The phone keeps its width for the subject instead. */
-@media (min-width: 840px) {
+@media (min-width: 640px) {
   [data-skin="air"] .row .cls-slot { flex: 0 0 4.75rem; }
   [data-skin="air"] .row:not(.unread) .owner { margin-left: 1.1rem; }
 }
@@ -729,4 +735,32 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   [data-skin="air"] .row-actions > .row-more { aspect-ratio: 1; border: 1px solid var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow); }
   [data-skin="air"] .row-wrap:not(:hover):not(:focus-within) .row-actions { pointer-events: none; }
   [data-skin="air"] .row-wrap:is(:hover, :focus-within) .row .when { visibility: hidden; }
+}
+
+
+/* Middle tiers: the sidebar shrinks to a rail of icons and channel avatars
+   with their counts; the sidebar toggle opens it full width over the list.
+   Saved pane widths and hidden panes only apply to the full layout. */
+.nav a > .icon { display: none; }
+@media (min-width: 640px) and (max-width: 1099px) {
+  .app { grid-template-columns: 4rem minmax(16rem, 22rem) minmax(0, 1fr); }
+  .pane-handle, .pane-toggle[data-pane="list"] { display: none; }
+  .nav { overflow-x: hidden; }
+  .app:not([data-rail-open]) .nav { align-items: center; padding: .5rem 0; }
+  .app:not([data-rail-open]) .nav a { position: relative; justify-content: center; width: 44px; padding: 0; }
+  .app:not([data-rail-open]) .nav a > .icon { display: block; font-size: 1.3rem; }
+  .app:not([data-rail-open]) .nav .nav-label,
+  .app:not([data-rail-open]) .nav :is(.section-head, .channel-name, .channel-open, .channel-fyi, .side-more-wrap, .section-input, .add-section),
+  .app:not([data-rail-open]) .nav .side-section[aria-label="Hidden channels"] { display: none; }
+  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }
+  .app:not([data-rail-open]) .channels { align-self: stretch; padding: .25rem 0; }
+  .app:not([data-rail-open]) .side-section { margin-top: .25rem; }
+  .app:not([data-rail-open]) .channel { position: relative; justify-content: center; width: 44px; margin: 0 auto; padding: 0; min-height: 40px; }
+  .app:not([data-rail-open]) .channel .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: .72rem; }
+  .app[data-rail-open] .nav { position: relative; z-index: 30; width: 16rem; background: var(--bg); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
+}
+@media (min-width: 640px) and (max-width: 899px) {
+  .app, .app[data-mode="feed"] { grid-template: "top top" auto "nav main" 1fr / 4rem minmax(0, 1fr); }
+  .list, .detail { grid-area: main; }
+  .app[data-view="detail"] .list, .app:not([data-view="detail"]) .detail { display: none; }
 }

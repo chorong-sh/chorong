@@ -16,3 +16,23 @@ export function normalizeLayout(raw) {
   const o = raw && typeof raw === 'object' ? raw : {};
   return { navW: width('nav', o.navW), listW: width('list', o.listW), hideNav: !!o.hideNav, hideList: !!o.hideList };
 }
+
+// TIERS are the CSS widths where each layout starts; styles.css uses the same
+// numbers, and a Go test keeps the two in step. Below the first is 'phone'.
+// single: slim rail + one pane (list or thread); split: rail + list + thread;
+// full: the resizable desktop sidebar.
+export const TIERS = [[640, 'single'], [900, 'split'], [1100, 'full']];
+
+export function layoutMode(width) {
+  let mode = 'phone';
+  for (const [min, name] of TIERS) if (width >= min) mode = name;
+  return mode;
+}
+
+export const railed = (mode) => mode === 'single' || mode === 'split';
+
+// backSwipe: a drag that starts on the pane's left edge and moves mostly
+// right goes back, like iOS's edge swipe that a home-screen app lacks.
+export function backSwipe(x0, dx, dy, edge = 24, min = 80) {
+  return x0 <= edge && dx >= min && Math.abs(dy) * 2 < dx;
+}

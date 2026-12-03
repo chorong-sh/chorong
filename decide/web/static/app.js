@@ -160,14 +160,14 @@ $('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-const NAV = [['inbox', 'Inbox'], ['folder', 'Folders'], ['status', 'Status'], ['contacts', 'Contacts']];
+const NAV = [['inbox', 'Inbox', 'inbox'], ['folder', 'Folders', 'folder'], ['status', 'Status', 'activity'], ['contacts', 'Contacts', 'users']];
 
 function renderNav(state) {
   const nav = $('nav');
-  const items = state.asksEnabled ? [...NAV, ['asks', 'Asks']] : NAV;
-  nav.replaceChildren(...items.map(([name, label]) => {
-    const a = el('a', { href: name === 'folder' ? '#/folder/open' : '#/' + name, text: label,
-      'aria-current': route.name === name ? 'page' : false });
+  const items = state.asksEnabled ? [...NAV, ['asks', 'Asks', 'ask']] : NAV;
+  nav.replaceChildren(...items.map(([name, label, glyph]) => {
+    const a = el('a', { href: name === 'folder' ? '#/folder/open' : '#/' + name, title: label,
+      'aria-current': route.name === name ? 'page' : false }, icon(glyph), el('span', { class: 'nav-label', text: label }));
     const n = name === 'inbox'
       ? unreadCount(selectFolder(state.items, 'inbox'))
       : (name === 'asks' ? openAskCount(state.asks) : 0);
