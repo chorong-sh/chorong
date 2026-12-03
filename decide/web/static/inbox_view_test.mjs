@@ -250,3 +250,39 @@ test('a row keeps its class badge in a slot of its own', async () => {
     globalThis.document = prevDoc;
   }
 });
+
+test('a row whose answer the agent never picked up says so in a quiet pill', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createElementNS: (ns, tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    activeElement: null,
+  };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const ago = (m) => new Date(Date.now() - m * 60e3).toISOString();
+    const ask = { author: 'ruff', time: ago(40), text: 'Which?', options: [{ key: 'a', label: 'A' }] };
+    view.render({ items: [
+      { id: 'D-001', class: 'decision', question: 'Stuck?', owner: 'ruff', state: 'answered', createdAt: ago(40),
+        messages: [ask, { author: 'human', time: ago(14), text: 'a: A', optionKey: 'a' }] },
+      { id: 'D-002', class: 'decision', question: 'Fresh?', owner: 'ruff', state: 'answered', createdAt: ago(40),
+        messages: [ask, { author: 'human', time: ago(2), text: 'a: A', optionKey: 'a' }] },
+    ], drafts: [] }, { name: 'folder', arg: 'answered' });
+    const pills = {};
+    root.walk((n) => {
+      if (n.className === 'row-wrap') pills[n.dataset.id] = [];
+    });
+    for (const id of Object.keys(pills)) {
+      root.walk((n) => {
+        if (n.className === 'row-wrap' && n.dataset.id === id) n.walk((c) => { if (c.className?.startsWith?.('pill')) pills[id].push([c.className, c.textContent]); });
+      });
+    }
+    assert.deepEqual(pills['D-001'], [['pill no-reply', 'no reply from ruff for 14m']]);
+    assert.deepEqual(pills['D-002'], []);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

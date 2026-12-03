@@ -7,7 +7,7 @@ import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
   FOLDERS, CLASS_CHIPS, inboxView, badgeOf, classLabel, hasUnread, effectiveClass, snippet, undelivered,
-  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay,
+  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
@@ -157,6 +157,8 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const pills = [];
     if (entry.approvalWaiting) pills.push(pill('approval waiting', 'warn'));
     if (undelivered(it)) pills.push(pill('undelivered', 'bad'));
+    const noReply = noReplyLabel(it, now);
+    if (noReply) pills.push(pill(noReply, 'no-reply'));
     const dm = draftMark(it.id, drafts);
     if (dm) pills.push(pill(dm, dm === 'draft!' ? 'bad' : ''));
     const link = el('a', {

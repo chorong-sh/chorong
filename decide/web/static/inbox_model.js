@@ -243,6 +243,23 @@ function span(delta) {
   return h < 24 ? h + 'h' : Math.floor(h / 24) + 'd';
 }
 
+// NO_REPLY_AFTER_MS is how long my answer or reply may sit with no word
+// from the agent before the thread says so.
+export const NO_REPLY_AFTER_MS = 10 * 60e3;
+
+// noReplyLabel marks a thread stuck on the agent's side: my answer or
+// reply is the last word, the thread is still answered or open, and the
+// agent has said nothing for NO_REPLY_AFTER_MS. A desktop session only
+// sees an answer while its wait loop runs, so this is often the only sign
+// it stopped. Empty when none.
+export function noReplyLabel(it, now = Date.now()) {
+  if (it.state !== 'answered' && it.state !== 'open') return '';
+  const last = lastWord(it);
+  if (!last || last.author !== 'human') return '';
+  const d = now - ms(last.time);
+  return d >= NO_REPLY_AFTER_MS ? `no reply from ${it.owner} for ${span(d)}` : '';
+}
+
 export function relativeAge(t, now = Date.now()) {
   if (!hasTime(t)) return '';
   const d = now - ms(t);

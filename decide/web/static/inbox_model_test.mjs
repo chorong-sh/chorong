@@ -289,3 +289,24 @@ test('autoArchivable also takes FYI threads read after their last message', asyn
     item('D-4', { answer: { key: 'a' }, readAt: T(9), messages: [ask(1), mine(2), ask(3)] })];
   assert.deepEqual(autoArchivable(items, Date.parse(T(100))).map((it) => it.id), ['D-1']);
 });
+
+test('noReplyLabel: my answer or reply with no word from the agent for 10 minutes', async () => {
+  const { noReplyLabel, NO_REPLY_AFTER_MS } = await import('./inbox_model.js');
+  const now = Date.parse('2026-12-02T12:30:00Z');
+  const at = (m) => new Date(now - m * 60e3).toISOString();
+  const ask = (m) => ({ author: 'ruff', time: at(m), text: 'Which?', options: [{ key: 'a', label: 'A' }] });
+  const mine = (m) => ({ author: 'human', time: at(m), text: 'a: A', optionKey: 'a' });
+  const it = (state, messages) => ({ id: 'D-1', owner: 'ruff', state, createdAt: at(60), messages });
+  assert.equal(NO_REPLY_AFTER_MS, 10 * 60e3);
+  assert.equal(noReplyLabel(it('answered', [ask(30), mine(14)]), now), 'no reply from ruff for 14m');
+  assert.equal(noReplyLabel(it('open', [ask(30), mine(25)]), now), 'no reply from ruff for 25m', 'a plain reply counts too');
+  assert.equal(noReplyLabel(it('answered', [ask(30), mine(9)]), now), '', 'not before 10 minutes');
+  assert.equal(noReplyLabel(it('answered', [ask(30), mine(20), { author: 'system', time: at(5), text: 'delivered' }]), now),
+    'no reply from ruff for 20m', 'a system note is not a reply');
+  assert.equal(noReplyLabel(it('open', [ask(30), mine(20), { author: 'ruff', time: at(5), text: 'on it' }]), now), '', 'the agent spoke');
+  assert.equal(noReplyLabel(it('done', [ask(30), mine(20)]), now), '', 'done clears it');
+  assert.equal(noReplyLabel(it('done-unread', [ask(30), mine(20)]), now), '');
+  assert.equal(noReplyLabel(it('withdrawn', [ask(30), mine(20)]), now), '', 'withdrawn clears it');
+  assert.equal(noReplyLabel(it('open', [ask(30)]), now), '', 'still waiting on me');
+  assert.equal(noReplyLabel(it('answered', [ask(30), mine(125)]), now), 'no reply from ruff for 2h');
+});

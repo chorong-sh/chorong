@@ -5,7 +5,7 @@ import { icon, withIcon } from './icons.js';
 import * as api from './api.js';
 import { el, btn, keyHint } from './dom.js';
 import { renderText } from './text_view.js';
-import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay } from './inbox_model.js';
+import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel } from './inbox_model.js';
 import { renderUI, attachmentGallery } from './ui_view.js';
 import { lightboxItems, openLightbox } from './lightbox.js';
 import { inputSummary } from './ui_model.js';
@@ -287,6 +287,8 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     if (it.snoozedUntil && Date.parse(it.snoozedUntil) > Date.now()) {
       pills.push(pill('snoozed until ' + new Date(it.snoozedUntil).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }), 'warn'));
     }
+    const noReply = noReplyLabel(it, Date.now());
+    if (noReply) pills.push(pill(noReply, 'no-reply'));
     return el('header', { class: 'thread-head' },
       el('a', { class: 'back', href: '#/inbox', 'aria-label': 'Back to inbox', text: '←' }),
       el('span', { class: 'cls cls-' + cls, text: classLabel(it), title: effectiveClass(it) }),

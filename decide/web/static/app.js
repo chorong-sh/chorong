@@ -375,8 +375,9 @@ document.addEventListener('keydown', (e) => {
   if (res.type === 'action') dispatchAction(res.action, e.target);
   else if (res.type === 'answer') threadView.answerOption(res.index);
 });
-// Status ages tick between events.
-setInterval(() => { if (route.name === 'status') render(); }, 30000);
+// Status ages tick between events, and so do list and thread ages, such as
+// the no-reply marker that appears 10 minutes after my answer.
+setInterval(() => { if (['status', 'inbox', 'folder', 'item'].includes(route.name)) render(); }, 30000);
 const clientId = crypto.randomUUID();
 const presence = () => {
   if (started) api.post('/presence', { clientId, active: document.visibilityState === 'visible' }).catch(() => {});
