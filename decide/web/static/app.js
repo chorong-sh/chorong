@@ -223,7 +223,10 @@ function render() {
   app.dataset.view = route.name === 'inbox' || route.name === 'folder' ? 'list' : 'detail';
   if (inboxView.agent()) app.dataset.mode = 'feed'; else delete app.dataset.mode;
   $('title').textContent = TITLES[route.name];
-  $('fresh').textContent = freshness(conn, state.syncedAt);
+  const fresh = $('fresh');
+  fresh.textContent = freshness(conn, state.syncedAt);
+  fresh.title = fresh.textContent;
+  fresh.dataset.conn = conn;
   const bus = state.busHealth;
   const bad = busDown(bus);
   $('banner').hidden = !bad;

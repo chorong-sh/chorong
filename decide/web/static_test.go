@@ -705,3 +705,27 @@ func TestPhoneSettingsRowsScrollAndTouchDropsHints(t *testing.T) {
 		}
 	}
 }
+
+// A phone's top bar has no room for the word "connected" next to the
+// thread title, so a connected stream shows as a green dot; the word stays
+// for screen readers and on hover, and any other state keeps its full text.
+func TestPhoneShowsConnectedAsADot(t *testing.T) {
+	h := tokenHandler(t)
+	for path, wants := range map[string][]string{
+		"/static/app.js": {
+			"fresh.dataset.conn = conn;",
+			"fresh.title = fresh.textContent;",
+		},
+		"/static/styles.css": {
+			`  .fresh[data-conn="connected"] { font-size: 0; }`,
+			`  .fresh[data-conn="connected"]::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--c-T); }`,
+		},
+	} {
+		body := do(h, req{method: "GET", path: path}).Body.String()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s is missing %q", path, want)
+			}
+		}
+	}
+}
