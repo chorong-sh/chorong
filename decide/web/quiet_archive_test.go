@@ -217,3 +217,29 @@ func TestQuietArchiveOffHidesNothing(t *testing.T) {
 		t.Errorf("resync quietArchiveMinutes = %v, want -1", f.data["quietArchiveMinutes"])
 	}
 }
+
+// An answer the agent never picked up that was hidden before that rule
+// comes back while it is under a day old; older ones stay hidden.
+func TestQuietArchivePassUnhidesARecentStuckAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		since time.Duration
+		back  bool
+	}{{5 * time.Hour, true}, {30 * time.Hour, false}} {
+		a := newAPI(t)
+		led := a.open()
+		it := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+		ans, err := led.Answer(it.ID, "a", decide.ViaUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := led.QuietArchive(it.ID, ans.LastMessageAt()); err != nil {
+			t.Fatal(err)
+		}
+		a.server.QuietArchive = func() (time.Duration, error) { return 10 * time.Minute, nil }
+		a.server.Clock = func() time.Time { return testNow().Add(tc.since) }
+		a.server.quietArchivePass()
+		if got := a.get(it); got.QuietArchived() == tc.back {
+			t.Errorf("%v after my answer: hidden %v, want hidden %v", tc.since, got.QuietArchived(), !tc.back)
+		}
+	}
+}

@@ -46,7 +46,7 @@ func (s *Server) quietArchivePass() {
 		s.report(fmt.Errorf("quiet archive: %w", err))
 		return
 	}
-	archived := s.unhideWaitingQuestions(items)
+	archived := s.showHiddenAgain(items)
 	if quiet <= 0 {
 		if archived {
 			s.Watcher().Signal()
@@ -75,15 +75,16 @@ func (s *Server) quietArchivePass() {
 	}
 }
 
-// unhideWaitingQuestions shows again every hidden question still waiting
-// for my answer, even with the setting off: such a thread was hidden
-// before the quiet archive learned to leave it alone. It reports whether
-// it changed any.
-func (s *Server) unhideWaitingQuestions(items []decide.Item) bool {
+// showHiddenAgain shows again every hidden thread decide.ShowAgain picks
+// (a question waiting for my answer, or a recent answer its agent never
+// picked up), even with the setting off: such a thread was hidden before
+// the quiet archive learned to leave it alone. It reports whether it
+// changed any.
+func (s *Server) showHiddenAgain(items []decide.Item) bool {
 	changed := false
 	for i := range items {
 		it := &items[i]
-		if !decide.WaitingButHidden(it) {
+		if !decide.ShowAgain(it, s.now()) {
 			continue
 		}
 		if _, err := s.Backend.QuietUnhide(it.ID); err != nil {
@@ -92,7 +93,7 @@ func (s *Server) unhideWaitingQuestions(items []decide.Item) bool {
 		}
 		changed = true
 		if s.Logf != nil {
-			s.Logf("quiet archive showed %s again: it waits for my answer", it.ID)
+			s.Logf("quiet archive showed %s again: it waits on me or its agent", it.ID)
 		}
 	}
 	return changed

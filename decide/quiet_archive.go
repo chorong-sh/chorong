@@ -43,11 +43,12 @@ func (c Config) AutoArchiveQuiet() time.Duration {
 // I have read it, no message came in the last quiet, and it is not
 // already hidden, snoozed or withdrawn. Answered and done threads count,
 // so they leave the inbox the same way. A question still waiting for my
-// answer is never hidden, nor is an answered or open thread whose last
-// word is mine: its agent never picked my answer up, and decide web marks
-// it so I can see the session is stuck.
+// answer is never hidden, nor, for StuckAnswerGuard, is an answered or
+// open thread whose last word is mine: its agent never picked my answer
+// up, and decide web marks it so I can see the session is stuck. After
+// that a closing "thanks" may leave like any read thread.
 func QuietArchivable(it *Item, quiet time.Duration, now time.Time) bool {
-	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) || awaitingAgent(it) {
+	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) || awaitingAgent(it, now) {
 		return false
 	}
 	return !hasUnread(it) && now.Sub(it.LastMessageAt()) >= quiet
@@ -85,16 +86,16 @@ func (l *Ledger) QuietArchive(id string, seen time.Time) (Item, error) {
 	return updated, nil
 }
 
-// WaitingButHidden reports whether it is hidden though it is a question
-// still waiting for my answer, which the quiet archive never hides. Such
-// a thread was hidden before that rule existed.
-func WaitingButHidden(it *Item) bool {
-	return it.QuietArchived() && openQuestion(it)
+// ShowAgain reports whether it is hidden though the quiet archive would
+// not hide it now: a question still waiting for my answer, or an answer
+// the agent has not picked up within StuckAnswerGuard. Such a thread was
+// hidden before those rules existed.
+func ShowAgain(it *Item, now time.Time) bool {
+	return it.QuietArchived() && (openQuestion(it) || awaitingAgent(it, now))
 }
 
-// QuietUnhide clears archivedAt when id is still a question waiting for
-// my answer, so it shows in the inbox again. Otherwise it changes
-// nothing.
+// QuietUnhide clears archivedAt when ShowAgain still holds for id, so it
+// shows in the inbox again. Otherwise it changes nothing.
 func (l *Ledger) QuietUnhide(id string) (Item, error) {
 	var updated Item
 	err := l.locked(true, func(st *store) error {
@@ -102,7 +103,7 @@ func (l *Ledger) QuietUnhide(id string) (Item, error) {
 		if err != nil {
 			return err
 		}
-		if WaitingButHidden(it) {
+		if ShowAgain(it, l.clock()) {
 			it.ArchivedAt = nil
 		}
 		updated = *it
@@ -114,15 +115,20 @@ func (l *Ledger) QuietUnhide(id string) (Item, error) {
 	return updated, nil
 }
 
-// awaitingAgent reports whether it is answered or open and its newest
-// message other than a system note is mine.
-func awaitingAgent(it *Item) bool {
+// StuckAnswerGuard is how long after my last message an answer the agent
+// has not picked up stays out of the quiet archive.
+const StuckAnswerGuard = 24 * time.Hour
+
+// awaitingAgent reports whether it is answered or open, its newest
+// message other than a system note is mine, and that was less than
+// StuckAnswerGuard before now.
+func awaitingAgent(it *Item, now time.Time) bool {
 	if it.State != StateAnswered && it.State != StateOpen {
 		return false
 	}
 	for i := len(it.Messages) - 1; i >= 0; i-- {
-		if it.Messages[i].Author != "system" {
-			return it.Messages[i].Author == Human
+		if m := it.Messages[i]; m.Author != "system" {
+			return m.Author == Human && now.Sub(m.Time) < StuckAnswerGuard
 		}
 	}
 	return false
