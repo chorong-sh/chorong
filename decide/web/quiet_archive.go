@@ -41,16 +41,19 @@ func (s *Server) quietArchivePass() {
 		s.report(fmt.Errorf("quiet archive: %w", err))
 		return
 	}
-	if quiet <= 0 {
-		return
-	}
 	items, err := s.Backend.List()
 	if err != nil {
 		s.report(fmt.Errorf("quiet archive: %w", err))
 		return
 	}
+	archived := s.unhideWaitingQuestions(items)
+	if quiet <= 0 {
+		if archived {
+			s.Watcher().Signal()
+		}
+		return
+	}
 	now := s.now()
-	archived := false
 	for i := range items {
 		it := &items[i]
 		if !decide.QuietArchivable(it, quiet, now) {
@@ -70,6 +73,29 @@ func (s *Server) quietArchivePass() {
 	if archived {
 		s.Watcher().Signal()
 	}
+}
+
+// unhideWaitingQuestions shows again every hidden question still waiting
+// for my answer, even with the setting off: such a thread was hidden
+// before the quiet archive learned to leave it alone. It reports whether
+// it changed any.
+func (s *Server) unhideWaitingQuestions(items []decide.Item) bool {
+	changed := false
+	for i := range items {
+		it := &items[i]
+		if !decide.WaitingButHidden(it) {
+			continue
+		}
+		if _, err := s.Backend.QuietUnhide(it.ID); err != nil {
+			s.report(fmt.Errorf("quiet archive unhide %s: %w", it.ID, err))
+			continue
+		}
+		changed = true
+		if s.Logf != nil {
+			s.Logf("quiet archive showed %s again: it waits for my answer", it.ID)
+		}
+	}
+	return changed
 }
 
 type settingsBody struct {

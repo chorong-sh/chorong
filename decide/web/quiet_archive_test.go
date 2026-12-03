@@ -152,3 +152,28 @@ func TestResyncCarriesTheQuietArchiveMinutes(t *testing.T) {
 		t.Fatalf("resync quietArchiveMinutes = %v", f.data["quietArchiveMinutes"])
 	}
 }
+
+// A question still waiting for my answer that was hidden before that
+// rule existed comes back on the next pass, without waiting for a new
+// message. Other hidden threads stay hidden.
+func TestQuietArchivePassUnhidesAWaitingQuestion(t *testing.T) {
+	for _, quiet := range []time.Duration{10 * time.Minute, 0} {
+		a := newAPI(t)
+		led := a.open()
+		waiting := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+		note := a.create(&decide.Item{Class: decide.ClassNote, Question: "Deployed."})
+		for _, it := range []decide.Item{waiting, note} {
+			if _, err := led.QuietArchive(it.ID, it.LastMessageAt()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.server.QuietArchive = func() (time.Duration, error) { return quiet, nil }
+		a.server.quietArchivePass()
+		if got := a.get(waiting); got.QuietArchived() || got.ArchivedAt != nil {
+			t.Errorf("quiet %v: a hidden question waiting for my answer stays hidden (archivedAt %v)", quiet, got.ArchivedAt)
+		}
+		if got := a.get(note); !got.QuietArchived() {
+			t.Errorf("quiet %v: a hidden note came back", quiet)
+		}
+	}
+}

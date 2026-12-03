@@ -76,3 +76,32 @@ func (l *Ledger) QuietArchive(id string, seen time.Time) (Item, error) {
 	}
 	return updated, nil
 }
+
+// WaitingButHidden reports whether it is hidden though it is a question
+// still waiting for my answer, which the quiet archive never hides. Such
+// a thread was hidden before that rule existed.
+func WaitingButHidden(it *Item) bool {
+	return it.QuietArchived() && openQuestion(it)
+}
+
+// QuietUnhide clears archivedAt when id is still a question waiting for
+// my answer, so it shows in the inbox again. Otherwise it changes
+// nothing.
+func (l *Ledger) QuietUnhide(id string) (Item, error) {
+	var updated Item
+	err := l.locked(true, func(st *store) error {
+		it, err := findItem(st, id)
+		if err != nil {
+			return err
+		}
+		if WaitingButHidden(it) {
+			it.ArchivedAt = nil
+		}
+		updated = *it
+		return nil
+	})
+	if err != nil {
+		return Item{}, err
+	}
+	return updated, nil
+}
