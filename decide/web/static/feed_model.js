@@ -36,3 +36,13 @@ const CONTROLS = 'a, button, input, textarea, select, summary, label';
 export function bubbleClickOpens(target, selectedText) {
   return !selectedText && !target?.closest?.(CONTROLS);
 }
+
+// feedFollows says whether a feed render scrolls to its newest post: when
+// the channel opens, and when posts arrive while I read the end or after I
+// sent from the box. Reading further up keeps my place.
+export const feedFollows = ({ opened, wasAtEnd, added, sentByMe = false }) =>
+  opened || (added > 0 && (wasAtEnd || sentByMe));
+
+// endMargin is how far above the scroll end the newest post must stop so the
+// sticky message box (and, on a phone, the tab bar under it) never covers it.
+export const endMargin = ({ hidden, height, bottom }) => (hidden ? 0 : height + bottom);

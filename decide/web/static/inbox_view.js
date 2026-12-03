@@ -11,7 +11,7 @@ import {
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
-import { feedPosts } from './feed_model.js';
+import { feedPosts, feedFollows, endMargin } from './feed_model.js';
 import { renderFeed, fyiGroup } from './feed_view.js';
 import { openSnoozeSheet } from './snooze_sheet.js';
 import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
@@ -37,7 +37,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   const chipBar = el('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by class' });
   const agentBar = el('div', { class: 'chips' });
   const body = el('div', { class: 'rows' });
-  const composer = createFeedComposer();
+  const composer = createFeedComposer({ onShown: () => { if (feedPinned) scrollFeedEnd(); } });
   root.replaceChildren(folderBar, el('div', { class: 'search-row' }, search), chipBar, agentBar, body, composer.root);
 
   const chip = (label, onClick, text = label) => {
@@ -60,7 +60,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
 
   // A channel whose name is a compose recipient gets a message box under its
   // feed; Enter sends a new thread to it through the Compose send path.
-  function createFeedComposer() {
+  function createFeedComposer({ onShown }) {
     const ta = el('textarea', { class: 'reply-text', rows: '1', 'aria-label': 'Message' });
     const send = el('button', { type: 'submit', class: 'primary' }, 'Send');
     const error = el('p', { class: 'error', role: 'alert', hidden: true });
@@ -70,6 +70,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const c = { agent: '', rec: null, ready: false, sending: false, wantFocus: false };
     form.addEventListener('submit', (e) => { e.preventDefault(); sendNow(); });
     const draw = () => {
+      const wasHidden = box.hidden;
       box.hidden = !c.agent || !c.ready;
       form.hidden = !c.rec;
       none.hidden = !!c.rec;
@@ -78,6 +79,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       ta.setAttribute('aria-label', `Message ${c.agent}`);
       send.disabled = c.sending;
       if (c.rec && c.wantFocus) { c.wantFocus = false; ta.focus?.(); }
+      if (wasHidden && !box.hidden) onShown();
     };
     function show(agent) {
       if (agent === c.agent) { draw(); return; }
@@ -97,6 +99,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
         const res = await api.post('/send', sendBody(c.rec, text));
         ta.value = '';
         error.hidden = true;
+        feedSentByMe = true;
         toast(res?.notifyError ? `Sent, but notifying failed: ${res.notifyError}` : `Sent to ${c.rec.name}`);
       } catch (e) {
         error.textContent = e?.data?.error ? `Not sent: ${e.data.error}` : 'Could not send. Try again.';
@@ -251,6 +254,26 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   }
 
   let feedAgent = '';
+  let feedCount = 0;
+  let feedPinned = false;
+  let feedSentByMe = false;
+  // The feed's newest post, the last item of its list.
+  const lastPost = () => { const ol = body.lastElementChild; return ol?.tagName === 'OL' ? ol.lastElementChild : null; };
+  // feedAtEnd: the newest post is in view above the message box.
+  function feedAtEnd() {
+    const p = lastPost();
+    if (!p?.getBoundingClientRect) return false;
+    const limit = composer.root.hidden ? globalThis.innerHeight : composer.root.getBoundingClientRect().top;
+    return p.getBoundingClientRect().bottom <= limit + 8;
+  }
+  function scrollFeedEnd() {
+    const p = lastPost();
+    if (!p?.scrollIntoView) return;
+    const box = composer.root;
+    const bottom = parseFloat(globalThis.getComputedStyle?.(box)?.bottom) || 0;
+    p.style.scrollMarginBottom = endMargin({ hidden: box.hidden, height: box.offsetHeight ?? 0, bottom }) + 'px';
+    p.scrollIntoView({ block: 'end' });
+  }
   async function answerFromFeed(it, key) {
     try {
       const res = await api.answer(it.id, answerPlan(it, key).body);
@@ -291,17 +314,23 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     // A picked channel reads as a chat feed instead of grouped rows.
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
       const posts = feedPosts(state.items, filter.agent, folder, Date.now(), keepsSettled(state));
+      const opened = feedAgent !== filter.agent;
+      const wasAtEnd = !opened && feedAtEnd();
       body.replaceChildren(posts.length
         ? renderFeed(posts, { onAnswer: answerFromFeed, menu: (it) => rowMenu(it, 'post-menu-'), current: route.name === 'item' ? route.arg : '' })
         : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
-      if (feedAgent !== filter.agent) {
-        feedAgent = filter.agent;
-        body.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'end' });
-      }
+      const added = opened ? 0 : posts.length - feedCount;
+      feedAgent = filter.agent;
+      feedCount = posts.length;
+      const follow = feedFollows({ opened, wasAtEnd, added, sentByMe: feedSentByMe });
+      if (added > 0) feedSentByMe = false;
+      feedPinned = follow || wasAtEnd;
+      if (follow) scrollFeedEnd();
       composer.show(filter.agent);
       return;
     }
     feedAgent = '';
+    feedPinned = false;
     composer.show('');
 
     const sections = [];
