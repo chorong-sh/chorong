@@ -156,6 +156,8 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .msg.mine .who { color: var(--accent); }
 .msg-head { display: flex; gap: .5rem; align-items: baseline; font-size: .85rem; color: var(--muted); }
 .msg-head .who { font-weight: 600; color: var(--text); }
+.answer-line { margin: .25rem 0; }
+.answer-line .key { font-size: .75em; padding: 0 .35em; border: 1px solid currentColor; border-radius: 5px; opacity: .8; }
 .msg-head .mark { margin-left: auto; }
 .msg-head .mark.bad, .notice { color: var(--danger); }
 .text .para { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }

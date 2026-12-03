@@ -9,7 +9,7 @@ import { renderUI } from './ui_view.js';
 import {
   openAtIndex, newDividerLabel, deliveryMark, approvalCardFor, canSendAndArchive, hasOtherWorker,
   routeWarning, replyOnBus, answerPlan, replyPlan, messagesOf, threadText, hhmm, isOpenQuestion,
-  closedCard, nearBottom, scrollAfterUpdate,
+  closedCard, nearBottom, scrollAfterUpdate, answerLine,
 } from './thread_model.js';
 import { createDraftSync } from './draft_sync.js';
 import { loadLocalDraft, saveLocalDraft, busDown } from './store.js';
@@ -285,10 +285,12 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       ...(mark ? [el('span', { class: 'mark' + (mark.startsWith('failed') ? ' bad' : ''), text: mark })] : []),
       ...msgActions);
     const li = el('li', { class: 'msg' + (m.author === 'human' ? ' mine' : '') }, head);
-    if (m.optionKey) li.append(el('p', { class: 'muted', text: `answered: ${m.optionKey}${m.optionLabel ? ' ' + m.optionLabel : ''}` }));
+    const ans = answerLine(m);
+    if (ans) li.append(el('p', { class: 'answer-line' }, el('kbd', { class: 'key mono', text: ans.key }), ...(ans.label ? [' ', ans.label] : [])));
     const rich = m.ui ? renderUI(m.ui) : null;
+    const text = ans ? ans.rest : m.text;
     if (rich) li.append(rich);
-    else if (m.text) li.append(renderText(m.text));
+    else if (text) li.append(renderText(text));
     if (m.verbatim) li.append(verbatimCard(m.verbatim));
     return li;
   }
