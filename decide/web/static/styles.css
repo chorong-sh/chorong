@@ -101,7 +101,15 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 @keyframes edge-fade { from { --fade-start: 0px; --fade-end: 2rem; } 8%, 92% { --fade-start: 2rem; --fade-end: 2rem; } to { --fade-start: 2rem; --fade-end: 0px; } }
 @supports (animation-timeline: scroll()) {
   .chips, .folders { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); }
+  @media (max-width: 639px) { .seg { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); } }
 }
+/* A phone keeps each Settings choice on one row that scrolls sideways;
+   a touch-only device has no keyboard to show shortcut hints for. */
+@media (max-width: 639px) {
+  .seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .seg > button { flex: none; padding-inline: .6rem; }
+}
+@media (hover: none) and (pointer: coarse) { .check-row:has(#key-hints) { display: none; } }
 .chips:empty { display: none; }
 .chip { flex: none; min-width: 44px; border-radius: 999px; padding: 0 .9rem; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }

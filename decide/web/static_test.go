@@ -689,3 +689,19 @@ func TestClassChipsFadeWhereMoreScroll(t *testing.T) {
 		}
 	}
 }
+
+// On a phone each Settings choice row stays one row that scrolls sideways
+// with the chip fade, and a touch-only device drops the shortcut hints
+// switch, since it has no keyboard to show hints for.
+func TestPhoneSettingsRowsScrollAndTouchDropsHints(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		"@media (max-width: 639px) {\n  .seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }\n  .seg > button { flex: none; padding-inline: .6rem; }\n}",
+		"  @media (max-width: 639px) { .seg { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); } }",
+		`@media (hover: none) and (pointer: coarse) { .check-row:has(#key-hints) { display: none; } }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
