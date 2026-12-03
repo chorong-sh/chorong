@@ -121,3 +121,10 @@ test('resync keeps the quiet archive minutes, so the inbox knows whether to keep
   assert.equal(applyResync(s1, { seq: 2, items: [] }).quietArchiveMinutes, 10, 'kept when the event has none');
   assert.equal(emptyState().quietArchiveMinutes, 0);
 });
+
+test('storedSize keeps one of the Size choices and drops anything else', async () => {
+  const { SIZES, storedSize } = await import('./store.js');
+  assert.deepEqual(SIZES, ['80%', '90%', '100%', '110%', '120%']);
+  for (const v of SIZES) assert.equal(storedSize(v), v);
+  for (const v of [null, '', '75%', '100', 'big']) assert.equal(storedSize(v), null);
+});

@@ -81,6 +81,10 @@ export const storedSkin = (v) => (v === 'glass' ? 'air' : SKINS.includes(v) ? v 
 
 export const busDown = (h) => !!h && (h.daemon === 'down' || h.transport === 'down');
 
+// Size scales the whole page through the root font size, per browser.
+export const SIZES = ['80%', '90%', '100%', '110%', '120%'];
+export const storedSize = (v) => (SIZES.includes(v) ? v : null);
+
 const pad = (n) => String(n).padStart(2, '0');
 
 // freshness is the top-bar indicator text.
