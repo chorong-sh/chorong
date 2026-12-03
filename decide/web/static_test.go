@@ -673,15 +673,16 @@ func TestAirRowsShowTheDecisionBadge(t *testing.T) {
 	}
 }
 
-// The class chips stay on one row that scrolls sideways, with a fade on the
-// edge that has more chips: a bare sideways scroll had no affordance, so
-// the last chips looked missing.
+// The class chips and the folder tabs stay on one row that scrolls
+// sideways, with a fade on the edge that has more: a bare sideways scroll
+// had no affordance, so the last chips or tabs looked missing.
 func TestClassChipsFadeWhereMoreScroll(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
 		`.chips { display: flex; gap: .5rem; overflow-x: auto;`,
 		`@keyframes edge-fade { from { --fade-start: 0px; --fade-end: 2rem; }`,
-		`  .chips { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); }`,
+		`.folders { display: flex; gap: .25rem; overflow-x: auto; padding: .25rem 0; scrollbar-width: none; }`,
+		`  .chips, .folders { mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); animation: edge-fade linear both; animation-timeline: scroll(self inline); }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
