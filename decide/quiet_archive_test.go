@@ -30,6 +30,8 @@ func TestQuietArchivable(t *testing.T) {
 		{"my answer is the last word but over a day old", Item{State: StateAnswered, Messages: []Message{ask(1600), mine(1500)}}, tenMin, true},
 		{"my reply is the last word on an open thread", Item{State: StateOpen, ReadAt: read(25), Messages: []Message{ask(40), mine(30)}}, tenMin, false},
 		{"the agent reported back after my answer", Item{State: StateOpen, ReadAt: read(15), Messages: []Message{ask(40), mine(30), {Author: "ada", Time: ago(20), Text: "PR opened"}}}, tenMin, true},
+		{"an answered question the agent reopened with a reply", Item{Kind: KindRelay, State: StateOpen, FreeText: true, Answer: &Answer{Key: "a", AnsweredAt: read(30)}, ReadAt: read(15), Messages: []Message{ask(40), mine(30), {Author: "ada", Time: ago(20), Text: "PR opened"}}}, tenMin, true},
+		{"a follow-up question after my answer stays", Item{Kind: KindRelay, State: StateOpen, FreeText: true, Options: []Option{{Key: "a"}}, Answer: &Answer{Key: "a", AnsweredAt: read(30)}, ReadAt: read(15), Messages: []Message{ask(40), mine(30), ask(20)}}, tenMin, false},
 		{"done with my reply as the last word", Item{State: StateDone, ReadAt: read(15), Messages: []Message{ask(40), mine(20)}}, tenMin, true},
 		{"read but still within the quiet time", Item{State: StateOpen, ReadAt: read(1), Messages: []Message{ask(5)}}, tenMin, false},
 		{"unread", Item{State: StateOpen, Messages: []Message{ask(30)}}, tenMin, false},

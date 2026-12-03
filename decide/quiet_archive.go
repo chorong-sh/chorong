@@ -48,7 +48,7 @@ func (c Config) AutoArchiveQuiet() time.Duration {
 // up, and decide web marks it so I can see the session is stuck. After
 // that a closing "thanks" may leave like any read thread.
 func QuietArchivable(it *Item, quiet time.Duration, now time.Time) bool {
-	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) || awaitingAgent(it, now) {
+	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || awaitsAnswer(it) || awaitingAgent(it, now) {
 		return false
 	}
 	return !hasUnread(it) && now.Sub(it.LastMessageAt()) >= quiet
@@ -91,7 +91,7 @@ func (l *Ledger) QuietArchive(id string, seen time.Time) (Item, error) {
 // the agent has not picked up within StuckAnswerGuard. Such a thread was
 // hidden before those rules existed.
 func ShowAgain(it *Item, now time.Time) bool {
-	return it.QuietArchived() && (openQuestion(it) || awaitingAgent(it, now))
+	return it.QuietArchived() && (awaitsAnswer(it) || awaitingAgent(it, now))
 }
 
 // QuietUnhide clears archivedAt when ShowAgain still holds for id, so it
@@ -117,6 +117,25 @@ func (l *Ledger) QuietUnhide(id string) (Item, error) {
 
 // StuckAnswerGuard is how long after my last message an answer the agent
 // has not picked up stays out of the quiet archive.
+// awaitsAnswer reports whether it is a question I have not answered yet.
+// An agent's plain reply after my answer reopens the item but keeps
+// FreeText, so openQuestion alone would wait forever; a reply with new
+// options asks again and waits for a new answer.
+func awaitsAnswer(it *Item) bool {
+	if !openQuestion(it) {
+		return false
+	}
+	if it.Answer == nil || it.Answer.AnsweredAt == nil {
+		return true
+	}
+	for _, m := range it.Messages {
+		if len(m.Options) > 0 && m.Time.After(*it.Answer.AnsweredAt) {
+			return true
+		}
+	}
+	return false
+}
+
 const StuckAnswerGuard = 24 * time.Hour
 
 // awaitingAgent reports whether it is answered or open, its newest
