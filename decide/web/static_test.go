@@ -859,3 +859,35 @@ func TestSizeSettingScalesTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// Inside a thread the top bar names the thread, and below 900px it carries
+// the back arrow, so going back never needs a scroll to the thread head. On
+// a phone the tab bar steps aside while a thread is open and the reply box
+// sits at the bottom.
+func TestThreadTopBarNamesTheThreadAndKeepsBackInReach(t *testing.T) {
+	h := tokenHandler(t)
+	page := do(h, req{method: "GET", path: "/"}).Body.String()
+	if !strings.Contains(page, `<a id="back" class="icon-btn topbar-back" href="#/inbox" aria-label="Back">←</a>`) {
+		t.Error("index.html has no back arrow in the top bar")
+	}
+	app := do(h, req{method: "GET", path: "/static/app.js"}).Body.String()
+	for _, want := range []string{"subjectOf(", "app.toggleAttribute('data-thread', route.name === 'item')", "$('back').href = lastFolderHash"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js is missing %q", want)
+		}
+	}
+	css := do(h, req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`,
+		`.topbar-back, .thread-head .back { display: none; }`,
+		`.topbar { display: flex; align-items: center; gap: .75rem; min-width: 0;`,
+		`@media (max-width: 899px) { .app[data-thread] .topbar-back { display: grid; } }`,
+		`  .app[data-thread] .pane-toggle[data-pane="nav"] { display: none; }`,
+		`  .app[data-thread]:not([data-rail-open]) .nav { display: none; }`,
+		`  .app[data-thread] .reply { bottom: 0; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

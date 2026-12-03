@@ -43,8 +43,8 @@ a { color: var(--accent); }
 
 /* Mobile first: one column, bottom nav. */
 .app { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); }
-.topbar { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; padding-top: calc(.5rem + env(safe-area-inset-top, 0px)); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 2; }
-.topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; }
+.topbar { display: flex; align-items: center; gap: .75rem; min-width: 0; padding: .5rem 1rem; padding-top: calc(.5rem + env(safe-area-inset-top, 0px)); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fresh { color: var(--muted); font-size: .8rem; }
 /* The connection state is a colored dot beside its word. A phone shows a
    connected stream as the dot alone; the word stays for screen readers,
@@ -188,7 +188,10 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .thread-head .id { color: var(--muted); }
 .thread-head .owner { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .thread-head .back { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
-@media (min-width: 900px) { .thread-head .back { display: none; } }
+/* The top bar carries the back arrow, so it stays in reach while the
+   thread scrolls. */
+.topbar-back, .thread-head .back { display: none; }
+@media (max-width: 899px) { .app[data-thread] .topbar-back { display: grid; } }
 .menu-btn { font-size: 1.2rem; line-height: 1; }
 /* A ⋮ trigger is a fixed circle that a row's flex or grid can't stretch;
    :root lifts it over skins that pad every button. */
@@ -889,6 +892,10 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .app[data-kb] { padding-bottom: 0; }
   .app[data-kb]:not([data-rail-open]) .nav { display: none; }
   .app[data-kb] .reply { bottom: 0; }
+  .app[data-thread] .pane-toggle[data-pane="nav"] { display: none; }
+  .app[data-thread] { padding-bottom: 0; }
+  .app[data-thread]:not([data-rail-open]) .nav { display: none; }
+  .app[data-thread] .reply { bottom: 0; }
 }
 @media (pointer: coarse) { :root :is(input, textarea, select) { font-size: max(16px, 1em); } }
 @media (pointer: coarse) {

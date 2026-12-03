@@ -213,6 +213,9 @@ export function undelivered(it) {
 
 const oneLine = (s) => String(s ?? '').split(/\s+/).filter(Boolean).join(' ');
 
+// subjectOf is a thread's subject: its question on one line.
+export const subjectOf = (it) => oneLine(it?.question || it?.verbatim || '');
+
 // snippet is the row's second line: the delivery notice, else the first
 // line of the question or latest message, prefixed when undelivered.
 export function snippet(it) {

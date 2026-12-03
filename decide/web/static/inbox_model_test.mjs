@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   badgeOf, effectiveClass, hasUnread, unreadCount, sortItems, inboxEntries, selectFolder,
   matchesQuery, filterEntries, snippet, undelivered, draftMark, lastStamp, relativeAge,
-  deadlineLabel, inboxView, waitingCount,
+  deadlineLabel, inboxView, waitingCount, subjectOf,
 } from './inbox_model.js';
 
 const T = (m) => new Date(Date.UTC(2026, 0, 1, 0, m)).toISOString();
@@ -378,4 +378,12 @@ test('keepsSettled: answered and done threads stay in the inbox unless the setti
   assert.equal(keepsSettled({ quietArchiveMinutes: 10 }), true, 'a wait: they stay until quiet');
   assert.equal(keepsSettled({ quietArchiveMinutes: 0 }), false, 'Immediately: they leave at once');
   assert.equal(keepsSettled({}), false, 'unknown is the default, Immediately');
+});
+
+test('subjectOf is the question on one line, never the latest reply', () => {
+  const it = item('D-1', { question: 'Ship it?\n\n- canary green', messages: [{ author: 'agent-a', text: 'done' }] });
+  assert.equal(subjectOf(it), 'Ship it? - canary green');
+  assert.equal(subjectOf(item('N-2', { question: '', verbatim: '  a  note ' })), 'a note');
+  assert.equal(subjectOf(item('X-3', { question: '' })), '');
+  assert.equal(subjectOf(null), '');
 });
