@@ -9,6 +9,7 @@ export const GROUPS = [
   ['requests', 'Requests & inbound'],
   ['notes', 'Notes'],
   ['fyi', 'FYI'],
+  ['settled', 'Answered & done'],
 ];
 
 export const FOLDERS = [
@@ -99,13 +100,17 @@ export function inboxEntries(items, classes = []) {
   const byGroup = new Map(GROUPS.map(([g]) => [g, []]));
   for (const it of sorted) {
     if (nested.has(it.id)) continue;
-    const e = { group: groupOf(effectiveClass(it)), item: it, approvals: [], approvalWaiting: false };
+    // An answered or done thread waits on no one, so it never counts as
+    // needing me; it sits last until the quiet archive hides it.
+    const settled = ['answered', 'done', 'done-unread'].includes(it.state);
+    const e = { group: settled ? 'settled' : groupOf(effectiveClass(it)), item: it, approvals: [], approvalWaiting: false };
     const c = cards.get(it.id);
     if (c) { e.group = 'approvals'; e.approvals = c; e.approvalWaiting = true; }
     else if (isFyi(it)) e.group = 'fyi';
     if (want.size > 0 && !want.has(effectiveClass(it)) && !(e.approvalWaiting && want.has('approval'))) continue;
     byGroup.get(e.group).push(e);
   }
+  byGroup.get('settled').sort((a, b) => ms(lastStamp(b.item)) - ms(lastStamp(a.item)));
   return GROUPS.flatMap(([g]) => byGroup.get(g));
 }
 

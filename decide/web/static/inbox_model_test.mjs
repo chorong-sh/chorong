@@ -44,8 +44,9 @@ test('nested open approval rolls under its parent', () => {
     item('A-004', { class: 'approval', parent: 'GONE', createdAt: T(5) }),
   ];
   const out = inboxEntries(items);
-  // A-003 is not open, so it is not nested; A-004's parent is absent.
-  assert.deepEqual(ids(out), ['A-004', 'A-003', 'D-001']);
+  // A-003 is not open, so it is not nested and, being answered, sits in
+  // the last group; A-004's parent is absent.
+  assert.deepEqual(ids(out), ['A-004', 'D-001', 'A-003']);
   const parent = out.find((e) => e.item.id === 'D-001');
   assert.equal(parent.group, 'approvals');
   assert.equal(parent.approvalWaiting, true);
@@ -349,4 +350,24 @@ test('with the quiet archive on, answered and done threads stay in the inbox unt
   done.archivedAt = t(20);
   assert.deepEqual(ids('inbox', true), ['D-003'], 'hidden once quiet');
   assert.deepEqual(ids('done', true), ['D-001', 'D-002'], 'Done is done or hidden');
+});
+
+test('answered and done threads sit in their own last group, newest first, not under Needs you', () => {
+  const t = (m) => new Date(Date.UTC(2026, 11, 2, 12, m)).toISOString();
+  const items = [
+    { id: 'D-001', class: 'decision', state: 'open', createdAt: t(0), lastMessageAt: t(1) },
+    { id: 'D-002', class: 'decision', state: 'answered', createdAt: t(0), lastMessageAt: t(5) },
+    { id: 'A-003', class: 'approval', state: 'done', createdAt: t(0), lastMessageAt: t(9), readAt: t(9) },
+    { id: 'D-004', class: 'decision', state: 'done-unread', createdAt: t(0), lastMessageAt: t(7), unread: true },
+  ];
+  const v = inboxView(items, { keepSettled: true });
+  const groups = Object.fromEntries(v.groups.map((g) => [g.group, g.entries.map((e) => e.item.id)]));
+  assert.deepEqual(groups['needs-you'], ['D-001']);
+  assert.equal(groups.approvals, undefined);
+  assert.deepEqual(groups.settled, ['A-003', 'D-004', 'D-002'], 'newest first');
+  assert.equal(v.groups.at(-1).group, 'settled');
+  assert.equal(v.groups.at(-1).label, 'Answered & done');
+  items[1].archivedAt = t(20);
+  const after = inboxView(items, { keepSettled: true });
+  assert.deepEqual(after.groups.at(-1).entries.map((e) => e.item.id), ['A-003', 'D-004'], 'leaves the group when hidden');
 });
