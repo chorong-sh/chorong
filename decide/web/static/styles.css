@@ -549,7 +549,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
   border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow);
   -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
 }
-[data-skin="air"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="air"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-skin="air"] .side-menu { border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--pane-shadow);
   -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); }
 [data-skin="air"] .channel, [data-skin="air"] .section-toggle, [data-skin="air"] .side-more,
@@ -647,7 +647,7 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 }
 [data-skin="air"] .thread-head { border-bottom: 0; }
 [data-skin="air"] .thread-head .owner, [data-skin="air"] .thread-head .id, [data-skin="air"] .msg-head { font-size: .75rem; }
-[data-skin="air"] .thread-head .act, [data-skin="air"] .thread-head .menu-btn {
+[data-skin="air"] .thread-head > .act, [data-skin="air"] .thread-head > .menu-btn {
   border-radius: 999px; border-color: var(--glass-edge); background: var(--glass); box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
 }
 [data-skin="air"] .thread-head .cls-D, [data-skin="air"] .post-head .cls-D { display: none; }

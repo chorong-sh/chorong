@@ -380,3 +380,15 @@ func TestAirPhoneTabBarAndRowsHaveNoBlocksOrGaps(t *testing.T) {
 		}
 	}
 }
+
+// A menu inside the thread header draws flat items, not header pills.
+func TestAirHeaderPillsSkipMenuItems(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	if !strings.Contains(css, `[data-skin="air"] .thread-head > .act, [data-skin="air"] .thread-head > .menu-btn {`) {
+		t.Error("Air header pill rule must match only the header's own buttons")
+	}
+	// Each item blurring the page on its own drew a gray box per item.
+	if !strings.Contains(css, `[data-skin="air"] .row-menu .act { border-color: transparent; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }`) {
+		t.Error("Air menu items must not blur what is behind them")
+	}
+}
