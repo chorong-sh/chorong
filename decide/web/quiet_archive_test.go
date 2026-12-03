@@ -125,6 +125,17 @@ func TestQuietArchivePassHidesAnsweredAndDoneThreads(t *testing.T) {
 	if _, err := led.Answer(ans.ID, "a", decide.ViaUI); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := led.Reply(ans.ID, ans.Owner, "PR opened.", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.MarkRead(ans.ID); err != nil {
+		t.Fatal(err)
+	}
+	// stuck is answered, and its agent never picked the answer up.
+	stuck := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
+	if _, err := led.Answer(stuck.ID, "a", decide.ViaUI); err != nil {
+		t.Fatal(err)
+	}
 	done := a.create(&decide.Item{Question: "Ship it?", Options: []decide.Option{{Key: "y", Label: "Yes"}}})
 	if _, err := led.MarkRead(done.ID); err != nil {
 		t.Fatal(err)
@@ -146,6 +157,9 @@ func TestQuietArchivePassHidesAnsweredAndDoneThreads(t *testing.T) {
 		if got := a.get(it); !got.QuietArchived() {
 			t.Errorf("%s (%s) not hidden after 15 quiet minutes", it.ID, got.State)
 		}
+	}
+	if got := a.get(stuck); got.QuietArchived() {
+		t.Errorf("an answer the agent never picked up was hidden (%s)", got.State)
 	}
 }
 

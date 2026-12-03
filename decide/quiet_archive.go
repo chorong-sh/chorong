@@ -43,9 +43,11 @@ func (c Config) AutoArchiveQuiet() time.Duration {
 // I have read it, no message came in the last quiet, and it is not
 // already hidden, snoozed or withdrawn. Answered and done threads count,
 // so they leave the inbox the same way. A question still waiting for my
-// answer is never hidden.
+// answer is never hidden, nor is an answered or open thread whose last
+// word is mine: its agent never picked my answer up, and decide web marks
+// it so I can see the session is stuck.
 func QuietArchivable(it *Item, quiet time.Duration, now time.Time) bool {
-	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) {
+	if quiet <= 0 || it.State == StateWithdrawn || it.Snoozed() || it.QuietArchived() || openQuestion(it) || awaitingAgent(it) {
 		return false
 	}
 	return !hasUnread(it) && now.Sub(it.LastMessageAt()) >= quiet
@@ -110,4 +112,18 @@ func (l *Ledger) QuietUnhide(id string) (Item, error) {
 		return Item{}, err
 	}
 	return updated, nil
+}
+
+// awaitingAgent reports whether it is answered or open and its newest
+// message other than a system note is mine.
+func awaitingAgent(it *Item) bool {
+	if it.State != StateAnswered && it.State != StateOpen {
+		return false
+	}
+	for i := len(it.Messages) - 1; i >= 0; i-- {
+		if it.Messages[i].Author != "system" {
+			return it.Messages[i].Author == Human
+		}
+	}
+	return false
 }
