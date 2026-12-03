@@ -43,10 +43,10 @@ func newTwoTUIClients(t *testing.T) (*hub, *Client, *Client, *tui.Model, *tui.Mo
 func TestTwoClientTUI_ReplyDraftSyncsAndShowsMark(t *testing.T) {
 	h, cA, cB, mA, mB := newTwoTUIClients(t)
 	h.create(t, &decide.Item{
-		Question: "sync draft across clients?",
+		Question: "sync replies across clients?",
 		Owner:    "ada",
 		FreeText: true,
-		Messages: []decide.Message{{Author: "ada", Text: "sync draft across clients?"}},
+		Messages: []decide.Message{{Author: "ada", Text: "sync replies across clients?"}},
 	})
 
 	eventually(t, func() bool {
@@ -54,6 +54,11 @@ func TestTwoClientTUI_ReplyDraftSyncsAndShowsMark(t *testing.T) {
 			strings.Contains(mA.View(), "D-001") &&
 			strings.Contains(mB.View(), "D-001")
 	}, "clients did not sync initial item")
+	// The draft mark below is matched as text, so nothing else on B's
+	// screen may say "draft" before A writes one.
+	if v := mB.View(); strings.Contains(v, "draft") {
+		t.Fatalf("client B list says draft before any draft exists:\n%s", v)
+	}
 
 	// Client A opens the item, types a reply draft, and leaves to flush it.
 	pressTUI(t, mA, "o0hello from A\x1bu")
