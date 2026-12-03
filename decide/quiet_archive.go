@@ -6,12 +6,18 @@ import (
 	"time"
 )
 
+// QuietArchiveOff never hides a thread: answered and done threads stay in
+// decide web's inbox until I archive them. 0 is "immediately": nothing is
+// hidden either, but the inbox drops a thread the moment it is answered
+// or done, as before the quiet archive existed.
+const QuietArchiveOff = -1
+
 // AutoArchiveQuietChoices are the allowed ui.autoArchiveQuietMinutes
-// values; 0 is off.
-var AutoArchiveQuietChoices = []int{0, 5, 10, 30, 60}
+// values: Off, immediately, or a wait in minutes.
+var AutoArchiveQuietChoices = []int{QuietArchiveOff, 0, 5, 10, 30, 60}
 
 // DefaultAutoArchiveQuietMinutes applies when ui.autoArchiveQuietMinutes
-// is unset: off.
+// is unset: immediately.
 const DefaultAutoArchiveQuietMinutes = 0
 
 // CheckAutoArchiveQuietMinutes reports an error when minutes is set to a
@@ -23,8 +29,8 @@ func CheckAutoArchiveQuietMinutes(minutes *int) error {
 	return fmt.Errorf("ui.autoArchiveQuietMinutes is %d; want one of %v", *minutes, AutoArchiveQuietChoices)
 }
 
-// AutoArchiveQuiet is how long a thread that does not need me stays quiet
-// before it is archived; zero is off.
+// AutoArchiveQuiet is how long a read thread stays quiet before it is
+// hidden. Zero (immediately) and negative (Off) hide nothing.
 func (c Config) AutoArchiveQuiet() time.Duration {
 	m := DefaultAutoArchiveQuietMinutes
 	if c.UI.AutoArchiveQuietMinutes != nil {

@@ -371,3 +371,11 @@ test('answered and done threads sit in their own last group, newest first, not u
   const after = inboxView(items, { keepSettled: true });
   assert.deepEqual(after.groups.at(-1).entries.map((e) => e.item.id), ['A-003', 'D-004'], 'leaves the group when hidden');
 });
+
+test('keepsSettled: answered and done threads stay in the inbox unless the setting is Immediately', async () => {
+  const { keepsSettled } = await import('./inbox_model.js');
+  assert.equal(keepsSettled({ quietArchiveMinutes: -1 }), true, 'Off: they stay until archived by hand');
+  assert.equal(keepsSettled({ quietArchiveMinutes: 10 }), true, 'a wait: they stay until quiet');
+  assert.equal(keepsSettled({ quietArchiveMinutes: 0 }), false, 'Immediately: they leave at once');
+  assert.equal(keepsSettled({}), false, 'unknown is the default, Immediately');
+});

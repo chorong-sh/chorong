@@ -246,10 +246,10 @@ type InboxUI struct {
 	// OutboxStaleAfter is how long an outbox entry may wait before the
 	// inbox shows a status-line warning. Empty is five minutes.
 	OutboxStaleAfter string `json:"outboxStaleAfter,omitempty"`
-	// AutoArchiveQuietMinutes archives a thread that does not need me
-	// (QuietArchivable) once it has had no new message for this many
-	// minutes: one of AutoArchiveQuietChoices, 0 for off. Nil is
-	// DefaultAutoArchiveQuietMinutes. decide web runs it.
+	// AutoArchiveQuietMinutes hides a read thread (QuietArchivable) once
+	// it has had no new message for this many minutes: one of
+	// AutoArchiveQuietChoices, 0 for immediately, QuietArchiveOff for
+	// never. Nil is DefaultAutoArchiveQuietMinutes. decide web runs it.
 	AutoArchiveQuietMinutes *int `json:"autoArchiveQuietMinutes,omitempty"`
 	// ArchiveGrace is how long a new message holds inbox archive,
 	// such as "2s". Empty is 2 seconds.

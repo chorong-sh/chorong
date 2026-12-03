@@ -79,6 +79,11 @@ func TestSettingsReadAndStoreTheQuietArchiveMinutes(t *testing.T) {
 	if stored != 10 {
 		t.Errorf("stored %d, want 10", stored)
 	}
+	a.wantOK(a.do("PUT", "/api/v1/settings", `{"autoArchiveQuietMinutes":-1}`), 200)
+	if stored != -1 {
+		t.Errorf("stored %d, want -1 (Off)", stored)
+	}
+	a.wantOK(a.do("PUT", "/api/v1/settings", `{"autoArchiveQuietMinutes":10}`), 200)
 	a.wantErr(a.do("PUT", "/api/v1/settings", `{"autoArchiveQuietMinutes":15}`), 400)
 	a.wantErr(a.do("PUT", "/api/v1/settings", `{}`), 400)
 	if stored != 10 {
@@ -157,7 +162,7 @@ func TestResyncCarriesTheQuietArchiveMinutes(t *testing.T) {
 // rule existed comes back on the next pass, without waiting for a new
 // message. Other hidden threads stay hidden.
 func TestQuietArchivePassUnhidesAWaitingQuestion(t *testing.T) {
-	for _, quiet := range []time.Duration{10 * time.Minute, 0} {
+	for _, quiet := range []time.Duration{10 * time.Minute, 0, -time.Minute} {
 		a := newAPI(t)
 		led := a.open()
 		waiting := a.create(&decide.Item{Question: "Which?", Options: []decide.Option{{Key: "a", Label: "x"}, {Key: "b", Label: "y"}}})
@@ -175,5 +180,26 @@ func TestQuietArchivePassUnhidesAWaitingQuestion(t *testing.T) {
 		if got := a.get(note); !got.QuietArchived() {
 			t.Errorf("quiet %v: a hidden note came back", quiet)
 		}
+	}
+}
+
+// Off never hides a thread: the pass leaves even a read, long-quiet note
+// alone, and the page learns the mode as -1.
+func TestQuietArchiveOffHidesNothing(t *testing.T) {
+	a, srv := newSSE(t)
+	led := a.open()
+	n := a.create(&decide.Item{Class: decide.ClassNote, Question: "Deployed."})
+	if _, err := led.MarkRead(n.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.server.QuietArchive = func() (time.Duration, error) { return -time.Minute, nil }
+	a.server.Clock = func() time.Time { return testNow().Add(24 * time.Hour) }
+	a.server.quietArchivePass()
+	if got := a.get(n); got.QuietArchived() {
+		t.Error("Off hid a read note")
+	}
+	c := openSSE(t, srv, "/api/v1/events", nil)
+	if f := c.next(true); f.data["quietArchiveMinutes"] != float64(-1) {
+		t.Errorf("resync quietArchiveMinutes = %v, want -1", f.data["quietArchiveMinutes"])
 	}
 }

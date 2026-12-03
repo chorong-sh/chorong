@@ -174,6 +174,10 @@ export const unreadCount = (items) => items
 
 const snoozed = (it, now) => !!it.snoozedUntil && ms(it.snoozedUntil) > now;
 
+// keepsSettled says whether the inbox keeps answered and done threads:
+// yes for Off (-1) and for a wait, no for Immediately (0, the default).
+export const keepsSettled = (state) => (state.quietArchiveMinutes ?? 0) !== 0;
+
 // selectFolder is ledger Select and SelectSnoozed. Inbox also holds
 // done-unread items. Snoozed items show only in the Snoozed folder, any
 // state, soonest wake first. keepSettled is on while the quiet archive

@@ -8,6 +8,7 @@ import {
   OTHER, channelList, layoutSections, normalizeConfig, addSection, renameSection, removeSection,
   toggleCollapsed, moveChannel, reorderSection, initials, hue, hideChannel, unhideChannel, splitHidden, setPrefix, inlineOutcome,
 } from './sections_model.js';
+import { keepsSettled } from './inbox_model.js';
 
 const KEY = 'sections';
 function loadConfig() {
@@ -243,7 +244,7 @@ export function createSectionsView({ onOpen, current = () => '' }) {
   function render() {
     if (!state) return;
     if (drag) { stale = true; return; }
-    const { visible, hidden } = splitHidden(channelList(state.items, Date.now(), state.quietArchiveMinutes > 0), cfg);
+    const { visible, hidden } = splitHidden(channelList(state.items, Date.now(), keepsSettled(state)), cfg);
     laid = layoutSections(visible, cfg);
     root.replaceChildren(...laid.map(sectionBlock),
       newSectionControl(),

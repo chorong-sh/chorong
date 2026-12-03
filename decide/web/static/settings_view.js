@@ -18,9 +18,9 @@ const env = () => ({
 });
 
 // QUIET_CHOICES are the minutes a read thread stays quiet before the server
-// moves it out of the inbox; 0 is off.
-export const QUIET_CHOICES = [0, 5, 10, 30, 60];
-export const quietLabel = (m) => (m ? `${m} min` : 'Off');
+// moves it out of the inbox; -1 is Off (never), 0 is immediately.
+export const QUIET_CHOICES = [-1, 0, 5, 10, 30, 60];
+export const quietLabel = (m) => (m < 0 ? 'Off' : m === 0 ? 'Immediately' : `${m} min`);
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
@@ -175,7 +175,12 @@ export function createSettingsView({ root, toast, themes, getTheme, setTheme, ge
       } catch { toast('Could not save. Try again.'); }
     }, '', { 'aria-pressed': String(m === current) })));
     box.append(el('p', { class: 'muted seg-label', text: 'Archive quiet threads after' }), seg,
-      el('p', { class: 'muted', text: 'A thread you have read moves from the inbox to Done once it has had no new message for this long. Until then it stays in the inbox, even after you answer it or it is done. It only moves: the agent still sees it as before and its next message brings it back. Unread threads and questions still waiting for your answer stay. Archive still removes a thread at once. With Off, a thread leaves the inbox as soon as you answer it or it is done. The server does this, so it works with no browser open.' }));
+      ...[
+        'Off: answered and done threads stay until you archive them.',
+        'Immediately: a thread leaves as soon as you answer it or it is done.',
+        'A wait: a read thread moves to Done after that long with no new message; its next message brings it back.',
+        'Unread threads and questions waiting for your answer always stay.',
+      ].map((text) => el('p', { class: 'muted', text })));
     api.settings().then((st) => {
       current = st?.autoArchiveQuietMinutes ?? null;
       draw();

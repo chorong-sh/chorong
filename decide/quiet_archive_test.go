@@ -111,7 +111,7 @@ func TestQuietArchiveChangesNothingAnAgentReads(t *testing.T) {
 }
 
 func TestCheckAutoArchiveQuietMinutes(t *testing.T) {
-	for _, n := range []int{0, 5, 10, 30, 60} {
+	for _, n := range []int{-1, 0, 5, 10, 30, 60} {
 		if err := CheckAutoArchiveQuietMinutes(&n); err != nil {
 			t.Errorf("%d: %v", n, err)
 		}
@@ -119,7 +119,7 @@ func TestCheckAutoArchiveQuietMinutes(t *testing.T) {
 	if err := CheckAutoArchiveQuietMinutes(nil); err != nil {
 		t.Errorf("unset: %v", err)
 	}
-	for _, n := range []int{-1, 1, 15, 120} {
+	for _, n := range []int{-2, 1, 15, 120} {
 		if err := CheckAutoArchiveQuietMinutes(&n); err == nil {
 			t.Errorf("%d: want an error", n)
 		}
@@ -127,6 +127,10 @@ func TestCheckAutoArchiveQuietMinutes(t *testing.T) {
 	five := 5
 	if got := (Config{UI: InboxUI{AutoArchiveQuietMinutes: &five}}).AutoArchiveQuiet(); got != 5*time.Minute {
 		t.Errorf("AutoArchiveQuiet = %v", got)
+	}
+	off := QuietArchiveOff
+	if got := (Config{UI: InboxUI{AutoArchiveQuietMinutes: &off}}).AutoArchiveQuiet(); got >= 0 {
+		t.Errorf("Off AutoArchiveQuiet = %v, want negative", got)
 	}
 	if got := (Config{}).AutoArchiveQuiet(); got != time.Duration(DefaultAutoArchiveQuietMinutes)*time.Minute {
 		t.Errorf("default AutoArchiveQuiet = %v", got)

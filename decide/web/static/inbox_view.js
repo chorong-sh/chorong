@@ -7,7 +7,7 @@ import { el } from './dom.js';
 import { moreMenu } from './more_menu.js';
 import {
   FOLDERS, CLASS_CHIPS, inboxView, badgeOf, classLabel, hasUnread, effectiveClass, snippet, undelivered,
-  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel,
+  draftMark, relativeAge, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel, keepsSettled,
 } from './inbox_model.js';
 import { attachSwipe } from './swipe.js';
 import { answerPlan } from './thread_model.js';
@@ -212,7 +212,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
   function render() {
     if (!state) return;
     const folder = folderOf(route);
-    const view = inboxView(state.items, { folder, classes: [...filter.classes], query: filter.query, agent: filter.agent, keepSettled: state.quietArchiveMinutes > 0 });
+    const view = inboxView(state.items, { folder, classes: [...filter.classes], query: filter.query, agent: filter.agent, keepSettled: keepsSettled(state) });
     const drafts = state.drafts;
     items = new Map(state.items.map((it) => [it.id, it]));
 
@@ -237,7 +237,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
     const folderName = FOLDERS.find(([id]) => id === folder)?.[1] ?? folder;
     // A picked channel reads as a chat feed instead of grouped rows.
     if (filter.agent && !filter.classes.size && !filter.query.trim()) {
-      const posts = feedPosts(state.items, filter.agent, folder, Date.now(), state.quietArchiveMinutes > 0);
+      const posts = feedPosts(state.items, filter.agent, folder, Date.now(), keepsSettled(state));
       body.replaceChildren(posts.length
         ? renderFeed(posts, { onAnswer: answerFromFeed, menu: (it) => rowMenu(it, 'post-menu-'), current: route.name === 'item' ? route.arg : '' })
         : el('p', { class: 'empty', text: `Nothing from ${filter.agent} in ${folderName}.` }));
