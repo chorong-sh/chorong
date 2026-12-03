@@ -84,7 +84,7 @@ const pad = (n) => String(n).padStart(2, '0');
 
 // freshness is the top-bar indicator text.
 export function freshness(conn, syncedAt) {
-  if (conn === 'connected') return 'connected';
+  if (conn === 'connected' || conn === 'connecting') return conn;
   if (conn === 'reconnecting') return 'reconnecting';
   if (!syncedAt) return 'offline';
   const d = new Date(syncedAt);
@@ -132,7 +132,8 @@ export const loadLocalDraft = (key) => idb('localDrafts', 'readonly', (s) => s.g
 // subscribe(fn) calls fn(state, conn) on every change.
 export function createStore({ loadCached = loadSnapshot } = {}) {
   let state = emptyState();
-  let conn = 'offline';
+  // connecting until the first stream event: no attempt has failed yet.
+  let conn = 'connecting';
   let es = null;
   let lastFrameAt = 0;
   const subs = new Set();

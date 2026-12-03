@@ -93,7 +93,7 @@ function applyKeyHints(on) {
 }
 applyKeyHints(getKeyHints());
 
-let connState = 'offline';
+let connState = 'connecting';
 const store = createStore();
 let started = false;
 let route = parseRoute(location.hash);

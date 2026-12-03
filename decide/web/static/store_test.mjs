@@ -55,6 +55,8 @@ test('freshness', () => {
   assert.equal(freshness('connected', 1), 'connected');
   assert.equal(freshness('reconnecting', 1), 'reconnecting');
   assert.equal(freshness('offline', null), 'offline');
+  assert.equal(freshness('connecting', null), 'connecting');
+  assert.equal(freshness('connecting', 1), 'connecting', 'a cached copy is not offline before the first try');
   const t = new Date(2026, 0, 1, 9, 5).getTime();
   assert.equal(freshness('offline', t), 'offline · copy from 09:05');
 });
@@ -105,4 +107,10 @@ test('a stream with no frame for longer than STREAM_STALE_MS is stale', () => {
   assert.ok(!streamStale(1000, 1000 + STREAM_STALE_MS), 'at the limit it is still live');
   assert.ok(streamStale(1000, 1001 + STREAM_STALE_MS));
   assert.ok(STREAM_STALE_MS > 25000, 'longer than the server ping interval');
+});
+
+test('a new store is connecting, not offline, until its first stream event', () => {
+  let seen = '';
+  createStore().subscribe((_, conn) => { seen = conn; });
+  assert.equal(seen, 'connecting');
 });

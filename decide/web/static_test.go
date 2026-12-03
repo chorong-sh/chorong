@@ -706,8 +706,9 @@ func TestPhoneSettingsRowsScrollAndTouchDropsHints(t *testing.T) {
 	}
 }
 
-// The connection state shows as a colored dot beside its word: green when
-// connected, orange while reconnecting, red when offline. A phone's top bar
+// The connection state shows as a colored dot beside its word: gray while
+// the page makes its first connection, green when connected, orange while
+// reconnecting, red when offline. A phone's top bar
 // has no room for the word "connected" next to the thread title, so there
 // the dot stands alone; the word stays for screen readers and on hover, and
 // any other state keeps its words on every screen.
@@ -717,11 +718,13 @@ func TestConnectionStateShowsAsADot(t *testing.T) {
 		"/static/app.js": {
 			"fresh.dataset.conn = conn;",
 			"fresh.title = fresh.textContent;",
+			"let connState = 'connecting';",
 		},
 		"/static/styles.css": {
 			`.fresh::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .375rem; border-radius: 50%; vertical-align: middle; background: var(--danger); }`,
 			`.fresh[data-conn="connected"]::before { background: var(--c-T); }`,
 			`.fresh[data-conn="reconnecting"]::before { background: var(--c-R); }`,
+			`.fresh[data-conn="connecting"]::before { background: var(--muted); }`,
 			`  .fresh[data-conn="connected"] { font-size: 0; }`,
 			`  .fresh[data-conn="connected"]::before { margin-right: 0; }`,
 		},

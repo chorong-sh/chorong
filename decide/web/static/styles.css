@@ -49,10 +49,10 @@ a { color: var(--accent); }
 .fresh::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .375rem; border-radius: 50%; vertical-align: middle; background: var(--danger); }
 .fresh[data-conn="connected"]::before { background: var(--c-T); }
 .fresh[data-conn="reconnecting"]::before { background: var(--c-R); }
-@media (max-width: 839px) {
+.fresh[data-conn="connecting"]::before { background: var(--muted); }
+@media (max-width: 639px) {
   .fresh[data-conn="connected"] { font-size: 0; }
   .fresh[data-conn="connected"]::before { margin-right: 0; }
-}
 }
 .icon-btn { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
 .icon { flex: none; width: 1em; height: 1em; vertical-align: -.125em; }
