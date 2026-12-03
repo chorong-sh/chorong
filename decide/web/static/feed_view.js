@@ -52,7 +52,8 @@ export function renderFeed(posts, { onAnswer, menu = () => [], current = '' }) {
       el('span', { class: 'cls cls-' + cls, text: cls, title: effectiveClass(it) }),
       el('a', { class: 'mono id', href: openHref(it.id), text: it.id }),
       el('time', { text: hhmm(it.createdAt) }),
-      ...(hasUnread(it) ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []));
+      ...(hasUnread(it) ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []),
+      ...(p.archived ? [el('span', { class: 'pill archived', text: p.archived })] : []));
     const bubble = el('div', { class: 'post-bubble' }, el('span', { class: 'post-menu' }, ...menu(it)), renderText(it.question ?? ''));
     bubble.addEventListener('click', (e) => {
       if (bubbleClickOpens(e.target, globalThis.getSelection?.()?.toString() ?? '')) location.hash = openHref(it.id);

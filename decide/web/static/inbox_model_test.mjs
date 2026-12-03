@@ -387,3 +387,24 @@ test('subjectOf is the question on one line, never the latest reply', () => {
   assert.equal(subjectOf(item('X-3', { question: '' })), '');
   assert.equal(subjectOf(null), '');
 });
+
+const quietNote = (archived) => ({
+  id: 'N-204', class: 'note', owner: 'ip', state: 'open', question: 'Built',
+  createdAt: '2026-12-03T02:04:07.047457808Z',
+  messages: [{ author: 'agent', text: 'Built', time: '2026-12-03T02:04:07.047457808Z' }],
+  ...(archived ? { archivedAt: '2026-12-03T02:14:15.44267659Z' } : {}),
+});
+
+test('archivedLabel marks a thread that sits in Done and not in the inbox', async () => {
+  const { archivedLabel } = await import('./inbox_model.js');
+  const A = 'Archived · in Done';
+  assert.equal(archivedLabel(quietNote(true)), A, 'quiet-hidden');
+  assert.equal(archivedLabel(quietNote(true), true), A, 'quiet-hidden while the inbox keeps settled threads');
+  assert.equal(archivedLabel(quietNote(false)), '', 'still in the inbox');
+  const done = { ...quietNote(false), state: 'done' };
+  assert.equal(archivedLabel(done), A, 'done leaves the inbox when it keeps nothing settled');
+  assert.equal(archivedLabel(done, true), '', 'done stays in an inbox that keeps settled threads');
+  assert.equal(archivedLabel({ ...quietNote(true), state: 'withdrawn' }), '', 'withdrawn is not in Done');
+  const replied = { ...quietNote(true), messages: [...quietNote(true).messages, { author: 'agent', text: 'more', time: '2026-12-03T02:20:00Z' }] };
+  assert.equal(archivedLabel(replied), '', 'a message after the archive brings it back');
+});

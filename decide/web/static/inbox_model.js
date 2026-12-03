@@ -188,14 +188,23 @@ export function selectFolder(items, folder, now = Date.now(), keepSettled = fals
     return items.filter((it) => snoozed(it, now))
       .sort((a, b) => ms(a.snoozedUntil) - ms(b.snoozedUntil));
   }
-  const inInbox = (it) => (keepSettled ? it.state !== 'withdrawn' : ['open', 'done-unread'].includes(it.state)) && !quietArchived(it);
-  const pick = {
-    inbox: inInbox,
-    answered: (it) => it.state === 'answered',
-    done: (it) => it.state === 'done' || (it.state !== 'withdrawn' && quietArchived(it)),
-    withdrawn: (it) => it.state === 'withdrawn',
-  }[folder] ?? inInbox;
+  const picks = folderPicks(keepSettled);
+  const pick = picks[folder] ?? picks.inbox;
   return sortItems(items.filter((it) => pick(it) && !snoozed(it, now)));
+}
+
+const folderPicks = (keepSettled) => ({
+  inbox: (it) => (keepSettled ? it.state !== 'withdrawn' : ['open', 'done-unread'].includes(it.state)) && !quietArchived(it),
+  answered: (it) => it.state === 'answered',
+  done: (it) => it.state === 'done' || (it.state !== 'withdrawn' && quietArchived(it)),
+  withdrawn: (it) => it.state === 'withdrawn',
+});
+
+// archivedLabel tells a thread opened from Done, the feed or a link that it
+// no longer shows in the inbox. Empty when it does.
+export function archivedLabel(it, keepSettled = false) {
+  const p = folderPicks(keepSettled);
+  return p.done(it) && !p.inbox(it) ? 'Archived · in Done' : '';
 }
 
 // quietArchived: the server's quiet archive hid it and no message came

@@ -465,3 +465,28 @@ test('the newest feed post scrolls clear of the message box, on open and as post
     delete globalThis.__fakeHeight; delete globalThis.__fakeRect; delete globalThis.__scrolls;
   }
 });
+
+test('a channel feed post of an archived thread says it is in Done', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], className: '', tagName: '#TEXT' }),
+    activeElement: null,
+  };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const t = new Date(Date.now() - 3600e3).toISOString();
+    const item = (id, extra) => ({ id, class: 'note', question: 'Built', owner: 'bob', state: 'open', createdAt: t,
+      messages: [{ author: 'bob', text: 'Built', time: t }], ...extra });
+    const state = { items: [item('N-1', { archivedAt: new Date().toISOString() }), item('N-2', { state: 'done' })], drafts: [], quietArchiveMinutes: 10 };
+    view.render(state, { name: 'folder', arg: 'done' });
+    view.setAgent('bob');
+    const marks = {};
+    root.walk((n) => { if (n.className === 'post') marks[n.attrs['data-id']] = /Archived · in Done/.test(n.allText()); });
+    assert.deepEqual(marks, { 'N-1': true, 'N-2': false });
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

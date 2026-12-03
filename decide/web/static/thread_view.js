@@ -5,7 +5,7 @@ import { icon, withIcon, sendButton } from './icons.js';
 import * as api from './api.js';
 import { el, btn, keyHint, autosize as fitText } from './dom.js';
 import { renderText } from './text_view.js';
-import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel } from './inbox_model.js';
+import { badgeOf, classLabel, effectiveClass, hasUnread, readCovers, deadlineLabel, lastStamp, isHandedOff, ownerDisplay, noReplyLabel, archivedLabel, keepsSettled } from './inbox_model.js';
 import { renderUI, attachmentGallery } from './ui_view.js';
 import { lightboxItems, openLightbox } from './lightbox.js';
 import { inputSummary } from './ui_model.js';
@@ -288,6 +288,8 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const pills = [pill(it.state)];
     const dl = it.deadline ? deadlineLabel(it.deadline, Date.now()) : '';
     if (dl) pills.push(pill(dl, dl.startsWith('overdue') ? 'bad' : ''));
+    const archived = archivedLabel(it, keepsSettled(state ?? {}));
+    if (archived) pills.push(pill(archived, 'archived'));
     if (it.snoozedUntil && Date.parse(it.snoozedUntil) > Date.now()) {
       pills.push(pill('snoozed until ' + new Date(it.snoozedUntil).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }), 'warn'));
     }

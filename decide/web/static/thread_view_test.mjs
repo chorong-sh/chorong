@@ -62,7 +62,7 @@ class FakeEl {
   }
 }
 
-async function mountThread(item) {
+async function mountThread(item, extra = {}) {
   const saved = { document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame, location: globalThis.location };
   const body = new FakeEl('body');
   globalThis.document = {
@@ -88,7 +88,7 @@ async function mountThread(item) {
     const root = new FakeEl('div');
     root.scrollHeight = 500;
     const view = createThreadView({ root, toast: () => {}, hint: () => '' });
-    view.render({ items: [item], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: item.id });
+    view.render({ items: [item], drafts: [], display: {}, busHealth: null, ...extra }, { name: 'item', arg: item.id });
     return { root, body, view, cleanup };
   } catch (e) {
     cleanup();
@@ -365,5 +365,20 @@ test('the reply box sends from a round icon inside it, off while the box is empt
     assert.equal(archive.disabled, true, 'an empty box cannot send and archive');
   } finally {
     cleanup();
+  }
+});
+
+test('the head of an archived thread says it is in Done; an inbox thread says nothing', async () => {
+  const t = new Date(Date.now() - 3600e3).toISOString();
+  const base = { id: 'N-9', class: 'note', owner: 'ada', state: 'open', question: 'Built', createdAt: t,
+    messages: [{ author: 'ada', time: t, text: 'Built' }] };
+  for (const [item, want] of [[{ ...base, archivedAt: new Date().toISOString() }, true], [base, false]]) {
+    const { root, cleanup } = await mountThread(item, { quietArchiveMinutes: 10 });
+    try {
+      const [head] = find(root, (n) => n.tagName === 'HEADER');
+      assert.equal(/Archived · in Done/.test(head.allText()), want);
+    } finally {
+      cleanup();
+    }
   }
 });
