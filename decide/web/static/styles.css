@@ -482,7 +482,7 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
   .app[data-resizing] { cursor: col-resize; user-select: none; }
 }
 @media (min-width: 1100px) {
-  .app[data-hide-nav] .nav, .app[data-hide-list] .list { display: none; }
+  .app[data-hide-list] .list { display: none; }
   .pane-handle { display: block; }
   .pane-handle[data-pane="nav"] { grid-area: nav; }
   .pane-handle[data-pane="list"] { grid-area: list; }
@@ -753,21 +753,26 @@ dialog.sheet label.flag-reason { display: grid; grid-template-columns: 1em minma
 @media (min-width: 640px) and (max-width: 1099px) {
   .app { grid-template-columns: 4rem minmax(16rem, 22rem) minmax(0, 1fr); }
   .pane-handle, .pane-toggle[data-pane="list"] { display: none; }
-  .nav { overflow-x: hidden; }
-  .app:not([data-rail-open]) .nav { align-items: center; padding: .5rem 0; }
-  .app:not([data-rail-open]) .nav a { position: relative; justify-content: center; width: 44px; padding: 0; }
-  .app:not([data-rail-open]) .nav a > .icon { display: block; font-size: 1.3rem; }
-  .app:not([data-rail-open]) .nav .nav-label,
-  .app:not([data-rail-open]) .nav :is(.section-head, .channel-name, .channel-open, .side-more-wrap, .section-input, .add-section),
-  .app:not([data-rail-open]) .nav .side-section[aria-label="Hidden channels"] { display: none; }
-  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }
-  .app:not([data-rail-open]) .channel-fyi { border-radius: 999px; font-weight: 700; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
-  .app:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }
-  .app:not([data-rail-open]) .channels { align-self: stretch; padding: .25rem 0; }
-  .app:not([data-rail-open]) .side-section { margin-top: .25rem; }
-  .app:not([data-rail-open]) .channel { position: relative; justify-content: center; width: 44px; margin: 0 auto; padding: 0; min-height: 40px; }
-  .app:not([data-rail-open]) .channel .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: .72rem; }
   .app[data-rail-open] .nav { position: relative; z-index: 30; width: 16rem; background: var(--bg); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
+}
+/* The rail: the middle tiers always, and the full layout while its sidebar
+   is hidden (layout_view.js sets data-rail). */
+@media (min-width: 640px) {
+  .app[data-rail] .nav { overflow-x: hidden; }
+  .app[data-rail]:not([data-rail-open]) .nav { align-items: center; padding: .5rem 0; }
+  .app[data-rail]:not([data-rail-open]) .nav a { position: relative; justify-content: center; width: 44px; padding: 0; }
+  .app[data-rail]:not([data-rail-open]) .nav a > .icon { display: block; font-size: 1.3rem; }
+  .app[data-rail]:not([data-rail-open]) .nav .nav-label,
+  .app[data-rail]:not([data-rail-open]) .nav :is(.section-head, .channel-name, .channel-open, .side-more-wrap, .section-input, .add-section),
+  .app[data-rail]:not([data-rail-open]) .nav .side-section[aria-label="Hidden channels"] { display: none; }
+  .app[data-rail]:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }
+  .app[data-rail]:not([data-rail-open]) .channel-fyi { border-radius: 999px; font-weight: 700; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+  .app[data-rail]:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }
+  .app[data-rail]:not([data-rail-open]) .channels { align-self: stretch; padding: .25rem 0; }
+  .app[data-rail]:not([data-rail-open]) .side-section { margin-top: .25rem; }
+  .app[data-rail]:not([data-rail-open]) .channel { position: relative; justify-content: center; width: 44px; margin: 0 auto; padding: 0; min-height: 40px; }
+  .app[data-rail]:not([data-rail-open]) .channel .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: .72rem; }
+}
 }
 @media (min-width: 900px) and (max-width: 1099px) {
   .app { grid-template-columns: 4rem clamp(16rem, var(--split-list-w, 22rem), calc(100% - 4rem - 22rem)) minmax(0, 1fr); }

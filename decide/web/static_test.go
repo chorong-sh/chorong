@@ -527,7 +527,7 @@ func TestMediaQueriesUseTheLayoutTiers(t *testing.T) {
 	}
 	for _, want := range []string{
 		`@media (min-width: 640px) and (max-width: 899px) {`,
-		`.app:not([data-rail-open]) .nav .nav-label`,
+		`.app[data-rail]:not([data-rail-open]) .nav .nav-label`,
 		`@media (min-width: 1100px) {`,
 	} {
 		if !strings.Contains(css, want) {
@@ -573,6 +573,33 @@ func TestWideLayoutsKeepOutOfSafeAreas(t *testing.T) {
 // The 900-1099 tier resizes the list against the thread too, from its own
 // saved width, clamped so the list keeps 16rem and the thread keeps 20rem
 // (plus Air's gaps) whatever the window width; the rail stays fixed.
+// Hiding the sidebar on a wide screen leaves the slim rail, the same rules
+// the middle tiers use, instead of removing the pane; the list still hides
+// outright.
+func TestHiddenSidebarOnAWideScreenIsTheRail(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	js := do(tokenHandler(t), req{method: "GET", path: "/static/layout_view.js"}).Body.String()
+	if strings.Contains(css, `.app[data-hide-nav] .nav {`) || strings.Contains(css, `.app[data-hide-nav] .nav,`) {
+		t.Error("styles.css still removes the hidden sidebar instead of showing the rail")
+	}
+	for _, want := range []string{
+		`  .app[data-hide-list] .list { display: none; }`,
+		`  .app[data-rail]:not([data-rail-open]) .nav .nav-label`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+	for _, want := range []string{
+		`app.toggleAttribute('data-rail', railed(mode, layout.hideNav));`,
+		`const v = hidden ? (name === 'nav' ? RAIL_W : '0px') : w ? w + 'px' : '';`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("layout_view.js is missing %q", want)
+		}
+	}
+}
+
 func TestSplitTierListResizes(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
@@ -590,8 +617,8 @@ func TestSplitTierListResizes(t *testing.T) {
 func TestRailShowsTheQuietCountWhenThereIsNoBadge(t *testing.T) {
 	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
 	for _, want := range []string{
-		`  .app:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }`,
-		`  .app:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }`,
+		`  .app[data-rail]:not([data-rail-open]) .nav :is(.badge-count, .channel-count, .channel-fyi) { position: absolute; top: 1px; right: 0; margin: 0; padding: 0 .3rem; font-size: .62rem; line-height: 1.4; }`,
+		`  .app[data-rail]:not([data-rail-open]) .channel-count ~ .channel-fyi { display: none; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
@@ -609,7 +636,7 @@ func TestChannelCountsNeverSitUnderTheMoreButton(t *testing.T) {
 	for _, want := range []string{
 		`@media (hover: none) { .channel-row .channel { padding-right: 2.5rem; } }`,
 		`@media (hover: hover) { .channel-row:is(:hover, :has(:focus-visible, :popover-open)) .channel :is(.channel-count, .channel-fyi) { visibility: hidden; } }`,
-		`  .app:not([data-rail-open]) .channel-fyi { border-radius: 999px; font-weight: 700; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }`,
+		`  .app[data-rail]:not([data-rail-open]) .channel-fyi { border-radius: 999px; font-weight: 700; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)

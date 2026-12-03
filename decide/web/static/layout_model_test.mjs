@@ -24,8 +24,9 @@ test('layoutMode picks a tier from the CSS width', () => {
   }
 });
 
-test('only the middle tiers show the slim rail', () => {
-  assert.deepEqual(['phone', 'single', 'split', 'full'].filter(railed), ['single', 'split']);
+test('the middle tiers show the slim rail, and the full layout does while its sidebar is hidden', () => {
+  assert.deepEqual(['phone', 'single', 'split', 'full'].filter((m) => railed(m)), ['single', 'split']);
+  assert.deepEqual(['phone', 'single', 'split', 'full'].filter((m) => railed(m, true)), ['single', 'split', 'full']);
 });
 
 test('backSwipe wants a mostly horizontal rightward drag from the left edge', () => {

@@ -34,7 +34,9 @@ export function layoutMode(width) {
   return mode;
 }
 
-export const railed = (mode) => mode === 'single' || mode === 'split';
+// railed: the middle tiers always show the slim rail, and the full layout
+// shows it in place of a hidden sidebar.
+export const railed = (mode, hideNav = false) => mode === 'single' || mode === 'split' || (mode === 'full' && hideNav);
 
 // backSwipe: a drag that starts on the pane's left edge and moves mostly
 // right goes back, like iOS's edge swipe that a home-screen app lacks.

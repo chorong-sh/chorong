@@ -5,11 +5,13 @@
 // the sidebar over the content instead: a drawer on the phone, the slim rail
 // at full width on the middle tiers.
 import { el, btn } from './dom.js';
-import { normalizeLayout, clampWidth, LIMITS, layoutMode, drawerMode, backSwipe, keyboardInset, widthKey } from './layout_model.js';
+import { normalizeLayout, clampWidth, LIMITS, layoutMode, drawerMode, backSwipe, keyboardInset, widthKey, railed, TIERS } from './layout_model.js';
 
 const KEY = 'layout';
 const STEP = 16;
 const PANES = { nav: 'sidebar', list: 'list' };
+// A hidden sidebar on the full layout keeps the middle tiers' rail width.
+const RAIL_W = '4rem';
 
 function load() {
   try { return normalizeLayout(JSON.parse(localStorage.getItem(KEY))); } catch { return normalizeLayout(null); }
@@ -108,16 +110,19 @@ export function createLayout(app, bar) {
   }
 
   function apply() {
+    const mode = layoutMode(innerWidth);
+    app.toggleAttribute('data-rail', railed(mode, layout.hideNav));
     if (layout.splitListW) app.style.setProperty('--split-list-w', layout.splitListW + 'px'); else app.style.removeProperty('--split-list-w');
     for (const name of Object.keys(PANES)) {
       const hidden = layout[hideKey(name)];
       const w = layout[name + 'W'];
-      const v = hidden ? '0px' : w ? w + 'px' : '';
+      const v = hidden ? (name === 'nav' ? RAIL_W : '0px') : w ? w + 'px' : '';
       if (v) app.style.setProperty(`--${name}-w`, v); else app.style.removeProperty(`--${name}-w`);
       app.toggleAttribute('data-hide-' + name, hidden);
       toggles[name].setAttribute('aria-pressed', String(!hidden));
       if (!hidden) handles[name].setAttribute('aria-valuenow', String(Math.round(layout[key(name)] || pane(name).getBoundingClientRect().width)));
     }
   }
+  for (const [min] of TIERS) matchMedia(`(min-width: ${min}px)`).addEventListener('change', apply);
   apply();
 }
