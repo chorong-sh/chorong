@@ -263,3 +263,15 @@ func TestSheetsAreCenteredDialogsOnDesktop(t *testing.T) {
 		}
 	}
 }
+
+func TestMoreButtonsAreSmallCircles(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`:root button:is(.row-more, .side-more, .menu-btn) { flex: none; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%;`,
+		`@media (pointer: coarse) { :root button:is(.row-more, .side-more, .menu-btn) { width: 32px; height: 32px; } }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}

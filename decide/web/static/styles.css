@@ -107,7 +107,7 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .pill.bad { color: var(--danger); border-color: var(--danger); }
 .row-actions { display: flex; align-items: center; }
 .act { min-height: 44px; padding: 0 .6rem; font-size: .8rem; }
-.row-more { min-width: 44px; padding: 0; font-size: 1.1rem; line-height: 1; }
+.row-more { font-size: 1.1rem; line-height: 1; }
 .row-menu { position: fixed; inset: auto; margin: 0; padding: .3rem; min-width: 10rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
 .row-menu:popover-open { display: grid; gap: .2rem; pointer-events: auto; }
 .row-menu .act { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; text-align: left; border: 0; background: transparent; }
@@ -116,7 +116,6 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
   .row-actions { position: absolute; top: 0; right: 0; bottom: 0; padding-left: 2rem; background: linear-gradient(to right, transparent, var(--bg) 2rem); opacity: 0; pointer-events: none; }
   .row-wrap:hover .row-actions, .row-wrap:focus-within .row-actions,
   .row-actions:has(.row-menu:popover-open) { opacity: 1; pointer-events: auto; }
-  .row-more { min-width: 32px; min-height: 32px; }
   .row-menu .act { min-height: 32px; }
 }
 .toast { position: fixed; left: 1rem; right: 1rem; bottom: calc(var(--nav-h) + 5rem + env(safe-area-inset-bottom, 0px)); margin: 0 auto; max-width: 28rem; background: var(--text); color: var(--bg); padding: .75rem 1rem; border-radius: 8px; z-index: 6; }
@@ -145,7 +144,12 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .thread-head .owner { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .thread-head .back { min-width: 44px; min-height: 44px; display: grid; place-items: center; text-decoration: none; font-size: 1.4rem; color: var(--text); }
 @media (min-width: 840px) { .thread-head .back { display: none; } }
-.menu-btn { min-width: 44px; padding: 0; font-size: 1.2rem; }
+.menu-btn { font-size: 1.2rem; line-height: 1; }
+/* A ⋮ trigger is a fixed circle that a row's flex or grid can't stretch;
+   :root lifts it over skins that pad every button. */
+:root button:is(.row-more, .side-more, .menu-btn) { flex: none; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%;
+  display: inline-grid; place-items: center; }
+@media (pointer: coarse) { :root button:is(.row-more, .side-more, .menu-btn) { width: 32px; height: 32px; } }
 .thread-body { flex: 1; padding: .5rem 0; min-width: 0; }
 .messages { list-style: none; margin: 0; padding: 0; }
 .msg { padding: .5rem 0; border-bottom: 1px solid var(--border); }
@@ -290,7 +294,6 @@ dialog.flag-sheet { width: min(36rem, 100%); max-height: 85dvh; overflow-y: auto
 .flag-earlier-wrap { display: grid; gap: .25rem; margin: .4rem 0; }
 .flag-earlier-input { width: 100%; box-sizing: border-box; }
 .msg-actions { margin-left: auto; display: flex; align-items: center; gap: .35rem; }
-.msg-actions .row-more { min-width: 28px; min-height: 28px; }
 @media (hover: hover) and (pointer: fine) {
   .msg-actions { opacity: 0; }
   .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions:has(.row-menu:popover-open) { opacity: 1; }
