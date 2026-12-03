@@ -402,6 +402,8 @@ func TestAirBubblesAreFlat(t *testing.T) {
 		`align-self: flex-end; max-width: 70%; border: 0; border-radius: 14px; color: var(--text); background: var(--mine-tint); box-shadow: none;`,
 		`[data-skin="air"] .msg.mine:not(.pending-answer) .msg-head { position: absolute; top: 100%; right: .25rem;`,
 		`[data-skin="air"] .msg.mine:not(.pending-answer) .msg-head .who { display: none; }`,
+		`:root[data-skin="air"] { --mine-tint: color-mix(in srgb, var(--text) 7%, transparent); --mine-solid: color-mix(in srgb, var(--text) 88%, var(--bg)); }`,
+		`[data-skin="air"] .msg.mine:not(.pending-answer) { margin-bottom: 1rem; color: var(--bg); background: var(--mine-solid); }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css is missing %q", want)
