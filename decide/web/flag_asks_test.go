@@ -103,6 +103,10 @@ func TestWebReasonsAndFlagEndpoint(t *testing.T) {
 	if err != nil || len(events) != 4 || events[2].Kind != decide.EventGood || events[3].Kind != decide.EventGood {
 		t.Fatalf("stored events after good = %+v, err=%v", events, err)
 	}
+	shown := a.wantOK(a.do("GET", "/api/v1/items/"+it.ID, ""), 200)
+	if shown["flaggedAt"] == nil || shown["goodAt"] == nil {
+		t.Errorf("item JSON after flag and good = %v, want flaggedAt and goodAt", shown)
+	}
 }
 
 func TestWebAsksDisabledAndEnabledAndSSE(t *testing.T) {

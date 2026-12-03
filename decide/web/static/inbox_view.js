@@ -171,6 +171,7 @@ export function createInboxView({ root, toast, hint = () => '' }) {
       ...(unread ? [el('span', { class: 'dot', role: 'img', 'aria-label': 'unread' })] : []),
       el('span', { class: 'owner', text: ownerDisplay(it) }),
       el('span', { class: 'mono id', text: it.id }),
+      ...(it.flaggedAt ? [el('span', { class: 'flag-mark', role: 'img', 'aria-label': 'flagged', title: 'Flagged', text: '⚑' })] : []),
       el('span', { class: 'when' + (it.deadline && when.startsWith('overdue') ? ' overdue' : ''), text: when })),
     el('span', { class: 'row-bottom' }, el('span', { class: 'q', text: snippet(it) }), ...pills));
     const li = el('li', { class: 'row-wrap', 'data-id': it.id });
@@ -192,8 +193,8 @@ export function createInboxView({ root, toast, hint = () => '' }) {
         { text: 'Snooze', label: `Snooze ${it.id}`, hint: hint('list.snooze'), run: () => snoozeSheet(it, moreKey) });
     }
     actions.push(
-      { text: el('span', { class: 'act-icon' }, icon('good'), 'Good'), label: `Thumbs up ${it.id}`, hint: hint('list.good'), run: () => goodSheet(it, moreKey) },
-      { text: 'Flag', label: `Flag ${it.id}`, hint: hint('list.flag'), run: () => flagSheet(it, moreKey) });
+      { text: el('span', { class: 'act-icon' }, ...(it.goodAt ? ['✓'] : []), icon('good'), 'Good'), label: `Thumbs up ${it.id}${it.goodAt ? ' (given)' : ''}`, hint: hint('list.good'), run: () => goodSheet(it, moreKey) },
+      { text: it.flaggedAt ? '✓ Flag' : 'Flag', label: `Flag ${it.id}${it.flaggedAt ? ' (flagged)' : ''}`, hint: hint('list.flag'), run: () => flagSheet(it, moreKey) });
     return moreMenu({ id: idPrefix + it.id, label: `More actions ${it.id}`, dataK: moreKey, actions });
   }
 

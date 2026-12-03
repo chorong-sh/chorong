@@ -134,6 +134,7 @@ input { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(
 .row-top .overdue { color: var(--danger); font-weight: 600; }
 .row-top .owner { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-top .id { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.flag-mark { font-size: .8rem; color: var(--danger); flex: none; }
 .dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); flex: none; }
 .pill { flex: none; font-size: .7rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 .5rem; color: var(--muted); }
 .pill.warn { background: var(--warn-bg); color: var(--text); }

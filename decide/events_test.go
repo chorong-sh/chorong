@@ -389,3 +389,44 @@ func TestEscalationFlagCauseAndGoodItemEvents(t *testing.T) {
 		t.Fatalf("goodGroups = %+v", goodGroups)
 	}
 }
+
+// The item keeps when I last flagged or thumbs-upped it, so a client can
+// show it without reading the event log.
+func TestFlagAndGoodStampTheItem(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	led, _ := openTemp(t)
+	now := time.Date(2026, 11, 26, 13, 0, 0, 0, time.UTC)
+	led.SetClock(func() time.Time { return now })
+	it, err := led.Create(&Item{Question: "Check the build", Kind: KindRelay, Owner: "ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.FlaggedAt != nil || it.GoodAt != nil {
+		t.Fatalf("new item: flaggedAt %v, goodAt %v", it.FlaggedAt, it.GoodAt)
+	}
+	now = now.Add(time.Minute)
+	if _, err := led.FlagItem(it.ID, nil, []string{"no-exact-action"}, "", ViaUI); err != nil {
+		t.Fatal(err)
+	}
+	got, err := led.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FlaggedAt == nil || !got.FlaggedAt.Equal(now) || got.GoodAt != nil {
+		t.Fatalf("after flag: flaggedAt %v, goodAt %v; want flaggedAt %v", got.FlaggedAt, got.GoodAt, now)
+	}
+	now = now.Add(time.Minute)
+	if _, err := led.GoodItem(it.ID, nil, "", ViaUI); err != nil {
+		t.Fatal(err)
+	}
+	got, err = led.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GoodAt == nil || !got.GoodAt.Equal(now) || got.FlaggedAt == nil {
+		t.Fatalf("after good: flaggedAt %v, goodAt %v; want goodAt %v", got.FlaggedAt, got.GoodAt, now)
+	}
+	if got.LastMessageAt() != it.LastMessageAt() {
+		t.Errorf("a flag or thumbs-up changed the last message time")
+	}
+}

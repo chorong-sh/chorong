@@ -203,6 +203,10 @@ type Item struct {
 	// the inbox. A later message shows it again. It changes nothing an
 	// agent reads.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	// FlaggedAt and GoodAt are when I last flagged or thumbs-upped the
+	// item or one of its messages. The events log keeps every one.
+	FlaggedAt *time.Time `json:"flaggedAt,omitempty"`
+	GoodAt    *time.Time `json:"goodAt,omitempty"`
 	// FollowUp is why a stale answer was not re-sent. Empty means none.
 	// A new answer clears it.
 	FollowUp   string `json:"followUp,omitempty"`
@@ -2231,6 +2235,8 @@ func cloneItem(src *Item) Item {
 	item.SnoozedAt = cloneTime(src.SnoozedAt)
 	item.ReadAt = cloneTime(src.ReadAt)
 	item.ArchivedAt = cloneTime(src.ArchivedAt)
+	item.FlaggedAt = cloneTime(src.FlaggedAt)
+	item.GoodAt = cloneTime(src.GoodAt)
 	if src.Messages != nil {
 		item.Messages = append([]Message(nil), src.Messages...)
 		for i := range item.Messages {
@@ -2283,6 +2289,14 @@ func normalizeTimes(item *Item) {
 	if item.ArchivedAt != nil {
 		t := item.ArchivedAt.UTC()
 		item.ArchivedAt = &t
+	}
+	if item.FlaggedAt != nil {
+		t := item.FlaggedAt.UTC()
+		item.FlaggedAt = &t
+	}
+	if item.GoodAt != nil {
+		t := item.GoodAt.UTC()
+		item.GoodAt = &t
 	}
 	for i := range item.Messages {
 		item.Messages[i].Time = item.Messages[i].Time.UTC()

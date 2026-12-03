@@ -316,3 +316,37 @@ test('each channel feed post has the same more-actions menu as its row', async (
     globalThis.document = prevDoc;
   }
 });
+
+test('a flagged or thumbs-upped row shows it: a check in the menu and a flag by the id', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag), activeElement: null };
+  try {
+    const { createInboxView } = await import('./inbox_view.js');
+    const root = new FakeEl('div');
+    const view = createInboxView({ root, toast: () => {} });
+    const now = new Date().toISOString();
+    view.render({
+      items: [
+        { id: 'D-001', class: 'decision', question: 'Plain?', owner: 'ada', state: 'open', createdAt: now },
+        { id: 'D-002', class: 'decision', question: 'Marked?', owner: 'ada', state: 'open', createdAt: now, flaggedAt: now, goodAt: now },
+      ],
+      drafts: [],
+    }, { name: 'inbox', arg: '' });
+
+    const rows = new Map();
+    root.walk((n) => { if (n.className === 'row-wrap') rows.set(n.dataset.id, n); });
+    const text = (n) => n.children.length ? n.children.map(text).join('') : n.textContent;
+    const menuOf = (id) => {
+      let m; rows.get(id).walk((n) => { if (n.className === 'row-menu') m = n; });
+      return m.querySelectorAll('button').map((b) => [b.attrs['aria-label'], text(b).trim()]);
+    };
+    const flagMarks = (id) => { let k = 0; rows.get(id).walk((n) => { if (n.className === 'flag-mark') k++; }); return k; };
+
+    assert.deepEqual(menuOf('D-001').slice(2), [['Thumbs up D-001', 'Good'], ['Flag D-001', 'Flag']]);
+    assert.deepEqual(menuOf('D-002').slice(2), [['Thumbs up D-002 (given)', '✓Good'], ['Flag D-002 (flagged)', '✓ Flag']]);
+    assert.equal(flagMarks('D-001'), 0);
+    assert.equal(flagMarks('D-002'), 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

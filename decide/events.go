@@ -431,7 +431,7 @@ func (l *Ledger) FlagItemWith(itemID string, msgIdx *int, reasons []string, note
 	}
 	var created Event
 	wrongCall := slices.Contains(canonReasons, ReasonWrongCall)
-	err = l.lockedWithEvents(wrongCall, func(st *store) (bool, []Event, error) {
+	err = l.lockedWithEvents(true, func(st *store) (bool, []Event, error) {
 		it, err := findItem(st, itemID)
 		if err != nil {
 			return false, nil, err
@@ -444,13 +444,12 @@ func (l *Ledger) FlagItemWith(itemID string, msgIdx *int, reasons []string, note
 		}
 		recordID := targetRecordID(&snapshot, idx)
 		now := l.clock().UTC()
+		it.FlaggedAt = &now
 		reopenedID := ""
-		wroteLedger := false
 		if wrongCall && recordID != "" {
 			if rec, rerr := findItem(st, recordID); rerr == nil {
 				reopenRecordItem(rec, now, trimmedNote, via)
 				reopenedID = rec.ID
-				wroteLedger = true
 			}
 		}
 		resolvedEarlier := resolveOptionalItemID(st, trimmedEarlier)
@@ -477,7 +476,7 @@ func (l *Ledger) FlagItemWith(itemID string, msgIdx *int, reasons []string, note
 			RecordID:        recordID,
 			ReopenedItemID:  reopenedID,
 		}
-		return wroteLedger, []Event{created}, nil
+		return true, []Event{created}, nil
 	})
 	if err != nil {
 		return Event{}, err
@@ -496,7 +495,7 @@ func (l *Ledger) GoodItem(itemID string, msgIdx *int, note, via string) (Event, 
 	}
 	trimmedNote := strings.TrimSpace(note)
 	var created Event
-	err := l.lockedWithEvents(false, func(st *store) (bool, []Event, error) {
+	err := l.lockedWithEvents(true, func(st *store) (bool, []Event, error) {
 		it, err := findItem(st, itemID)
 		if err != nil {
 			return false, nil, err
@@ -513,10 +512,12 @@ func (l *Ledger) GoodItem(itemID string, msgIdx *int, note, via string) (Event, 
 			return false, nil, err
 		}
 		nextEv, _ := nextEventSequences(existing)
+		now := l.clock().UTC()
+		it.GoodAt = &now
 		created = Event{
 			ID:              formatEventID(nextEv),
 			Kind:            EventGood,
-			Time:            l.clock().UTC(),
+			Time:            now,
 			ItemID:          snapshot.ID,
 			Who:             Human,
 			Via:             via,
@@ -528,7 +529,7 @@ func (l *Ledger) GoodItem(itemID string, msgIdx *int, note, via string) (Event, 
 			Note:            trimmedNote,
 			RecordID:        recordID,
 		}
-		return false, []Event{created}, nil
+		return true, []Event{created}, nil
 	})
 	if err != nil {
 		return Event{}, err
