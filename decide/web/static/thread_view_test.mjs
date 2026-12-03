@@ -354,7 +354,15 @@ test('the reply box sends from a round icon inside it, off while the box is empt
     assert.equal(send.disabled, false);
     const [row] = find(form, (n) => (n.attrs.class ?? '').split(' ').includes('reply-row'));
     assert.ok(row.contains(field), 'the box sits in a row');
-    assert.ok(row.children.some((c) => /Send & Archive/.test(c.allText?.() ?? '')), 'Send & Archive sits beside the box, not under it');
+    const archive = row.children.find((c) => c.attrs?.['aria-label'] === 'Send & Archive');
+    assert.ok(archive, 'Send & Archive sits beside the box, not under it');
+    assert.equal(archive.allText().trim(), '', 'an icon, no text');
+    assert.equal(archive.children[0].tagName, 'SVG');
+    assert.equal(archive.disabled, false, 'it sends the text there is');
+    ta.value = '';
+    globalThis.setTimeout = () => 0;
+    try { ta.listeners.input(); } finally { globalThis.setTimeout = savedTimer; }
+    assert.equal(archive.disabled, true, 'an empty box cannot send and archive');
   } finally {
     cleanup();
   }

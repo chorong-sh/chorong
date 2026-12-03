@@ -461,11 +461,14 @@ export function createThreadView({ root, toast, hint = () => '' }) {
         text: closedHint.text + (cur.closedArmed ? ' Press Enter again or click Send anyway.' : '') }));
     }
     cur.refs.send.disabled = !!cur.sending || (empty && !cur.pending);
+    archiveBtn.disabled = !!cur.sending || empty;
     labelSend();
     banner.replaceChildren(...notes);
   }
 
   function labelSend() {
+    const archiveKey = hint('compose.sendAndArchive');
+    cur.refs.archiveBtn.setAttribute('title', archiveKey ? `Send & Archive (${archiveKey})` : 'Send & Archive');
     const text = cur.closedArmed ? 'Send anyway' : 'Send';
     const key = hint('compose.send');
     cur.refs.send.setAttribute('aria-label', text);
@@ -561,7 +564,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   function buildReply() {
     const ta = el('textarea', { class: 'reply-text', rows: '1', placeholder: 'Reply…', 'aria-label': 'Reply', maxlength: '60000' });
     const send_ = sendButton();
-    const archiveBtn = el('button', { type: 'button', class: 'reply-archive', hidden: true }, 'Send & Archive', keyHint(hint('compose.sendAndArchive')));
+    const archiveBtn = el('button', { type: 'button', class: 'reply-archive', hidden: true, 'aria-label': 'Send & Archive', title: 'Send & Archive' }, icon('archive'));
     archiveBtn.addEventListener('click', () => send(true));
     const chip = el('div', { class: 'pending-chip', hidden: true });
     const banner = el('div', { class: 'reply-banners' });
@@ -582,7 +585,6 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   function refreshHints() {
     if (!cur) return;
     labelSend();
-    cur.refs.archiveBtn.replaceChildren('Send & Archive', keyHint(hint('compose.sendAndArchive')));
   }
 
   // ---- lifecycle ----
