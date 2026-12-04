@@ -1788,10 +1788,28 @@ func recordChanges(cl *changeLog, before map[string]Item, after []Item) bool {
 			changed = true
 		}
 	}
+	cl.Changes = newestPerItem(cl.Changes)
 	if len(cl.Changes) > maxChangeLog {
 		cl.Changes = cl.Changes[len(cl.Changes)-maxChangeLog:]
 	}
 	return changed
+}
+
+// newestPerItem keeps only each item's newest change. A change holds the
+// whole item, so a reader catching up from any retained seq still ends in
+// the same state, and a thread that gets many messages no longer fills the
+// log with copies of itself that every write has to rewrite and fsync.
+func newestPerItem(changes []LedgerChange) []LedgerChange {
+	seen := make(map[string]bool, len(changes))
+	kept := make([]LedgerChange, 0, len(changes))
+	for i := len(changes) - 1; i >= 0; i-- {
+		if !seen[changes[i].ID] {
+			seen[changes[i].ID] = true
+			kept = append(kept, changes[i])
+		}
+	}
+	slices.Reverse(kept)
+	return kept
 }
 
 func loadChanges(path string) (*changeLog, error) {

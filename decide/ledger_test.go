@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1871,5 +1872,45 @@ func TestUIDoneAndArchiveOnDoneItemAreNoOps(t *testing.T) {
 	}
 	if _, err := led.Withdraw(item.ID, "x"); err == nil {
 		t.Fatal("withdraw of done item succeeded")
+	}
+}
+
+func TestChangesKeepEachItemsNewestSnapshotOnly(t *testing.T) {
+	dir := t.TempDir()
+	led, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	led.SetSync(false)
+	busy, err := led.Create(&Item{Question: "busy?", Owner: "ada", Kind: KindRelay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.Create(&Item{Question: "quiet?", Owner: "ada", Kind: KindRelay}); err != nil {
+		t.Fatal(err)
+	}
+	start, _, _, _, err := led.ChangesSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := led.Reply(busy.ID, "ada", fmt.Sprintf("progress %d", i), nil, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seq, changes, _, resync, err := led.ChangesSince(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resync || seq != start+3 || len(changes) != 1 || changes[0].ID != busy.ID || len(changes[0].Item.Messages) != 4 {
+		t.Fatalf("ChangesSince(%d) = seq %d, resync %v, %d changes %+v; want seq %d and only %s's newest snapshot", start, seq, resync, len(changes), changes, start+3, busy.ID)
+	}
+	_, all, _, resync, err := led.ChangesSince(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resync || len(all) != 2 {
+		t.Fatalf("ChangesSince(1) = resync %v, %d changes; want both items incrementally, one change each", resync, len(all))
 	}
 }
