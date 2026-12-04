@@ -78,6 +78,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       const msg = e?.data?.error;
       toast(api.conflict(e) ? `Not sent: ${msg}. Review and try again.` : (msg || 'Could not send. Try again.'));
       if (cur?.approval?.id === target.id) cur.approval = { id: target.id, mode: 'idle' };
+      if (cur?.sending?.id === target.id) cur.sending = null;
     }
     if (cur) update();
   }
@@ -134,19 +135,25 @@ export function createThreadView({ root, toast, hint = () => '' }) {
   // row answers with that text as its note.
   function answerBubble(it) {
     const rows = el('div', { class: 'answer-options', role: 'group', 'aria-label': 'Options' });
+    // The save can take seconds on a busy disk, so the choice shows at once
+    // and survives re-renders until the item changes.
+    const sending = cur.sending?.id === it.id && cur.sending.at === it.lastMessageAt ? cur.sending.key : null;
     for (const o of it.options) {
       const row = btn('', () => {
         if (cur.refs.ta.value.trim()) { cur.pending = { item: it, value: o.key }; send(false); return; }
-        for (const b of rows.querySelectorAll('button')) b.disabled = true;
+        cur.sending = { id: it.id, key: o.key, at: it.lastMessageAt };
+        update();
         submitAnswer(it, o.key);
       }, 'option', { 'aria-label': `Answer ${o.key}: ${o.label}${o.recommended ? ' (recommended)' : ''}` });
+      row.disabled = sending !== null;
+      row.classList.toggle('chosen', o.key === sending);
       row.append(el('kbd', { class: 'key mono', text: o.key }), el('span', { class: 'label', text: o.label }),
         ...(o.recommended ? [el('span', { class: 'rec', text: 'Recommended' })] : []));
       rows.append(row);
     }
     return el('li', { class: 'msg mine pending-answer' },
       el('div', { class: 'msg-head' }, el('span', { class: 'who', text: 'Your answer' })),
-      rows, el('p', { class: 'muted option-hint', text: 'Type in the reply box first to add a note' }));
+      rows, el('p', { class: 'muted option-hint', text: sending ? 'Sending…' : 'Type in the reply box first to add a note' }));
   }
 
   function closedOutcomeCard(card) {
@@ -605,7 +612,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     const refs = { head: el('header', { class: 'thread-head' }), body: el('div', { class: 'thread-body' }) };
     cur = {
       id, item: it, refs, pending: null, route: '', notice: '', sendError: null, markedCount: 0, markedClosed: false,
-      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false, closedArmed: false,
+      dividerIdx: -1, dividerLabel: '', dividerEl: null, sync: null, msgIdx: -1, shown: -1, sentByMe: false, sending: null, closedArmed: false,
     };
     const idx = openAtIndex(it);
     if (idx > 0) { cur.dividerIdx = idx; cur.dividerLabel = newDividerLabel(it.readAt); }

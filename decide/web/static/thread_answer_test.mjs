@@ -220,3 +220,48 @@ test('approval keys act on the bubble buttons', async () => {
     assert.ok(byText(bubble(t), 'Confirm Approve'));
   } finally { t.restore(); }
 });
+
+const ok = () => ({ ok: true, status: 200, json: async () => ({}) });
+const rowState = (t) => t.root.querySelectorAll('button.option')
+  .map((b) => [b.disabled, (b.className ?? '').split(/\s+/).includes('chosen')]);
+
+test('a row shows my choice at once and keeps it while the answer saves', async () => {
+  const t = await openThread(ask());
+  let release;
+  globalThis.fetch = (url, init) => (init?.method === 'POST' && url.endsWith('/answer')
+    ? new Promise((r) => { release = () => r(ok()); })
+    : Promise.resolve(ok()));
+  try {
+    t.root.querySelectorAll('button.option')[1].click();
+    assert.deepEqual(rowState(t), [[true, false], [true, true]]);
+    assert.match(bubble(t).allText(), /Sending/);
+    t.view.render({ items: [ask()], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: 'D-1' });
+    assert.deepEqual(rowState(t), [[true, false], [true, true]], 'a re-render while saving keeps my choice');
+    release();
+    await flush();
+  } finally { t.restore(); }
+});
+
+test('a failed answer gives the rows back', async () => {
+  const t = await openThread(ask());
+  globalThis.fetch = (url, init) => Promise.resolve(init?.method === 'POST' && url.endsWith('/answer')
+    ? { ok: false, status: 500, json: async () => ({ error: 'disk full' }) }
+    : ok());
+  try {
+    t.root.querySelectorAll('button.option')[0].click();
+    await flush(); await flush();
+    assert.deepEqual(rowState(t), [[false, false], [false, false]]);
+  } finally { t.restore(); }
+});
+
+test('a new question after my answer shows its rows ready', async () => {
+  const t = await openThread(ask());
+  try {
+    t.root.querySelectorAll('button.option')[0].click();
+    await flush();
+    const later = new Date(Date.now() + 1000).toISOString();
+    const again = { ...ask(), lastMessageAt: later, messages: [...ask().messages, { author: 'ada', time: later, text: 'And now?', options: ask().options }] };
+    t.view.render({ items: [again], drafts: [], display: {}, busHealth: null }, { name: 'item', arg: 'D-1' });
+    assert.deepEqual(rowState(t), [[false, false], [false, false]]);
+  } finally { t.restore(); }
+});
