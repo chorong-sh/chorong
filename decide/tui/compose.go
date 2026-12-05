@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -521,7 +522,7 @@ func fieldLines(text string, field *textarea.Model, focused bool, width int) []s
 	if focused {
 		syncField(field, text)
 		row = field.Line()
-		col = field.LineInfo().CharOffset
+		col = fieldColumn(field)
 	}
 	if text == "" {
 		if row >= 0 {
@@ -539,7 +540,7 @@ func fieldLines(text string, field *textarea.Model, focused bool, width int) []s
 			}
 			continue
 		}
-		lines = append(lines, cursorChunks(chunks, col)...)
+		lines = append(lines, cursorChunks(part, chunks, col)...)
 	}
 	if len(lines) == 0 {
 		return []screenLine{{}}
@@ -547,30 +548,32 @@ func fieldLines(text string, field *textarea.Model, focused bool, width int) []s
 	return lines
 }
 
-// cursorChunks puts a one-column cursor at display column col of the
-// unwrapped line that chunks came from.
-func cursorChunks(chunks []textChunk, col int) []screenLine {
+// cursorChunks puts a one-column caret on rune col of part, the unwrapped
+// line that chunks came from. The caret goes in the last chunk that starts
+// at or before the rune. A rune the wrap dropped, a space at a break, or one
+// past the end gets a blank after its row's text.
+func cursorChunks(part string, chunks []textChunk, col int) []screenLine {
 	if len(chunks) == 0 {
 		return []screenLine{{text: withCursor("", 0), cursor: true}}
 	}
-	lines := make([]screenLine, len(chunks))
-	seen := 0
-	placed := false
-	for i, ch := range chunks {
-		w := lipgloss.Width(ch.text)
-		if !placed && col <= seen+w {
-			lines[i] = screenLine{text: withCursor(ch.text, col-seen), cursor: true}
-			placed = true
-			continue
+	off := len(part)
+	for i := range part {
+		if col == 0 {
+			off = i
+			break
 		}
+		col--
+	}
+	lines := make([]screenLine, len(chunks))
+	at := 0
+	for i, ch := range chunks {
 		lines[i] = screenLine{text: ch.text}
-		seen += w
+		if ch.from <= off {
+			at = i
+		}
 	}
-	if !placed {
-		last := len(lines) - 1
-		lines[last].text = withCursor(chunks[last].text, lipgloss.Width(chunks[last].text))
-		lines[last].cursor = true
-	}
+	ch := chunks[at]
+	lines[at] = screenLine{text: withCursor(ch.text, utf8.RuneCountInString(part[ch.from:off])), cursor: true}
 	return lines
 }
 

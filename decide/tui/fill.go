@@ -382,8 +382,7 @@ func (m *Model) fillComposer() {
 		return
 	}
 	syncField(field, *text)
-	info := field.LineInfo()
-	next, line, col := fillParagraph(*text, field.Line(), info.StartColumn+info.ColumnOffset, m.fillColumn, m.composerTextWidth())
+	next, line, col := fillParagraph(*text, field.Line(), fieldColumn(field), m.fillColumn, m.composerTextWidth())
 	*text = next
 	field.SetValue(next)
 	setFieldCursor(field, line, col)

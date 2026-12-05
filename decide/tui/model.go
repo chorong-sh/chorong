@@ -24,6 +24,7 @@ import (
 	"github.com/chorong-sh/chorong/decide"
 	"github.com/chorong-sh/chorong/decide/tui/avatar"
 	"github.com/muesli/termenv"
+	"github.com/rivo/uniseg"
 )
 
 const (
@@ -4091,16 +4092,23 @@ const (
 	cursorOff = "\x1b[27m"
 )
 
-// withCursor draws a one-column cursor at the rune index col.
+// withCursor draws the caret on the grapheme cluster that holds rune index
+// col, or on a blank after the text when col is past its end. Reversing only
+// part of a cluster, such as the laptop of a ZWJ emoji, splits it and the row
+// is then measured wider than it is.
 func withCursor(text string, col int) string {
-	runes := []rune(text)
-	if col < 0 {
-		col = 0
+	col = max(col, 0)
+	rest := text
+	for rest != "" {
+		cluster, next, _, _ := uniseg.FirstGraphemeClusterInString(rest, -1)
+		n := utf8.RuneCountInString(cluster)
+		if col < n {
+			return text[:len(text)-len(rest)] + cursorOn + cluster + cursorOff + next
+		}
+		col -= n
+		rest = next
 	}
-	if col >= len(runes) {
-		return text + cursorOn + " " + cursorOff
-	}
-	return string(runes[:col]) + cursorOn + string(runes[col]) + cursorOff + string(runes[col+1:])
+	return text + cursorOn + " " + cursorOff
 }
 
 // inboxCells are the list columns: id, requester, relative time, kind or

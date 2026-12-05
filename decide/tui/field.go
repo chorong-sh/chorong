@@ -60,6 +60,14 @@ func runesWithin(s string, col int) int {
 	return n
 }
 
+// fieldColumn is the rune column of field's cursor in its logical line.
+// LineInfo's CharOffset is a display width, not a rune count, so it is
+// not used for this.
+func fieldColumn(field *textarea.Model) int {
+	info := field.LineInfo()
+	return info.StartColumn + info.ColumnOffset
+}
+
 // setFieldCursor puts field's cursor at rune col of logical line.
 func setFieldCursor(field *textarea.Model, line, col int) {
 	line = min(max(line, 0), field.LineCount()-1)
