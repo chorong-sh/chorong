@@ -31,6 +31,7 @@ in any repository and snap together over narrow contracts (CLI, JSON, Git,
      agent panes  ◄──► agentbus   (agent-to-agent messages & checkout leases)
           │       ◄──► decide     (human-in-the-loop questions & approvals)
           │       ◄──► orgctl     (declarative team spec vs live tabs/jobs)
+          │       ◄──► quotapace  (rolling quota pacing & headroom gates)
           ▼
     Pull Requests ◄──► prsync     (tracks open PRs alongside agent tabs)
                   ◄──► gh-nudge   (gh-approve, gh-merge, gh-throttle, gh-ask)
@@ -89,6 +90,7 @@ go install github.com/chorong-sh/chorong/factory/cmd/factory@latest
 | `agentbus` | Local message bus (`agentbus` + `agentbusd`) and checkout leases between coding agents | [agentbus/README.md](agentbus/README.md) |
 | `prsync` | Match your open pull requests to live agent tabs | [prsync/README.md](prsync/README.md) |
 | `orgctl` | Diff a declarative agent-team spec against live tabs, names, and scheduled jobs | [orgctl/README.md](orgctl/README.md) |
+| `quotapace` | Track rolling quota windows, project burn rate against a pacing plan, and gate dispatch loops | [quotapace/README.md](quotapace/README.md) |
 
 ### GitHub Workflow
 

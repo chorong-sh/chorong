@@ -157,3 +157,9 @@ rules:
     docs:
       - path: genfiles/README.md
         why: "genfiles CLI and generated_files.yaml schema"
+
+  # --- Wave 2 tools ---
+  - match: ["quotapace/**"]
+    docs:
+      - path: quotapace/README.md
+        why: "quotapace CLI commands, collectors, exit codes, and JSON schema"

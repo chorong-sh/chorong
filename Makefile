@@ -66,7 +66,8 @@ INSTALL_CMDS := \
 	./gh-nudge/cmd/gh-storage \
 	./gh-nudge/cmd/gh-throttle \
 	./orgctl/cmd/orgctl \
-	./prsync/cmd/prsync
+	./prsync/cmd/prsync \
+	./quotapace/cmd/quotapace
 
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo "dev")
 VERSION_LDFLAGS := -ldflags "-X github.com/chorong-sh/chorong/pkg/version.Version=$(VERSION)"

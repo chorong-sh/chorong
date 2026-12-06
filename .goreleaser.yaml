@@ -135,6 +135,14 @@ builds:
     goarch: [amd64, arm64]
     ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
 
+  - id: quotapace
+    main: ./quotapace/cmd/quotapace
+    binary: quotapace
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
+
 archives:
   - id: chorong
     name_template: "chorong_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -222,6 +230,15 @@ archives:
       - src: genfiles/README.md
         strip_parent: true
 
+  - id: quotapace
+    ids: [quotapace]
+    name_template: "quotapace_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - src: quotapace/README.md
+        strip_parent: true
+
 checksum:
   name_template: "checksums.txt"
 
@@ -252,6 +269,7 @@ brews:
       - gh-ask
       - docsync
       - genfiles
+      - quotapace
 
   - name: factory
     ids: [factory]
@@ -345,6 +363,17 @@ brews:
     ids: [genfiles]
     homepage: "https://chorong.sh"
     description: "Verify generated files and their regeneration commands stay in sync"
+    license: "Apache-2.0"
+    repository:
+      owner: chorong-sh
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+
+  - name: quotapace
+    ids: [quotapace]
+    homepage: "https://chorong.sh"
+    description: "Track and gate rolling AI quota windows against a pacing plan"
     license: "Apache-2.0"
     repository:
       owner: chorong-sh
