@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.3.0](https://github.com/chorong-sh/chorong/compare/v0.2.0...v0.3.0) (2026-12-06)
+
+
+### Features
+
+* **agentbus:** add daemon/service subcommands and singleton check ([696029f](https://github.com/chorong-sh/chorong/commit/696029f9cd866a49c311fa68c8c2eee234b5635f))
+* **agentbus:** include agy in default lease_ignore_procs ([ad6d0bc](https://github.com/chorong-sh/chorong/commit/ad6d0bc53427c4605d3fa493f6978b581c3dff5c))
+* **agentbus:** scan dialogs concurrently with read and scan timeouts ([9c2a79f](https://github.com/chorong-sh/chorong/commit/9c2a79f2c9b405ca525881a5327b92dc66e32100))
+* **agentbus:** support agy composer parsing and dialog detection ([151a24e](https://github.com/chorong-sh/chorong/commit/151a24e5d1b346aa618baecdd855c79ad7194342))
+* **agentbus:** support agy hooks (install-hooks, prompt-hook, lease) ([94d2114](https://github.com/chorong-sh/chorong/commit/94d21147806dfc44cb8a7a34a86c0f6895c0ba04))
+* **agentbus:** support agy in hibernate, wake, and restart ([1f1ac86](https://github.com/chorong-sh/chorong/commit/1f1ac861841a7394da79a9c56606ff375738b33c))
+* **agentbus:** support send-only systemd service callers ([58f23f3](https://github.com/chorong-sh/chorong/commit/58f23f396f22c80d30ac8a0933b21bb402cc10e9))
+* **decide:** verify closed answers and human messages by cite ([9cb986f](https://github.com/chorong-sh/chorong/commit/9cb986fe046aaf00ad9b72ac6ce4cfc2a392ef14))
+* **gh-nudge:** only remind PRs created before a configured time ([86dc1d8](https://github.com/chorong-sh/chorong/commit/86dc1d8787d5f416039b416882e97f18c38a9065))
+* **gh-throttle:** smooth search-kind bursts within per-minute budget ([a151a44](https://github.com/chorong-sh/chorong/commit/a151a443a795a6c0e4f30781ad6a60edd3135ba5))
+* **prsync:** add per-PR hold file and hold labels for loop dispatch ([b20e008](https://github.com/chorong-sh/chorong/commit/b20e00804a2e990a6403e19c4a7dfb6f0b87cb89))
+* **prsync:** dispatch PR-level review bodies and top-level comments ([63301cd](https://github.com/chorong-sh/chorong/commit/63301cd43131bf80521c49ef79ccc0752c5e2f69))
+* **prsync:** re-fetch PRs with UNKNOWN merge state ([931bfce](https://github.com/chorong-sh/chorong/commit/931bfce9ef5654185e8e5637f36680cae6724fde))
+* **quotapace:** migrate quotapace from jaeyeom/experimental ([#128](https://github.com/chorong-sh/chorong/issues/128)) ([f815799](https://github.com/chorong-sh/chorong/commit/f81579976d8daea4d7448fa4ec6da024657857cc))
+* **service:** standardize service subcommands and singleton locking ([2498d44](https://github.com/chorong-sh/chorong/commit/2498d441da42c98b09b703dbff67bcfb8f8c19a2))
+
+
+### Bug Fixes
+
+* **agentbus:** treat post-error resend placeholder as empty and resend ([9ed947d](https://github.com/chorong-sh/chorong/commit/9ed947deb281aff436a258248282156ce9321602))
+* **agentbus:** validate lease --path and print checkout key ([a755735](https://github.com/chorong-sh/chorong/commit/a7557359200a2dfb4f1a65a23551fe2c657bd6be))
+* **decide:** parse legacy record fields and skip superseded in digest ([1e81394](https://github.com/chorong-sh/chorong/commit/1e81394202830bb0ba2b29af83d8012bfd9776bc))
+* **factory:** scope min_start_interval per source ([07325e1](https://github.com/chorong-sh/chorong/commit/07325e198deec659abd8a9d2de11448c7cd40ab8))
+* **gh-ask:** handle /changes split view left-side ask ([aa3bc55](https://github.com/chorong-sh/chorong/commit/aa3bc55f921bee65415eafe2f835bf875536e8a0))
+* **prsync:** rank team-cover without load on rate limit or call cap ([b84c34e](https://github.com/chorong-sh/chorong/commit/b84c34e59aebbf0adcdf7c24f6f255fb8642a66a))
+
 ## [0.2.0](https://github.com/chorong-sh/chorong/compare/v0.1.1...v0.2.0) (2026-12-05)
 
 
