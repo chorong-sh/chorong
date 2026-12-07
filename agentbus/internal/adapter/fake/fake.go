@@ -4,7 +4,9 @@ package fake
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 )
@@ -22,8 +24,11 @@ type Adapter struct {
 	Result          map[string]adapter.Result
 	PaneHandles     map[string]string
 	InventoryAgents []adapter.Agent
-	Calls           int
-	LastText        string
+	// InventoryFunc, when non-nil, is Inventory instead of InventoryAgents
+	// and Reach. It may return agents with an *adapter.InventoryWarning.
+	InventoryFunc func() ([]adapter.Agent, error)
+	Calls         int
+	LastText      string
 	// Texts is every paste, in delivery order.
 	Texts []string
 	// Composer, when non-nil, answers ComposerEmpty. Otherwise it is empty.
@@ -54,6 +59,32 @@ type Adapter struct {
 	ReadScreenFunc func(ctx context.Context, handle string) (string, error)
 	// PostErrorResendFunc, when non-nil, overrides PostErrorResend.
 	PostErrorResendFunc func(handle string) (bool, error)
+	// KeysErr is PaneSendKeys's error.
+	KeysErr error
+
+	keysMu sync.Mutex
+	keys   []string
+}
+
+// PaneSendKeys records the keys as "handle:key", or returns KeysErr.
+func (a *Adapter) PaneSendKeys(_ context.Context, handle string, keys ...string) error {
+	a.keysMu.Lock()
+	defer a.keysMu.Unlock()
+	if a.KeysErr != nil {
+		return a.KeysErr
+	}
+	for _, k := range keys {
+		a.keys = append(a.keys, handle+":"+k)
+	}
+	return nil
+}
+
+// KeysPressed is every key PaneSendKeys recorded, safe to read while a
+// daemon runs.
+func (a *Adapter) KeysPressed() []string {
+	a.keysMu.Lock()
+	defer a.keysMu.Unlock()
+	return slices.Clone(a.keys)
 }
 
 // PostErrorResend reports whether handle's composer shows a post-error
@@ -114,6 +145,9 @@ func (a *Adapter) Name() string { return a.AdapterName }
 
 // Inventory lists the handles this fake can reach.
 func (a *Adapter) Inventory(context.Context) ([]adapter.Agent, error) {
+	if a.InventoryFunc != nil {
+		return a.InventoryFunc()
+	}
 	if a.InventoryAgents != nil {
 		return a.InventoryAgents, nil
 	}

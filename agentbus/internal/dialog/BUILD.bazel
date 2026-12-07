@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["dialog.go"],
+    srcs = [
+        "dialog.go",
+        "menu.go",
+    ],
     importpath = "github.com/chorong-sh/chorong/agentbus/internal/dialog",
     visibility = ["//agentbus:__subpackages__"],
     deps = [
@@ -12,7 +15,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["dialog_test.go"],
+    srcs = [
+        "dialog_test.go",
+        "menu_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//agentbus/internal/config:go_default_library",

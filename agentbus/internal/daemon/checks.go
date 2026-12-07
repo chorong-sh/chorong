@@ -106,6 +106,7 @@ func positiveCheckDuration(raw, flagName string) (time.Duration, error) {
 }
 
 type dialogTarget struct {
+	ad      adapter.Adapter
 	sr      adapter.ScreenReader
 	ag      adapter.Agent
 	machine string
@@ -181,38 +182,47 @@ func (s *server) dialogs(req Request) Response {
 }
 
 func (s *server) collectDialogTargets(baseCtx, scanCtx context.Context, machineFilter string) ([]dialogTarget, bool, error) {
+	targets, partial, _, err := s.listDialogTargets(baseCtx, scanCtx, machineFilter)
+	return targets, partial, err
+}
+
+// listDialogTargets is collectDialogTargets that also reports whether an
+// adapter listed only some of its machines. A pane missing from such a list
+// may be there.
+func (s *server) listDialogTargets(baseCtx, scanCtx context.Context, machineFilter string) (targets []dialogTarget, partial, warned bool, err error) {
 	ads, err := s.reg.Usable(scanCtx)
 	if err != nil {
 		if baseCtx.Err() == nil && scanCtx.Err() != nil {
-			return nil, true, nil
+			return nil, true, false, nil
 		}
-		return nil, false, fmt.Errorf("usable adapters: %w", err)
+		return nil, false, false, fmt.Errorf("usable adapters: %w", err)
 	}
 	if len(ads) == 0 && len(s.adapters) > 0 {
-		return nil, false, errors.New("no adapter is reachable")
+		return nil, false, false, errors.New("no adapter is reachable")
 	}
-	var targets []dialogTarget
 	for _, ad := range ads {
 		if scanCtx.Err() != nil && baseCtx.Err() == nil {
-			return targets, true, nil
+			return targets, true, warned, nil
 		}
 		sr, ok := adapter.AsScreenReader(ad)
 		if !ok {
 			continue
 		}
-		agents, err := s.inventoryForDialogs(scanCtx, ad, machineFilter)
+		agents, adWarned, err := s.inventoryForDialogs(scanCtx, ad, machineFilter)
 		if err != nil {
 			if baseCtx.Err() == nil && scanCtx.Err() != nil {
-				return targets, true, nil
+				return targets, true, warned, nil
 			}
-			return nil, false, err
+			return nil, false, false, err
 		}
+		warned = warned || adWarned
 		for _, ag := range agents {
 			if !s.shouldScanDialog(ag, machineFilter) {
 				continue
 			}
 			machine, pane := agentMachineAndPane(ag)
 			targets = append(targets, dialogTarget{
+				ad:      ad,
 				sr:      sr,
 				ag:      ag,
 				machine: machine,
@@ -220,7 +230,7 @@ func (s *server) collectDialogTargets(baseCtx, scanCtx context.Context, machineF
 			})
 		}
 	}
-	return targets, false, nil
+	return targets, false, warned, nil
 }
 
 func (s *server) shouldScanDialog(ag adapter.Agent, machineFilter string) bool {
@@ -239,21 +249,23 @@ func (s *server) shouldScanDialog(ag adapter.Agent, machineFilter string) bool {
 	return true
 }
 
-func (s *server) inventoryForDialogs(ctx context.Context, ad adapter.Adapter, machineFilter string) ([]adapter.Agent, error) {
+// inventoryForDialogs is the adapter's agents. warned is true when the
+// adapter listed only some of its machines.
+func (s *server) inventoryForDialogs(ctx context.Context, ad adapter.Adapter, machineFilter string) (agents []adapter.Agent, warned bool, err error) {
 	agents, invErr := ad.Inventory(ctx)
 	if invErr == nil {
-		return agents, nil
+		return agents, false, nil
 	}
 	var warn *adapter.InventoryWarning
 	if !errors.As(invErr, &warn) {
-		return nil, fmt.Errorf("inventory: %w", invErr)
+		return nil, false, fmt.Errorf("inventory: %w", invErr)
 	}
 	if machineFilter != "" {
 		if msg, bad := machineInventoryError(warn.Lines, machineFilter); bad {
-			return nil, errors.New(msg)
+			return nil, false, errors.New(msg)
 		}
 	}
-	return agents, nil
+	return agents, true, nil
 }
 
 type dialogProbeOutcome struct {

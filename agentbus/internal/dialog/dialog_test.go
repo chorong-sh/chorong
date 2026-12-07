@@ -120,6 +120,32 @@ func TestDetectTruncatesLongLines(t *testing.T) {
 	}
 }
 
+func TestDetectNamesClaudePermissionPromptWithEscFooter(t *testing.T) {
+	permission := "⏺ Bash(rm -rf build)\n" + testRule + "\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n\n Esc to cancel · Tab to amend\n"
+	// A question whose own text says "Do you want to" is still a question:
+	// its footer is the one that offers Enter to select.
+	question := "☐ Language\n\nDo you want to use TypeScript?\n\n❯ 1. Yes\n  2. No\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n"
+	tests := []struct {
+		name     string
+		screen   string
+		wantRule string
+		wantText string
+	}{
+		{"permission prompt whose footer has Esc to cancel", permission, "permission prompt", "Do you want to proceed?"},
+		{"question that says Do you want to", question, "question prompt", "Enter to select · ↑/↓ to navigate · Esc to cancel"},
+		{"captured permission prompt", claudePermissionPrompt, "permission prompt", "Do you want to proceed?"},
+		{"captured question prompt", claudeQuestionPrompt, "question prompt", "↑/↓ to navigate · Enter to select · Esc to cancel"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, ok := Detect("claude", tt.screen, nil)
+			if !ok || m.Rule != tt.wantRule || m.Text != tt.wantText {
+				t.Fatalf("Detect = %+v, %v; want rule %q text %q", m, ok, tt.wantRule, tt.wantText)
+			}
+		})
+	}
+}
+
 func TestCompileRulesRejectsInvalidRegex(t *testing.T) {
 	if _, err := CompileRules([]config.DialogRule{{Name: "bad", Pattern: "[unclosed"}}); err == nil {
 		t.Fatal("expected invalid regex error")

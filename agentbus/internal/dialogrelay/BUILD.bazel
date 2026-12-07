@@ -1,0 +1,30 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["dialogrelay.go"],
+    importpath = "github.com/chorong-sh/chorong/agentbus/internal/dialogrelay",
+    visibility = ["//agentbus:__subpackages__"],
+    deps = [
+        "//agentbus/internal/dialog:go_default_library",
+        "//decide:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["dialogrelay_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//decide:go_default_library",
+    ],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)

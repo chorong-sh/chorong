@@ -282,6 +282,27 @@ func TestParseGoneAfter(t *testing.T) {
 	}
 }
 
+func TestParseDialogRelayAfter(t *testing.T) {
+	got, err := Parse("dialog_relay_after = \"5m\"\n")
+	if err != nil || got.DialogRelayAfter == nil || *got.DialogRelayAfter != 5*time.Minute {
+		t.Fatalf("Parse = %+v, %v", got, err)
+	}
+	off, err := Parse("dialog_relay_after = \"0s\"\n")
+	if err != nil || off.DialogRelayAfter == nil || *off.DialogRelayAfter != 0 {
+		t.Fatalf("zero = %+v, %v", off, err)
+	}
+	unset, err := Parse("machines = [\"linux2\"]\n")
+	if err != nil || unset.DialogRelayAfter != nil {
+		t.Fatalf("unset = %+v, %v", unset, err)
+	}
+	if _, err := Parse("dialog_relay_after = \"-1s\"\n"); err == nil || !strings.Contains(err.Error(), `dialog_relay_after must be a duration of at least 0s`) {
+		t.Fatalf("negative: %v", err)
+	}
+	if _, err := Parse("dialog_relay_after = \"soon\"\n"); err == nil || !strings.Contains(err.Error(), `dialog_relay_after must be a duration of at least 0s, such as "2m"`) {
+		t.Fatalf("garbage: %v", err)
+	}
+}
+
 func TestParseHoldNoticeAfter(t *testing.T) {
 	got, err := Parse("hold_notice_after = \"10m\"\n")
 	if err != nil || got.HoldNoticeAfter == nil || *got.HoldNoticeAfter != 10*time.Minute {

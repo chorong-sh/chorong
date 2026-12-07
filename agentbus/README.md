@@ -359,6 +359,34 @@ returns partial results.
   `machine`, matched `rule`, and one-line truncated `text`. Invalid
   regexes in `dialog_rules` fail loud on config load with exit `2`.
 
+#### Dialog relay
+
+A Claude Code pane that sits on a numbered menu (a permission prompt or a
+question prompt) holds every message sent to it. When the same dialog has
+been open for `dialog_relay_after` (default `2m`, `"0s"` turns the relay
+off), the daemon files one `decide` item with the question and the
+choices, and types the answer into the pane when the user picks one in
+the inbox. The relay runs only when `decide` is on `PATH`. The daemon
+prints `dialog_relay_after=<d>` or `dialog_relay=off` at start.
+
+- The item has a short note as its question and the whole dialog, from
+  the rule that opens it to its footer, as its verbatim block. A dialog
+  whose opening rule is not on the visible screen, such as a very long
+  command, is neither filed nor typed: its request cannot be read in full.
+- One item per dialog. A dialog that goes away by itself closes its item.
+  A different dialog on the same pane gets its own item. While a machine
+  does not answer the inventory, its panes are not counted as gone.
+- Only a choice parsed from the screen is offered: the menu numbers, and
+  `esc` when the footer says `Esc to cancel`. `Type something else` is
+  not offered.
+- Only an answer from the user's inbox is typed (`answered_by` human, via
+  `ui`). The relay reads the pane again first and types only when the same
+  dialog is still there, down to every line of the request and of the
+  choices; otherwise it replies on the item that the dialog changed,
+  closes it, and types nothing. A key is typed once.
+- Free-text dialogs, `agy` panes, and `dialog_rules` matches are neither
+  filed nor typed.
+
 `status --json <id>...` is for a UI that shows delivery state per
 message. It takes several ids, message or client ids, in one call, and
 prints one object per line in the order given:
