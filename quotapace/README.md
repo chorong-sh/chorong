@@ -87,6 +87,7 @@ quotapace record --profile P [--stdin] [--format jsonl|claude-usage] [--auto-sta
 quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at T | --resets-in D]
                      [--offset N] [--target N] [--amber N] [--every D] [--checkpoints HH:MM,...] [--tz Area/City]
 quotapace plan set   --profile P --window W [--reset "Thu 15:00"] [--tz Area/City] [--rate R] [--offset O] [--amber N]
+                     [--split DAY,NIGHT,WEEKEND [--day HH:MM-HH:MM]]
 quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
 quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
 quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]
@@ -145,6 +146,12 @@ Windows and durations take whole days (`7d`), a Go duration (`5h`,
   the reading's reset time; without `--reset`, the latest reading's
   reset time is used. When the configured reset and the reading's
   reset disagree by more than an hour, `status` and `doctor` warn.
+  `--split 80,15,5` bends that line to the hours you work: it spends
+  80% of the window's climb on weekdays during `--day` (default
+  `08:00-20:00` in `--tz`), 15% on other weekday hours, and 5% on
+  weekends. The line still ends at the same percent at the reset; it is
+  flat on hours whose share is 0. `status`, `report`, `dashboard`,
+  `check`, and `gate` all compare against the bent line.
 - **`doctor`**: besides the standard checks, `quotapace doctor` verifies
   that the data directory is writable (or can be created) and reports
   schedule/reset disagreements.

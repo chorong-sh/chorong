@@ -11,6 +11,7 @@ go_library(
         "pace.go",
         "quotapace.go",
         "schedule.go",
+        "shape.go",
         "status.go",
         "store.go",
     ],

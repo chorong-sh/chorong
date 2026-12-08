@@ -297,3 +297,28 @@ func TestDoctorDataDirCheck(t *testing.T) {
 		t.Fatalf("bad data dir checks = %+v, want 1 fail", checks)
 	}
 }
+
+func TestPlanSetSplitCLI(t *testing.T) {
+	h := newHarness(t)
+	h.now = time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
+	out := h.must(0, "", "plan", "set", "--profile", "work", "--window", "7d", "--reset", "Thu 15:00", "--tz", "UTC",
+		"--split", "80,15,5", "--day", "08:00-20:00")
+	if !strings.Contains(out, "split 80/15/5 (weekday 08:00-20:00 / other weekday / weekend)") {
+		t.Fatalf("plan set out = %q", out)
+	}
+	h.must(0, "", "record", "--profile", "work", "--window", "7d", "--percent", "30", "--resets-at", "2026-11-19T15:00:00Z", "--at", "2026-11-16T08:00:00Z")
+	// Mon 08:00: 17 of 60 day hours, 24 of 60 night hours, all 48 weekend hours.
+	// 80*17/60 + 15*24/60 + 5 = 33.7.
+	out = h.must(0, "", "gate", "--profile", "work", "--window", "7d", "--min-gap", "0")
+	if !strings.HasPrefix(out, "gap=3.7 line=33.7 used=30.0") {
+		t.Fatalf("gate out = %q", out)
+	}
+	for _, args := range [][]string{
+		{"--split", "0,0,0"},
+		{"--split", "80,20"},
+		{"--split", "80,15,5", "--day", "20:00-08:00"},
+		{"--day", "08:00-20:00"},
+	} {
+		h.must(64, "", append([]string{"plan", "set", "--profile", "work", "--window", "7d"}, args...)...)
+	}
+}
