@@ -51,7 +51,7 @@ const usage = `usage: quotapace [dashboard] [--profile P] [--window W] [--recent
        quotapace record --profile P [--stdin] [--format jsonl|claude-usage] [--auto-start] < input
        quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at T | --resets-in D]
                             [--offset N] [--target N] [--amber N] [--every D] [--checkpoints HH:MM,...] [--tz Area/City]
-       quotapace plan set --profile P --window W [--reset "Thu 15:00"] [--tz Area/City] [--rate R] [--offset O] [--amber N]
+       quotapace plan set --profile P --window W [--reset "Thu 15:00"] [--tz Area/City] [--rate R] [--offset O] [--amber N] [--split D,N,W [--day HH:MM-HH:MM]]
        quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
        quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
        quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]

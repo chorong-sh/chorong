@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,11 +69,23 @@ func runPlanSet(args []string, store quotapace.Store, e env) error {
 	rate := fs.Float64("rate", 0, "points per hour along the plan line (default: (100 - offset) / window hours)")
 	offset := fs.Float64("offset", 0, "plan line starting percent at window start (capped at 100)")
 	amber := fs.Float64("amber", quotapace.DefaultAmber, "amber line, in points above on track")
+	split := fs.String("split", "", "shares of the budget for weekday day, weekday night, and weekend hours in --tz, such as 80,15,5 (default: a straight line)")
+	day := fs.String("day", "08:00-20:00", "weekday day hours for --split, HH:MM-HH:MM")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	if *profile == "" || *window == "" {
 		return usageErr("plan set needs --profile and --window")
+	}
+	var shape *quotapace.Shape
+	if *split != "" {
+		sh, err := parseSplit(*split, *day)
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		shape = &sh
+	} else if flagSet(fs, "day") {
+		return usageErr("--day needs --split")
 	}
 	if err := quotapace.CheckProfileName(*profile); err != nil {
 		return usageErr("%v", err)
@@ -88,7 +101,7 @@ func runPlanSet(args []string, store quotapace.Store, e env) error {
 		return usageErr("--rate %.2f must be >= 0", r)
 	}
 	sched := quotapace.Schedule{
-		Window: *window, Reset: *reset, TZ: *tz, Rate: r, Offset: *offset, Amber: *amber,
+		Window: *window, Reset: *reset, TZ: *tz, Rate: r, Offset: *offset, Amber: *amber, Shape: shape,
 	}
 	if err := validateSchedule(sched, length); err != nil {
 		return err
@@ -97,8 +110,33 @@ func runPlanSet(args []string, store quotapace.Store, e env) error {
 	if err != nil {
 		return fmt.Errorf("plan set: %w", err)
 	}
-	fmt.Fprintf(e.stdout, "%s %s: schedule %.1f%% + %.3f%%/h (%s)\n", *profile, *window, saved.Offset, saved.Rate, formatResetLabel(saved))
+	fmt.Fprintf(e.stdout, "%s %s: schedule %.1f%% + %.3f%%/h (%s)", *profile, *window, saved.Offset, saved.Rate, formatResetLabel(saved))
+	if shape != nil {
+		fmt.Fprintf(e.stdout, ", split %s (weekday %s / other weekday / weekend)", strings.ReplaceAll(*split, ",", "/"), *day)
+	}
+	fmt.Fprintln(e.stdout)
 	return nil
+}
+
+// parseSplit reads --split "80,15,5" and --day "08:00-20:00".
+func parseSplit(split, day string) (quotapace.Shape, error) {
+	parts := strings.Split(split, ",")
+	if len(parts) != 3 {
+		return quotapace.Shape{}, fmt.Errorf("--split %q: want three shares, such as 80,15,5", split)
+	}
+	var shares [3]float64
+	for i, p := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil {
+			return quotapace.Shape{}, fmt.Errorf("--split %q: %w", split, err)
+		}
+		shares[i] = v
+	}
+	from, to, ok := strings.Cut(day, "-")
+	if !ok {
+		return quotapace.Shape{}, fmt.Errorf("--day %q: want HH:MM-HH:MM", day)
+	}
+	return quotapace.ShapeFromSplit(from, to, shares[0], shares[1], shares[2])
 }
 
 func validateSchedule(sched quotapace.Schedule, length time.Duration) error {

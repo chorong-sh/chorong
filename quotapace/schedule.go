@@ -19,6 +19,7 @@ type Schedule struct {
 	Rate   float64 `json:"rate"`
 	Offset float64 `json:"offset,omitempty"`
 	Amber  float64 `json:"amber,omitempty"`
+	Shape  *Shape  `json:"shape,omitempty"`
 }
 
 var weekdayNames = map[string]time.Weekday{
@@ -167,6 +168,7 @@ func (s Schedule) PlanAt(now time.Time, latest *Reading) (Plan, bool, error) {
 		Amber:      amber,
 		Rate:       &rate,
 		TZ:         s.TZ,
+		Shape:      s.Shape,
 	}, true, nil
 }
 
