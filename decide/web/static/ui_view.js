@@ -178,6 +178,8 @@ function render(n, ctx) {
     case 'Badge': return badge(n.props);
     case 'PullRequest': return pullRequest(n.props);
     case 'Code': return code(n.props);
+    case 'Details': return el('details', { class: 'ui-details', open: n.props.open },
+      el('summary', { class: 'ui-details-summary', text: n.props.summary }), ...kids());
     case 'Table': return el('div', { class: 'ui-table' },
       boardTable(n.props.columns, n.props.rows, (r) => r.map((c) => (typeof c === 'string' ? c : badge(c))), () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));

@@ -271,3 +271,13 @@ test('uiTree keeps Code as plain or diff text, refusing other variants', () => {
   assert.equal(uiTree(body({ id: 'root', component: 'Code', text: 'x', variant: 'python' })), null);
   assert.equal(uiTree(body({ id: 'root', component: 'Code' })), null);
 });
+
+test('uiTree keeps Details as a summary over one child, closed unless open is true', () => {
+  const t = uiTree(body({ id: 'root', component: 'Details', summary: 'Evidence', child: 'c' }, { id: 'c', component: 'Text', text: 'x' }));
+  assert.deepEqual([t.props, t.children[0].type], [{ summary: 'Evidence', open: false }, 'Text']);
+  const one = (c) => uiTree(body({ id: 'root', component: 'Details', summary: 's', child: 'c', ...c }, { id: 'c', component: 'Divider' }));
+  assert.equal(one({ open: true }).props.open, true);
+  for (const [name, c] of Object.entries({ 'no summary': { summary: undefined }, 'no child': { child: undefined }, 'open string': { open: 'yes' } })) {
+    assert.equal(one(c), null, name);
+  }
+});

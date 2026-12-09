@@ -32,12 +32,12 @@ const (
 // UIComponents lists the components a body may use, in the order errors
 // name them.
 // Table and Chart are decide extensions: the dashboard panel kinds of the
-// same names, as components. BarChart, Badge, PullRequest and Code are
-// decide extensions too.
+// same names, as components. BarChart, Badge, PullRequest, Code and Details
+// are decide extensions too.
 // Other A2UI renderers show them as unknown, so the plain text must carry
 // their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge", "PullRequest", "Code",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge", "PullRequest", "Code", "Details",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -205,6 +205,8 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 			return err
 		}
 		return uiEnum(n.State, "state", uiStates)
+	case "Details":
+		return checkUIDetails(n, raw)
 	case "Code":
 		if _, err := uiString(n.Text, "text", true); err != nil {
 			return err
@@ -251,6 +253,22 @@ func checkUITable(raw json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// checkUIDetails checks a collapsible: a summary line that opens one child.
+func checkUIDetails(n uiNode, raw json.RawMessage) error {
+	var d struct{ Summary, Open json.RawMessage }
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return err
+	}
+	if _, err := uiString(d.Summary, "summary", true); err != nil {
+		return err
+	}
+	if len(d.Open) > 0 && jsonKind(d.Open) != "a boolean" {
+		return fmt.Errorf(`"open" must be a boolean, found %s`, jsonKind(d.Open))
+	}
+	_, err := uiString(n.Child, "child", true)
+	return err
 }
 
 // checkUIPullRequest checks a PR chip: a link with a title and optional
@@ -445,7 +463,7 @@ func uiAmount(raw json.RawMessage, field string) (float64, error) {
 
 // uiKids lists the ids a component points at, in order.
 func uiKids(n uiNode) []string {
-	if *n.Component == "Card" {
+	if *n.Component == "Card" || *n.Component == "Details" {
 		s, _ := uiString(n.Child, "child", true)
 		return []string{s}
 	}

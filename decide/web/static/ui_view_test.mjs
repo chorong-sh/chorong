@@ -267,3 +267,14 @@ test('renderUI draws Code as pre text and colors a diff line by line', async () 
     ['diff-meta', '--- a/x.go\n'], ['diff-meta', '+++ b/x.go\n'], ['diff-meta', '@@ -1,2 +1,2 @@\n'],
     ['diff-ctx', ' ctx\n'], ['diff-del', '-old\n'], ['diff-add', '+new\n']]);
 });
+
+test('renderUI draws Details as a native details element with its summary as text', async () => {
+  const d = (await render({ components: [
+    { id: 'root', component: 'Details', summary: '<b>Evidence</b>', open: true, child: 'c' }, { id: 'c', component: 'Text', text: 'x' }] })).children[0];
+  assert.deepEqual([d.tagName, d.attrs.class, d.attrs.open], ['DETAILS', 'ui-details', '']);
+  assert.deepEqual([d.children[0].tagName, d.children[0].textContent], ['SUMMARY', '<b>Evidence</b>']);
+  assert.equal(d.children[1].tagName, 'P');
+  const closed = (await render({ components: [
+    { id: 'root', component: 'Details', summary: 's', child: 'c' }, { id: 'c', component: 'Divider' }] })).children[0];
+  assert.equal(closed.attrs.open, undefined);
+});

@@ -100,6 +100,10 @@ function node(c) {
     case 'Badge':
       if (!str(c.text) || (c.state !== undefined && !STATES.includes(c.state))) return null;
       return { props: { text: c.text, state: c.state ?? 'info' }, kids: [] };
+    // Details is a decide extension: a summary line that opens one child.
+    case 'Details':
+      if (!str(c.summary) || !str(c.child) || (c.open !== undefined && !bool(c.open))) return null;
+      return { props: { summary: c.summary, open: !!c.open }, kids: [c.child] };
     // Code is a decide extension: preformatted text; the diff variant
     // colors +, - and @@ lines.
     case 'Code':

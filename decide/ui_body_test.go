@@ -441,3 +441,25 @@ func TestValidateUICode(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUIDetails(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "Details", "summary": "Evidence (3 runs)", "open": false, "child": "c"}`,
+		`{"id": "c", "component": "Text", "text": "run 1 failed"}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(details) = %v", err)
+	}
+	for name, tc := range map[string]struct {
+		body json.RawMessage
+		want string
+	}{
+		"no summary":   {uiWith(`{"id": "root", "component": "Details", "child": "c"}`, `{"id": "c", "component": "Divider"}`), `missing "summary"`},
+		"no child":     {uiWith(`{"id": "root", "component": "Details", "summary": "s"}`), `missing "child"`},
+		"open string":  {uiWith(`{"id": "root", "component": "Details", "summary": "s", "open": "yes", "child": "c"}`, `{"id": "c", "component": "Divider"}`), `"open" must be a boolean`},
+		"child absent": {uiWith(`{"id": "root", "component": "Details", "summary": "s", "child": "c"}`), `child "c", which does not exist`},
+		"child unused": {uiWith(`{"id": "root", "component": "Details", "summary": "s", "child": "c"}`, `{"id": "c", "component": "Divider"}`, `{"id": "d", "component": "Divider"}`), `"d" is not reachable`},
+	} {
+		if err := ValidateUI(tc.body); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: ValidateUI = %v, want %q", name, err, tc.want)
+		}
+	}
+}
