@@ -32,11 +32,12 @@ const (
 // UIComponents lists the components a body may use, in the order errors
 // name them.
 // Table and Chart are decide extensions: the dashboard panel kinds of the
-// same names, as components. BarChart and Badge are decide extensions too.
+// same names, as components. BarChart, Badge and PullRequest are decide
+// extensions too.
 // Other A2UI renderers show them as unknown, so the plain text must carry
 // their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge", "PullRequest",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -49,6 +50,10 @@ var (
 	// uiStates color a Badge or a Table cell, like a panel List row's state
 	// plus a neutral info.
 	uiStates = []string{"ok", "warn", "fail", "info"}
+	// A PullRequest's states, as a forge reports them.
+	uiPRStates  = []string{"open", "draft", "merged", "closed"}
+	uiPRChecks  = []string{"pass", "pending", "fail"}
+	uiPRReviews = []string{"approved", "changes", "pending"}
 )
 
 // uiNode is one component with the properties decide reads. Other
@@ -199,6 +204,8 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 			return err
 		}
 		return uiEnum(n.State, "state", uiStates)
+	case "PullRequest":
+		return checkUIPullRequest(raw)
 	case "BarChart":
 		if err := checkUIBarChart(raw); err != nil {
 			return fmt.Errorf("bar chart: %w", err)
@@ -235,6 +242,40 @@ func checkUITable(raw json.RawMessage) error {
 	for i, row := range t.Rows {
 		if len(row) != len(t.Columns) {
 			return fmt.Errorf("table: rows[%d] has %d cells, want %d (one per column)", i, len(row), len(t.Columns))
+		}
+	}
+	return nil
+}
+
+// checkUIPullRequest checks a PR chip: a link with a title and optional
+// state, checks, review and note, all literals the author read off the forge.
+func checkUIPullRequest(raw json.RawMessage) error {
+	var pr struct {
+		URL, Title, State, Checks, Review, Note json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		return err
+	}
+	u, err := uiString(pr.URL, "url", true)
+	if err != nil {
+		return err
+	}
+	if !httpURL(u) {
+		return fmt.Errorf(`"url" must be an absolute http or https link, found %q`, u)
+	}
+	if _, err := uiString(pr.Title, "title", true); err != nil {
+		return err
+	}
+	if _, err := uiString(pr.Note, "note", false); err != nil {
+		return err
+	}
+	for _, e := range []struct {
+		raw     json.RawMessage
+		field   string
+		allowed []string
+	}{{pr.State, "state", uiPRStates}, {pr.Checks, "checks", uiPRChecks}, {pr.Review, "review", uiPRReviews}} {
+		if err := uiEnum(e.raw, e.field, e.allowed); err != nil {
+			return err
 		}
 	}
 	return nil

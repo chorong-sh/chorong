@@ -412,6 +412,12 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .state-warn { color: var(--c-Q); fill: var(--c-Q); }
 .state-fail { color: var(--danger); fill: var(--danger); }
 .state-info { color: var(--muted); }
+.ui-pr { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; padding: .375rem .625rem; border: 1px solid var(--border); border-radius: .5rem; }
+.ui-pr-link { display: flex; gap: .375rem; min-width: 0; flex: 1 1 12rem; color: inherit; text-decoration: none; }
+.ui-pr-link:hover .ui-pr-title { text-decoration: underline; }
+.ui-pr-num { flex: none; white-space: nowrap; font-family: var(--mono); color: var(--muted); }
+.ui-pr-title { font-weight: 600; overflow-wrap: anywhere; }
+.ui-pr-note { flex-basis: 100%; color: var(--muted); font-size: .85rem; }
 .ui-badge { display: inline-block; font-size: .75rem; line-height: 1.4; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45rem; white-space: nowrap; }
 .panel-gauge { display: flex; align-items: center; gap: .75rem; }
 .gauge-svg { width: 12rem; height: .65rem; flex: none; }

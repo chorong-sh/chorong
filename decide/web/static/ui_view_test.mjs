@@ -245,3 +245,15 @@ test('renderUI draws Badges and stated Table cells as state-colored chips, as te
   assert.equal(tds[0].children[0], chips[1], 'the stated cell holds the chip');
   assert.equal(tds[1].textContent, 'plain');
 });
+
+test('renderUI draws a PullRequest as a linked #number and title with state chips', async () => {
+  const root = await render({ components: [{ id: 'root', component: 'PullRequest', url: 'https://github.com/o/r/pull/7',
+    title: '<b>fix</b>', state: 'merged', checks: 'pending', review: 'changes', note: 'n' }] });
+  const pr = root.children[0];
+  assert.equal(pr.attrs.class, 'ui-pr');
+  const a = pr.children[0];
+  assert.deepEqual([a.tagName, a.attrs.href, a.attrs.rel], ['A', 'https://github.com/o/r/pull/7', 'noopener noreferrer']);
+  assert.deepEqual(a.children.map((n) => n.textContent), ['#7', '<b>fix</b>']);
+  assert.deepEqual(pr.children.slice(1).map((n) => [n.attrs.class, n.textContent]), [
+    ['ui-badge state-info', 'merged'], ['ui-badge state-warn', 'CI pending'], ['ui-badge state-fail', 'changes requested'], ['ui-pr-note', 'n']]);
+});

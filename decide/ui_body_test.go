@@ -382,3 +382,42 @@ func TestValidateUIBadgesAndCellStates(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUIPullRequest(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "PullRequest", "url": "https://github.com/o/r/pull/45343",
+	  "title": "costdown: pin image", "state": "open", "checks": "fail", "review": "approved", "note": "waits on #45341"}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(pull request) = %v", err)
+	}
+	if err := ValidateUI(uiWith(`{"id": "root", "component": "PullRequest", "url": "https://x.test/1", "title": "t"}`)); err != nil {
+		t.Fatalf("ValidateUI(bare pull request) = %v", err)
+	}
+	root := func(c string) json.RawMessage {
+		return uiWith(`{"id": "root", "component": "PullRequest", ` + c + `}`)
+	}
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"no url":       {root(`"title": "t"`), []string{`missing "url"`}},
+		"url relative": {root(`"url": "/pull/1", "title": "t"`), []string{`"url" must be an absolute http`}},
+		"url js":       {root(`"url": "javascript:alert(1)", "title": "t"`), []string{`"url" must be an absolute http`}},
+		"no title":     {root(`"url": "https://x.test/1"`), []string{`missing "title"`}},
+		"bad state":    {root(`"url": "https://x.test/1", "title": "t", "state": "green"`), []string{`"state" is "green"`, "open, draft, merged, closed"}},
+		"bad checks":   {root(`"url": "https://x.test/1", "title": "t", "checks": "ok"`), []string{`"checks" is "ok"`, "pass, pending, fail"}},
+		"bad review":   {root(`"url": "https://x.test/1", "title": "t", "review": "lgtm"`), []string{`"review" is "lgtm"`}},
+		"note number":  {root(`"url": "https://x.test/1", "title": "t", "note": 1`), []string{`"note"`}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}
