@@ -32,12 +32,12 @@ const (
 // UIComponents lists the components a body may use, in the order errors
 // name them.
 // Table and Chart are decide extensions: the dashboard panel kinds of the
-// same names, as components. BarChart, Badge and PullRequest are decide
-// extensions too.
+// same names, as components. BarChart, Badge, PullRequest and Code are
+// decide extensions too.
 // Other A2UI renderers show them as unknown, so the plain text must carry
 // their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge", "PullRequest",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge", "PullRequest", "Code",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -47,6 +47,7 @@ var (
 	uiTextVariants   = []string{"body", "caption", "h1", "h2", "h3"}
 	uiListDirections = []string{"vertical", "horizontal"}
 	uiDividerAxes    = []string{"horizontal", "vertical"}
+	uiCodeVariants   = []string{"plain", "diff"}
 	// uiStates color a Badge or a Table cell, like a panel List row's state
 	// plus a neutral info.
 	uiStates = []string{"ok", "warn", "fail", "info"}
@@ -204,6 +205,11 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 			return err
 		}
 		return uiEnum(n.State, "state", uiStates)
+	case "Code":
+		if _, err := uiString(n.Text, "text", true); err != nil {
+			return err
+		}
+		return uiEnum(n.Variant, "variant", uiCodeVariants)
 	case "PullRequest":
 		return checkUIPullRequest(raw)
 	case "BarChart":

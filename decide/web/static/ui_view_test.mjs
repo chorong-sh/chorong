@@ -257,3 +257,13 @@ test('renderUI draws a PullRequest as a linked #number and title with state chip
   assert.deepEqual(pr.children.slice(1).map((n) => [n.attrs.class, n.textContent]), [
     ['ui-badge state-info', 'merged'], ['ui-badge state-warn', 'CI pending'], ['ui-badge state-fail', 'changes requested'], ['ui-pr-note', 'n']]);
 });
+
+test('renderUI draws Code as pre text and colors a diff line by line', async () => {
+  const plain = (await render({ components: [{ id: 'root', component: 'Code', text: '<b>x</b>' }] })).children[0];
+  assert.deepEqual([plain.tagName, plain.attrs.class, plain.children[0].textContent], ['PRE', 'ui-code', '<b>x</b>']);
+  const diff = (await render({ components: [{ id: 'root', component: 'Code', variant: 'diff',
+    text: '--- a/x.go\n+++ b/x.go\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new' }] })).children[0];
+  assert.deepEqual(diff.children[0].children.map((s) => [s.attrs.class, s.textContent]), [
+    ['diff-meta', '--- a/x.go\n'], ['diff-meta', '+++ b/x.go\n'], ['diff-meta', '@@ -1,2 +1,2 @@\n'],
+    ['diff-ctx', ' ctx\n'], ['diff-del', '-old\n'], ['diff-add', '+new\n']]);
+});
