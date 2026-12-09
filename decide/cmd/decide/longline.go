@@ -30,7 +30,8 @@ A person reads this in an inbox, often at a glance. Expected shape:
 
 // resolveVerbatim returns the verbatim draft from --verbatim or --verbatim-file.
 // The file is read byte for byte. Passing both is a usage error.
-// readUIFile reads and checks an A2UI rich body (see decide.ValidateUI).
+// readUIFile reads an A2UI rich body, flattens one written as a tree (see
+// decide.FlattenUI) and checks it (see decide.ValidateUI).
 // No path means no body.
 func readUIFile(path string) (json.RawMessage, error) {
 	if path == "" {
@@ -39,6 +40,9 @@ func readUIFile(path string) (json.RawMessage, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: user-specified body file path
 	if err != nil {
 		return nil, fmt.Errorf("decide ui file: %w", err)
+	}
+	if raw, err = decide.FlattenUI(raw); err != nil {
+		return nil, err
 	}
 	if err := decide.ValidateUI(raw); err != nil {
 		return nil, err
