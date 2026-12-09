@@ -421,3 +421,23 @@ func TestValidateUIPullRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUICode(t *testing.T) {
+	for _, c := range []string{
+		`{"id": "root", "component": "Code", "text": "x := 1"}`,
+		`{"id": "root", "component": "Code", "text": "@@ -1 +1 @@\n-a\n+b", "variant": "diff"}`,
+	} {
+		if err := ValidateUI(uiWith(c)); err != nil {
+			t.Errorf("ValidateUI(%s) = %v", c, err)
+		}
+	}
+	for c, want := range map[string]string{
+		`{"id": "root", "component": "Code"}`:                                   `missing "text"`,
+		`{"id": "root", "component": "Code", "text": ["a"]}`:                    `"text" must be a literal string`,
+		`{"id": "root", "component": "Code", "text": "x", "variant": "python"}`: `"variant" is "python", want one of plain, diff`,
+	} {
+		if err := ValidateUI(uiWith(c)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateUI(%s) = %v, want %q", c, err, want)
+		}
+	}
+}

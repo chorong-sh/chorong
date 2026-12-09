@@ -100,6 +100,11 @@ function node(c) {
     case 'Badge':
       if (!str(c.text) || (c.state !== undefined && !STATES.includes(c.state))) return null;
       return { props: { text: c.text, state: c.state ?? 'info' }, kids: [] };
+    // Code is a decide extension: preformatted text; the diff variant
+    // colors +, - and @@ lines.
+    case 'Code':
+      if (!str(c.text) || (c.variant !== undefined && !['plain', 'diff'].includes(c.variant))) return null;
+      return { props: { text: c.text, variant: c.variant ?? 'plain' }, kids: [] };
     // PullRequest is a decide extension: a PR chip with literal states the
     // author read off the forge. The number comes from the link.
     case 'PullRequest': {

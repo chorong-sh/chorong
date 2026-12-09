@@ -264,3 +264,10 @@ test('uiTree keeps a PullRequest chip with its number from the link, refusing ba
   };
   for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
 });
+
+test('uiTree keeps Code as plain or diff text, refusing other variants', () => {
+  assert.deepEqual(uiTree(body({ id: 'root', component: 'Code', text: 'x' })).props, { text: 'x', variant: 'plain' });
+  assert.deepEqual(uiTree(body({ id: 'root', component: 'Code', text: '-a\n+b', variant: 'diff' })).props, { text: '-a\n+b', variant: 'diff' });
+  assert.equal(uiTree(body({ id: 'root', component: 'Code', text: 'x', variant: 'python' })), null);
+  assert.equal(uiTree(body({ id: 'root', component: 'Code' })), null);
+});
