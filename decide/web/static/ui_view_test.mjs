@@ -97,6 +97,36 @@ test('renderUI draws a Table as a real table and a Chart as the panel sparkline 
   } finally { globalThis.document = prev; }
 });
 
+test('renderUI draws a BarChart as one row per bar: label, filled track, value/max (pct%) and note', async () => {
+  const prev = globalThis.document;
+  globalThis.document = {
+    createElement: (t) => new FakeEl(t),
+    createElementNS: (_ns, t) => new FakeEl(t),
+    createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }),
+  };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI({ components: [{ id: 'root', component: 'BarChart', bars: [
+      { label: 'funcs', value: 4, max: 4 },
+      { label: '<b>branches</b>', value: 13, max: 15, note: '2 error paths' },
+      { label: 'mem', value: 0, max: 8, note: '' },
+    ], unit: ' GB' }] });
+    const chart = root.children[0];
+    assert.equal(chart.attrs.class, 'ui-bar-chart');
+    assert.equal(chart.attrs.role, 'list');
+    const rows = chart.children;
+    assert.deepEqual(rows.map((r) => r.attrs.role), ['listitem', 'listitem', 'listitem']);
+    const text = (r, cls) => all(r).find((n) => n.attrs?.class === cls)?.textContent;
+    assert.deepEqual(rows.map((r) => text(r, 'bar-label')), ['funcs', '<b>branches</b>', 'mem'], 'labels stay text');
+    assert.deepEqual(rows.map((r) => text(r, 'bar-num')), ['4/4 GB (100%)', '13/15 GB (87%)', '0/8 GB (0%)']);
+    assert.deepEqual(rows.map((r) => text(r, 'bar-note')), [undefined, '2 error paths', undefined]);
+    const fills = rows.map((r) => all(r).find((n) => n.attrs?.class === 'bar-fill').attrs.width);
+    assert.deepEqual(fills, ['100.0%', '86.7%', '0.0%']);
+    const svg = all(rows[1]).find((n) => n.attrs?.class === 'bar-svg');
+    assert.equal(svg.attrs['aria-label'], '<b>branches</b>: 13/15 GB (87%)');
+  } finally { globalThis.document = prev; }
+});
+
 const inputBody = { components: [
   { id: 'root', component: 'Column', children: ['prs', 'force', 'why', 'when', 'risk'] },
   { id: 'prs', component: 'ChoicePicker', label: 'PRs', variant: 'multipleSelection',

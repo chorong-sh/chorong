@@ -117,6 +117,45 @@ test('uiTree refuses malformed or oversized Tables and Charts, so the text shows
   for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
 });
 
+test('uiTree keeps a BarChart, each bar against its own max or the chart one', () => {
+  const t = uiTree(body({ id: 'root', component: 'BarChart', max: 4, unit: '', bars: [
+    { label: 'funcs', value: 4 },
+    { label: 'branches', value: 13, max: 15, note: '2 error paths' },
+    { label: 'none', value: 0, note: null },
+  ] }));
+  assert.equal(t.type, 'BarChart');
+  assert.deepEqual(t.props, { bars: [
+    { label: 'funcs', value: 4, max: 4 },
+    { label: 'branches', value: 13, max: 15, note: '2 error paths' },
+    { label: 'none', value: 0, max: 4 },
+  ] });
+});
+
+test('uiTree refuses a malformed BarChart instead of clipping it, so the text shows', () => {
+  const one = (c) => uiTree(body({ id: 'root', component: 'BarChart', ...c }));
+  const bar = (b) => ({ bars: [{ label: 'x', value: 1, max: 2, ...b }] });
+  const bad = {
+    'no bars': {},
+    'zero bars': { bars: [] },
+    'many bars': { bars: Array.from({ length: LIMITS.bars + 1 }, () => ({ label: 'x', value: 1, max: 2 })) },
+    'bar not object': { bars: [3] },
+    'no label': bar({ label: undefined }),
+    'label number': bar({ label: 1 }),
+    'note object': bar({ note: {} }),
+    'value string': bar({ value: '1' }),
+    'value infinite': bar({ value: Infinity }),
+    'value negative': bar({ value: -1 }),
+    'value above max': bar({ value: 3 }),
+    'above chart max': { max: 4, bars: [{ label: 'x', value: 5 }] },
+    'no max': { bars: [{ label: 'x', value: 1 }] },
+    'max zero': bar({ value: 0, max: 0 }),
+    'bar max null': { max: 4, bars: [{ label: 'x', value: 1, max: null }] },
+    'chart max string': { max: '4', bars: [{ label: 'x', value: 1 }] },
+    'unit object': { unit: {}, ...bar({}) },
+  };
+  for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
+});
+
 const inputs = body(
   { id: 'root', component: 'Column', children: ['prs', 'force', 'why', 'when', 'risk'] },
   { id: 'prs', component: 'ChoicePicker', label: 'PRs', variant: 'multipleSelection',
