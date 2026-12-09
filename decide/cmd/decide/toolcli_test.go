@@ -19,6 +19,7 @@ func TestDecideToolCLIConformance(t *testing.T) {
 		NewTool: func(homeDir, workDir string, inst toolcli.Installer) toolcli.Tool {
 			t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
 			t.Setenv("DECIDE_HUB", "")
+			t.Setenv("HOME", homeDir)
 			exe := filepath.Join(t.TempDir(), "decide")
 			if err := os.WriteFile(exe, []byte("bin"), 0o600); err != nil {
 				t.Fatal(err)
@@ -42,6 +43,7 @@ func TestDecideToolCLIConformance(t *testing.T) {
 func TestDecideExtraDoctorChecks(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DECIDE_HUB", "")
+	t.Setenv("HOME", t.TempDir())
 
 	hubRes := checkDecideHub(context.Background(), true)
 	if hubRes.Status != toolcli.StatusOK {
@@ -140,6 +142,7 @@ func TestDecideDoctorFlagsStaleSkill(t *testing.T) {
 	workDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
 	t.Setenv("DECIDE_HUB", "")
+	t.Setenv("HOME", homeDir)
 
 	exe := filepath.Join(t.TempDir(), "decide")
 	if err := os.WriteFile(exe, []byte("bin"), 0o600); err != nil {
@@ -217,6 +220,7 @@ func TestDecideDoctorWarnsOnRemovedListArchiveNotes(t *testing.T) {
 	xdg := filepath.Join(homeDir, ".config")
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("DECIDE_HUB", "")
+	t.Setenv("HOME", homeDir)
 
 	exe := filepath.Join(t.TempDir(), "decide")
 	if err := os.WriteFile(exe, []byte("bin"), 0o600); err != nil {
@@ -271,6 +275,7 @@ func TestDecideDoctorWarnsOnUnaliasedDuplicateAgents(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", xdgConfig)
 	t.Setenv("XDG_STATE_HOME", xdgState)
 	t.Setenv("DECIDE_HUB", "")
+	t.Setenv("HOME", homeDir)
 
 	ledDir := filepath.Join(xdgState, "decide")
 	led, err := decide.Open(ledDir)

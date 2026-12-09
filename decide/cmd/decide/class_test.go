@@ -14,7 +14,14 @@ func TestAskClassesPrefixesAndRequireClassSwitch(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("HERDR_PANE_ID", "")
 
-	// Missing --class files a decision with a deprecation warning.
+	// Before requireClassAfter, missing --class files a decision with a deprecation warning.
+	cfgDir := filepath.Join(cfg, "decide")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"requireClassAfter": "2099-01-01"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "Pick one?")
 	if code != 0 {
 		t.Fatalf("ask without --class = %d\n%s", code, stderr)
@@ -27,10 +34,6 @@ func TestAskClassesPrefixesAndRequireClassSwitch(t *testing.T) {
 	}
 
 	// With requireClass=true, missing --class is an error.
-	cfgDir := filepath.Join(cfg, "decide")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"requireClass": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

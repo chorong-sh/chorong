@@ -262,7 +262,7 @@ func TestOwnerRepliesOnlyRefusesANamedSender(t *testing.T) {
 	fakeWhoami(t, "ops/other\nwhen: x\n", nil)
 	writeSendConfig(t, os.Getenv("XDG_CONFIG_HOME"))
 	stdout, stderr, code := runCLI(
-		"ask", "--owner", "ada", "--owner-replies-only", "--kind", "relay",
+		"ask", "--class", "decision", "--owner", "ada", "--owner-replies-only", "--kind", "relay",
 		"--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--notify-pane", "p1", "post it?",
 	)
@@ -288,7 +288,7 @@ func TestOwnerRepliesOnlyAcceptsTheOwner(t *testing.T) {
 	fakeWhoami(t, "ops/inbox\nwhen: x\n", nil)
 	writeSendConfig(t, os.Getenv("XDG_CONFIG_HOME"))
 	stdout, stderr, code := runCLI(
-		"ask", "--owner", "ops/inbox", "--owner-replies-only", "--kind", "relay",
+		"ask", "--class", "decision", "--owner", "ops/inbox", "--owner-replies-only", "--kind", "relay",
 		"--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--notify-pane", "p1", "post it?",
 	)

@@ -23,7 +23,7 @@ func TestHubAskPassesTheCallerHandle(t *testing.T) {
 	herdr.Write("local.agents", herdrAgentsW1P3)
 	t.Setenv("HERDR_PANE_ID", "w1:p3")
 	var stderr bytes.Buffer
-	if code := run([]string{"ask", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
+	if code := run([]string{"ask", "--class", "decision", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
 		t.Fatalf("ask = %d, stderr %q", code, stderr.String())
 	}
 	if env := fake.Lines("decide.env"); !slices.Contains(env, "DECIDE_AS_HANDLE=herdr:m2/s/w1:p3") {
@@ -38,7 +38,7 @@ func TestHubMachineEnvOverridesConfig(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p3")
 	t.Setenv("DECIDE_MACHINE", "m2")
 	var stderr bytes.Buffer
-	if code := run([]string{"ask", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
+	if code := run([]string{"ask", "--class", "decision", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
 		t.Fatalf("ask = %d, stderr %q", code, stderr.String())
 	}
 	if env := fake.Lines("decide.env"); !slices.Contains(env, "DECIDE_AS_HANDLE=herdr:m2/s/w1:p3") {
@@ -51,7 +51,7 @@ func TestHubAskNeedsAMachine(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p3")
 	t.Setenv("DECIDE_MACHINE", "")
 	var stderr bytes.Buffer
-	code := run([]string{"ask", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr)
+	code := run([]string{"ask", "--class", "decision", "--owner", "ada", "q"}, &bytes.Buffer{}, &stderr)
 	if code == 0 || !strings.Contains(stderr.String(), `hub mode needs "machine"`) {
 		t.Fatalf("ask = %d, stderr %q", code, stderr.String())
 	}
@@ -86,7 +86,7 @@ func onHub(t *testing.T, handle string) {
 
 func askJSON(t *testing.T, extra ...string) decide.Item {
 	t.Helper()
-	args := []string{"ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--json"}
+	args := []string{"ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--json"}
 	args = append(args, extra...)
 	args = append(args, "q")
 	stdout, stderr, code := runCLI(args...)
@@ -123,7 +123,7 @@ func TestHubAskKeepsAnExplicitPaneOnTheCallerMachine(t *testing.T) {
 func TestHubAskTrustsTheCallerOnlyOverSSH(t *testing.T) {
 	onHub(t, "herdr:m2/s/p3")
 	t.Setenv("SSH_CONNECTION", "")
-	_, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:A", "--option", "b:B", "--rec", "a", "q")
+	_, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:A", "--option", "b:B", "--rec", "a", "q")
 	if code == 0 || !strings.Contains(stderr, "DECIDE_AS_HANDLE is only trusted over ssh") {
 		t.Fatalf("ask = %d, stderr %q", code, stderr)
 	}

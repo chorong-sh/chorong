@@ -27,7 +27,7 @@ func TestUIFileOnAskAndReply(t *testing.T) {
   {"id": "h", "component": "Text", "text": "Disk alert"},
   {"id": "c", "component": "Text", "text": "node-7 at 91%", "variant": "caption"}
 ]}`)
-	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--ui-file", good, "Disk alert on node-7?")
 	if code != 0 {
 		t.Fatalf("ask --ui-file = %d\n%s", code, stderr)
@@ -51,14 +51,14 @@ func TestUIFileOnAskAndReply(t *testing.T) {
 func TestUIFileRejectsBadBodiesLoudly(t *testing.T) {
 	useState(t)
 	bad := writeUIFile(t, `{"components": [{"id": "root", "component": "Button", "child": "x"}]}`)
-	_, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+	_, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--ui-file", bad, "Disk alert on node-7?")
 	if code != 2 || !strings.Contains(stderr, `unknown component "Button"`) || !strings.Contains(stderr, "want one of Text") {
 		t.Fatalf("ask with bad ui = %d\n%s", code, stderr)
 	}
 	assertNoItems(t)
 
-	_, stderr, code = runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+	_, stderr, code = runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--ui-file", filepath.Join(t.TempDir(), "missing.json"), "Disk alert on node-7?")
 	if code != 2 || !strings.Contains(stderr, "decide ui file") {
 		t.Fatalf("ask with missing ui file = %d\n%s", code, stderr)
@@ -68,7 +68,7 @@ func TestUIFileRejectsBadBodiesLoudly(t *testing.T) {
 func TestShowSummarizesAnsweredInputValues(t *testing.T) {
 	useState(t)
 	body := writeUIFile(t, `{"components": [{"id": "root", "component": "CheckBox", "label": "Skip optibot", "value": false}]}`)
-	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--ui-file", body, "Enqueue now?")
 	if code != 0 {
 		t.Fatalf("ask = %d\n%s", code, stderr)
@@ -98,7 +98,7 @@ func TestAttachOnAskAndReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := writeUIFile(t, `{"components": [{"id": "root", "component": "Image", "url": "attachment:shot.png", "description": "login page"}]}`)
-	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--attach", shot, "--ui-file", body, "Is this the login bug?")
 	if code != 0 {
 		t.Fatalf("ask --attach = %d\n%s", code, stderr)
@@ -135,7 +135,7 @@ func TestAttachOnAskAndReply(t *testing.T) {
 
 func TestEditUpdatesTheLatestAgentMessageInPlace(t *testing.T) {
 	useState(t)
-	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "Roll out the fix?")
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "Roll out the fix?")
 	if code != 0 {
 		t.Fatalf("ask = %d\n%s", code, stderr)
 	}
@@ -176,7 +176,7 @@ func TestShowGivesAttachmentPaths(t *testing.T) {
 	if err := os.WriteFile(shot, append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--attach", shot, "Is this the login bug?")
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--attach", shot, "Is this the login bug?")
 	if code != 0 {
 		t.Fatalf("ask --attach = %d\n%s", code, stderr)
 	}

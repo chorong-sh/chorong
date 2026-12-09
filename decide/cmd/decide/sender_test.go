@@ -174,7 +174,7 @@ func TestShowNamesTheOwnerOnceWhenTheyReply(t *testing.T) {
 	inHerdrPane(t)
 	fakeWhoami(t, "ops/inbox\nwhen: x\n", nil)
 	writeSendConfig(t, os.Getenv("XDG_CONFIG_HOME"))
-	stdout, stderr, code := runCLI("ask", "--owner", "ops/inbox", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "post it?")
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ops/inbox", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "post it?")
 	if code != 0 {
 		t.Fatalf("ask = %d\n%s", code, stderr)
 	}

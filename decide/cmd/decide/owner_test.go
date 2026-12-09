@@ -167,7 +167,7 @@ func TestHubAskSendsTheTabLabelAndBusNames(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p3")
 	fakeWhoami(t, "ops/inbox\nwhen: x\nops/triage\nwhen: y\n", nil)
 	var stderr bytes.Buffer
-	if code := run([]string{"ask", "--kind", "relay", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
+	if code := run([]string{"ask", "--class", "decision", "--kind", "relay", "q"}, &bytes.Buffer{}, &stderr); code != 0 {
 		t.Fatalf("ask = %d, stderr %q", code, stderr.String())
 	}
 	env := fake.Lines("decide.env")

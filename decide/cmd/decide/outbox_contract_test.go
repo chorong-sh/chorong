@@ -25,7 +25,7 @@ func TestOutboxAskKeepsOptions(t *testing.T) {
 
 	const owner = "outbox-bot"
 	stdout, stderr, code := runDecideChildAsSender(t, owner,
-		"ask",
+		"ask", "--class", "decision",
 		"--class", "approval",
 		"--kind", "relay",
 		"--verbatim", "Ship the note.",
@@ -97,7 +97,7 @@ func TestOutboxQuietDoneClosesWithoutUnread(t *testing.T) {
 
 	const owner = "outbox-bot"
 	stdout, stderr, code := runDecideChildAsSender(t, owner,
-		"ask",
+		"ask", "--class", "decision",
 		"--class", "approval",
 		"--kind", "relay",
 		"--verbatim", "Ship the note.",
