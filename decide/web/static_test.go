@@ -191,6 +191,20 @@ func TestForcedThemeStylesFormControls(t *testing.T) {
 	}
 }
 
+// A Chart in a message is the thing being reported, not a dashboard
+// sparkline, so it grows with the column instead of staying 4rem tall.
+func TestMessageChartsGrowWithTheColumn(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		".ui-chart .chart-svg { max-width: none; height: auto; }",
+		".ui-chart .chart-svg * { vector-effect: non-scaling-stroke; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
+
 // Hidden row buttons must not hold their width, or the owner and question
 // are cut short on every row with a mouse.
 func TestRowActionsOverlayOnHoverDevices(t *testing.T) {

@@ -236,6 +236,8 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-table .board tbody th { font-weight: 500; }
 @media (max-width: 639px) { .ui-table .board :is(th, td) { padding-inline: .35rem; white-space: normal; overflow-wrap: normal; } }
 .ui-chart { margin: 0; }
+.ui-chart .chart-svg { max-width: none; height: auto; }
+.ui-chart .chart-svg * { vector-effect: non-scaling-stroke; }
 .ui-bar-chart { display: grid; grid-template-columns: fit-content(40%) minmax(4rem, 1fr) auto; gap: .375rem .75rem; align-items: center; }
 .bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .bar-label { overflow-wrap: anywhere; }
