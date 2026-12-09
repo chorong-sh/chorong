@@ -412,6 +412,9 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .state-warn { color: var(--c-Q); fill: var(--c-Q); }
 .state-fail { color: var(--danger); fill: var(--danger); }
 .state-info { color: var(--muted); }
+.ui-details { border: 1px solid var(--border); border-radius: .375rem; padding: .375rem .625rem; }
+.ui-details-summary { cursor: pointer; font-weight: 600; }
+.ui-details[open] > .ui-details-summary { margin-bottom: .375rem; }
 .ui-code { margin: 0; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--surface); font-family: var(--mono); font-size: .8rem; line-height: 1.45; overflow-x: auto; white-space: pre; }
 .ui-code[data-variant="diff"] code > span { display: block; width: max-content; min-width: 100%; }
 .ui-code .diff-add { color: var(--c-T); background: color-mix(in srgb, var(--c-T) 12%, transparent); }

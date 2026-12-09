@@ -109,6 +109,7 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `BarChart` | decide extension: `bars` (1 to 100 `{"label", "value", "max", "note"}`; `value` from 0 to `max`), `max` (the default for every bar, above 0), `unit` |
 | `Badge`   | decide extension: `text` (required), `state` `ok`, `warn`, `fail` or `info` (default) |
 | `PullRequest` | decide extension: `url` (required, http or https), `title` (required), `state` `open`/`draft`/`merged`/`closed`, `checks` `pass`/`pending`/`fail`, `review` `approved`/`changes`/`pending`, `note` |
+| `Details` | decide extension: `summary` (required), `child` (one id), `open` (a boolean, default false) |
 | `Code`    | decide extension: `text` (required), `variant` `plain` (default) or `diff` |
 | `CheckBox` | `label` (required), `value` (a boolean) |
 | `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
