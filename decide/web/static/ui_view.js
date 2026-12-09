@@ -59,6 +59,8 @@ function barChart({ bars, unit = '' }) {
   }));
 }
 
+const badge = ({ text, state = 'info' }) => el('span', { class: `ui-badge state-${state}`, text });
+
 const SHA = /^[0-9a-f]{64}$/;
 const attachmentURL = (a) => (a && SHA.test(a.sha256) ? '/api/v1/attachments/' + a.sha256 : null);
 
@@ -152,8 +154,9 @@ function render(n, ctx) {
       return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
         text: '🖼 ' + (n.props.description || n.props.url) });
     }
+    case 'Badge': return badge(n.props);
     case 'Table': return el('div', { class: 'ui-table' },
-      boardTable(n.props.columns, n.props.rows, (r) => r, () => ({ tabindex: false })));
+      boardTable(n.props.columns, n.props.rows, (r) => r.map((c) => (typeof c === 'string' ? c : badge(c))), () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));
     case 'BarChart': return barChart(n.props);
   }

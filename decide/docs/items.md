@@ -104,9 +104,10 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Tabs`    | `tabs` (1 to 12 `{"title", "child"}`, each child one id); decide web shows the first tab |
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
-| `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
+| `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean, null or `{"text", "state"}` per column) |
 | `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
 | `BarChart` | decide extension: `bars` (1 to 100 `{"label", "value", "max", "note"}`; `value` from 0 to `max`), `max` (the default for every bar, above 0), `unit` |
+| `Badge`   | decide extension: `text` (required), `state` `ok`, `warn`, `fail` or `info` (default) |
 | `CheckBox` | `label` (required), `value` (a boolean) |
 | `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
 | `TextField` | `label` (required), `value` (a string, at most 4096 bytes), `placeholder`, `variant` `shortText`, `longText`, `number` or `obscured` |
@@ -125,7 +126,10 @@ scrolls sideways when wide, and a `Chart` as the panel sparkline with a
 summary line (latest, min, max, limit, projection). `BarChart` is a decide
 extension with no panel kind behind it: one row per bar with the label, a
 track filled to `value`/`max`, then `value/max (pct%)` and the note. A value
-above its max is refused, not drawn as a full bar. Another A2UI renderer
+above its max is refused, not drawn as a full bar. `Badge` is a decide
+extension too: a short label in a pill colored by `state` (green, amber,
+red, gray). A `Table` cell written as `{"text": "red", "state": "fail"}`
+draws the same pill inside the table. Another A2UI renderer
 shows these as unknown components, and the TUI, push and `--json` readers
 show only the text, so the text must carry what they hold: name the rows
 that matter (`#44152 green, #44125 red`) or the headline numbers (`47%
