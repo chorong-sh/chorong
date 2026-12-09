@@ -249,3 +249,18 @@ test('uiTree keeps Badges and {text, state} Table cells, refusing unknown states
   };
   for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
 });
+
+test('uiTree keeps a PullRequest chip with its number from the link, refusing bad links or states', () => {
+  const t = uiTree(body({ id: 'root', component: 'PullRequest', url: 'https://github.com/o/r/pull/45343?x=1',
+    title: 'pin image', state: 'open', checks: 'fail', review: 'approved', note: 'waits on #45341' }));
+  assert.deepEqual(t.props, { url: 'https://github.com/o/r/pull/45343?x=1', title: 'pin image', note: 'waits on #45341',
+    number: '45343', state: 'open', checks: 'fail', review: 'approved' });
+  assert.deepEqual(uiTree(body({ id: 'root', component: 'PullRequest', url: 'https://x.test/a', title: 't' })).props,
+    { url: 'https://x.test/a', title: 't' });
+  const one = (c) => uiTree(body({ id: 'root', component: 'PullRequest', url: 'https://x.test/pull/1', title: 't', ...c }));
+  const bad = {
+    'no url': { url: undefined }, 'js url': { url: 'javascript:alert(1)' }, 'no title': { title: undefined },
+    'bad state': { state: 'green' }, 'bad checks': { checks: 'ok' }, 'bad review': { review: 'lgtm' }, 'note object': { note: {} },
+  };
+  for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
+});

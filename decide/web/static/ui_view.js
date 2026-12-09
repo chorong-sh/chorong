@@ -61,6 +61,21 @@ function barChart({ bars, unit = '' }) {
 
 const badge = ({ text, state = 'info' }) => el('span', { class: `ui-badge state-${state}`, text });
 
+// PR chip badges: what each literal state reads as, and its color.
+const PR_BADGES = {
+  state: { open: ['open', 'ok'], draft: ['draft', 'info'], merged: ['merged', 'info'], closed: ['closed', 'fail'] },
+  checks: { pass: ['CI pass', 'ok'], pending: ['CI pending', 'warn'], fail: ['CI fail', 'fail'] },
+  review: { approved: ['approved', 'ok'], changes: ['changes requested', 'fail'], pending: ['review pending', 'warn'] },
+};
+
+function pullRequest(p) {
+  const chips = Object.entries(PR_BADGES).filter(([k]) => p[k]).map(([k, m]) => badge({ text: m[p[k]][0], state: m[p[k]][1] }));
+  return el('div', { class: 'ui-pr' },
+    el('a', { class: 'ui-pr-link', href: p.url, target: '_blank', rel: 'noopener noreferrer' },
+      ...(p.number ? [el('span', { class: 'ui-pr-num', text: '#' + p.number })] : []), el('span', { class: 'ui-pr-title', text: p.title })),
+    ...chips, ...(p.note ? [el('span', { class: 'ui-pr-note', text: p.note })] : []));
+}
+
 const SHA = /^[0-9a-f]{64}$/;
 const attachmentURL = (a) => (a && SHA.test(a.sha256) ? '/api/v1/attachments/' + a.sha256 : null);
 
@@ -155,6 +170,7 @@ function render(n, ctx) {
         text: '🖼 ' + (n.props.description || n.props.url) });
     }
     case 'Badge': return badge(n.props);
+    case 'PullRequest': return pullRequest(n.props);
     case 'Table': return el('div', { class: 'ui-table' },
       boardTable(n.props.columns, n.props.rows, (r) => r.map((c) => (typeof c === 'string' ? c : badge(c))), () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));

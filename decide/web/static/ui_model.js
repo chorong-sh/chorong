@@ -34,6 +34,7 @@ const INPUTS = ['CheckBox', 'ChoicePicker', 'TextField', 'DateTimeInput', 'Slide
 const TEXT_FIELD_VARIANTS = ['longText', 'number', 'shortText', 'obscured'];
 const DATE_RE = { date: /^\d{4}-\d{2}-\d{2}$/, time: /^\d{2}:\d{2}(:\d{2})?$/,
   'datetime-local': /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/ };
+const PR_ENUMS = { state: ['open', 'draft', 'merged', 'closed'], checks: ['pass', 'pending', 'fail'], review: ['approved', 'changes', 'pending'] };
 const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 // node returns { props, kids } for one component, or null when it is
@@ -99,6 +100,18 @@ function node(c) {
     case 'Badge':
       if (!str(c.text) || (c.state !== undefined && !STATES.includes(c.state))) return null;
       return { props: { text: c.text, state: c.state ?? 'info' }, kids: [] };
+    // PullRequest is a decide extension: a PR chip with literal states the
+    // author read off the forge. The number comes from the link.
+    case 'PullRequest': {
+      const { url, title, note } = c;
+      if (!str(url) || !httpURL(url) || !str(title) || !optStr(note)) return null;
+      const props = { url, title, note: note || undefined, number: /\/(?:pull|merge_requests)\/(\d+)/.exec(new URL(url).pathname)?.[1] };
+      for (const [k, allowed] of Object.entries(PR_ENUMS)) {
+        if (c[k] !== undefined && !allowed.includes(c[k])) return null;
+        props[k] = c[k];
+      }
+      return { props: compact(props), kids: [] };
+    }
     // BarChart is a decide extension: labelled values against a max, the
     // bar's own or the chart's. A value above its max refuses the body
     // rather than drawing a full bar.
