@@ -70,7 +70,10 @@ type PanelChartProjection struct {
 
 // PanelChartData is the data payload for PanelKindChart.
 type PanelChartData struct {
-	Series     []PanelChartPoint     `json:"series"`
+	Series []PanelChartPoint `json:"series"`
+	// Plan is an optional second line the series is read against, such as
+	// a budget's pace; it shares the series' time axis and value scale.
+	Plan       []PanelChartPoint     `json:"plan,omitempty"`
 	Unit       string                `json:"unit,omitempty"`
 	Limit      *float64              `json:"limit,omitempty"`
 	Projection *PanelChartProjection `json:"projection,omitempty"`
@@ -177,6 +180,7 @@ type rawChartProjection struct {
 func validatePanelChart(data json.RawMessage) error {
 	var raw struct {
 		Series     []rawChartPoint     `json:"series"`
+		Plan       []rawChartPoint     `json:"plan"`
 		Unit       string              `json:"unit"`
 		Limit      *float64            `json:"limit"`
 		Projection *rawChartProjection `json:"projection"`
@@ -184,7 +188,13 @@ func validatePanelChart(data json.RawMessage) error {
 	if err := decodeJSONObject(data, &raw); err != nil {
 		return err
 	}
-	if err := validateChartSeries(raw.Series); err != nil {
+	if raw.Series == nil {
+		return fmt.Errorf("missing required field %q", "series")
+	}
+	if err := validateChartPoints("series", raw.Series); err != nil {
+		return err
+	}
+	if err := validateChartPoints("plan", raw.Plan); err != nil {
 		return err
 	}
 	if raw.Limit != nil {
@@ -195,18 +205,15 @@ func validatePanelChart(data json.RawMessage) error {
 	return validateChartProjection(raw.Projection)
 }
 
-func validateChartSeries(series []rawChartPoint) error {
-	if series == nil {
-		return fmt.Errorf("missing required field %q", "series")
-	}
-	for i, pt := range series {
+func validateChartPoints(field string, points []rawChartPoint) error {
+	for i, pt := range points {
 		if pt.T == nil || strings.TrimSpace(*pt.T) == "" {
-			return fmt.Errorf("series[%d]: missing required field %q", i, "t")
+			return fmt.Errorf("%s[%d]: missing required field %q", field, i, "t")
 		}
 		if pt.V == nil {
-			return fmt.Errorf("series[%d]: missing required field %q", i, "v")
+			return fmt.Errorf("%s[%d]: missing required field %q", field, i, "v")
 		}
-		if err := checkFinite(*pt.V, fmt.Sprintf("series[%d].v", i)); err != nil {
+		if err := checkFinite(*pt.V, fmt.Sprintf("%s[%d].v", field, i)); err != nil {
 			return err
 		}
 	}

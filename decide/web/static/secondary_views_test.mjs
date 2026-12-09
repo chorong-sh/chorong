@@ -206,6 +206,27 @@ test('dashboard ordering, built-in panels, and panel kind models', () => {
   assert.equal(cm.latest, 50);
   assert.equal(cm.limit, 100);
   assert.equal(cm.projection.at, '2026-01-01T13:00:00Z');
+  // Points sit at their time, so the 2h projection gets twice the width of the 1h of data.
+  assert.deepEqual(cm.points.map((p) => +p.x.toFixed(3)), [0, 0.333]);
+  assert.equal(cm.projection.x, 1);
+});
+
+test('chartModel draws the plan on the same time axis and value scale as the series', () => {
+  const cm = chartModel({
+    series: [{ t: '2026-01-01T10:00:00Z', v: 20 }, { t: '2026-01-01T12:00:00Z', v: 60 }],
+    plan: [{ t: '2026-01-01T10:00:00Z', v: 0 }, { t: '2026-01-01T14:00:00Z', v: 120 }],
+  });
+  assert.equal(cm.min, 0);
+  assert.equal(cm.max, 120);
+  assert.deepEqual(cm.points.map((p) => p.x), [0, 0.5]);
+  assert.deepEqual(cm.planPoints.map((p) => [p.x, p.y]), [[0, 1], [1, 0]]);
+  assert.equal(cm.points[1].y, 0.5);
+});
+
+test('chartModel spaces points evenly when a time does not parse', () => {
+  const cm = chartModel({ series: [{ t: 'mon', v: 1 }, { t: 'tue', v: 2 }, { t: 'wed', v: 3 }], plan: [{ t: 'x', v: 2 }] });
+  assert.deepEqual(cm.points.map((p) => p.x), [0, 0.5, 1]);
+  assert.deepEqual(cm.planPoints, []);
 });
 
 test('status view renders all panel kinds, unknown as Text, stale dimming, and built-in order', async () => {

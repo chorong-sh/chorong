@@ -409,6 +409,7 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .chart-svg { width: 100%; max-width: 24rem; height: 4rem; display: block; }
 .chart-line { stroke: var(--accent); stroke-width: 2; }
 .chart-limit { stroke: var(--c-Q); stroke-width: 1; stroke-dasharray: 4 3; }
+.chart-plan { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 3; }
 .chart-proj { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .panel-more { margin: .35rem 0 0; font-size: .85rem; }
 .table-wrap { overflow-x: auto; }

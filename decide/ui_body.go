@@ -230,6 +230,9 @@ func checkUIChart(raw json.RawMessage) error {
 	if n := len(c.Series); n < 1 || n > MaxUIChartPoints {
 		return fmt.Errorf("chart: %d points in \"series\", want at least 1 and at most %d", n, MaxUIChartPoints)
 	}
+	if n := len(c.Plan); n > MaxUIChartPoints {
+		return fmt.Errorf("chart: %d points in \"plan\", want at most %d", n, MaxUIChartPoints)
+	}
 	return nil
 }
 

@@ -45,6 +45,9 @@ export function chartNodes(data, label) {
       x2: px(cm.projection.x), y2: py(cm.projection.y),
     }));
   }
+  if (cm.planPoints.length) {
+    shapes.push(svgEl('polyline', { class: 'chart-plan', fill: 'none', points: cm.planPoints.map((pt) => `${px(pt.x)},${py(pt.y)}`).join(' ') }));
+  }
   shapes.push(svgEl('polyline', { class: 'chart-line', fill: 'none', points: pts }));
   const svg = svgEl('svg', { class: 'chart-svg', viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': label }, ...shapes);
   const parts = [`latest ${cm.latest}${cm.unit} (min ${cm.min}, max ${cm.max})`];

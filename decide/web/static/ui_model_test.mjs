@@ -84,13 +84,15 @@ test('uiTree keeps Table and Chart, decide extensions over the panel kinds', () 
   const t = uiTree(body(
     { id: 'root', component: 'Column', children: ['t', 'c'] },
     { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['#1', 'green'], ['#2', null], [3, true]] },
-    { id: 'c', component: 'Chart', series: [pt(0, 41), pt(1, 47.5)], unit: '%', limit: 80, projection: { to: 80, at: '2026-12-09T00:00:00Z' } },
+    { id: 'c', component: 'Chart', series: [pt(0, 41), pt(1, 47.5)], plan: [pt(0, 40), pt(1, 45)], unit: '%', limit: 80,
+      projection: { to: 80, at: '2026-12-09T00:00:00Z' } },
   ));
   const [table, chart] = t.children;
   assert.deepEqual(table.props, { columns: ['PR', 'CI'], rows: [['#1', 'green'], ['#2', ''], ['3', 'true']] });
   assert.equal(chart.type, 'Chart');
   assert.deepEqual(chart.props.data.series.map((p) => p.v), [41, 47.5]);
   assert.equal(chart.props.data.limit, 80);
+  assert.deepEqual(chart.props.data.plan.map((p) => p.v), [40, 45]);
 });
 
 test('uiTree refuses malformed or oversized Tables and Charts, so the text shows instead', () => {
@@ -113,6 +115,9 @@ test('uiTree refuses malformed or oversized Tables and Charts, so the text shows
     'missing t': { component: 'Chart', series: [{ v: 1 }] },
     'limit string': { component: 'Chart', series: [pt(0)], limit: '80' },
     'bad projection': { component: 'Chart', series: [pt(0)], projection: { to: 'x', at: 'soon' } },
+    'plan not list': { component: 'Chart', series: [pt(0)], plan: { t: '2026-12-01T00:00:00Z', v: 1 } },
+    'plan value string': { component: 'Chart', series: [pt(0)], plan: [{ t: '2026-12-01T00:00:00Z', v: '1' }] },
+    'many plan points': { component: 'Chart', series: [pt(0)], plan: Array.from({ length: LIMITS.chartPoints + 1 }, (_, i) => pt(i)) },
   };
   for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
 });
