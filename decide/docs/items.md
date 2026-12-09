@@ -93,7 +93,27 @@ decide ask --ui-file disk.json "Clean up node-7?"
 ```
 
 The body is a flat list; children are referenced by id, and one component
-has id `root`. Only this subset of the basic catalog is accepted:
+has id `root`. `--ui-file` also takes a tree: a single component with its
+`children`, `child` or `tabs[].child` written inline as objects. decide
+flattens it before checking (the root gets id `root`, an inline component
+without an id gets a generated one), so these two are the same body:
+
+```json
+{"component": "Column", "children": [
+  {"component": "Text", "text": "Disk alert on node-7", "variant": "h2"},
+  {"component": "Badge", "text": "91% used", "state": "warn"}
+]}
+```
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["_1", "_2"]},
+  {"id": "_1", "component": "Text", "text": "Disk alert on node-7", "variant": "h2"},
+  {"id": "_2", "component": "Badge", "text": "91% used", "state": "warn"}
+]}
+```
+
+Only this subset of the basic catalog is accepted:
 
 | Component | Properties decide reads |
 | --------- | ----------------------- |

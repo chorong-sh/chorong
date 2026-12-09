@@ -82,6 +82,21 @@ Every author message (questions, replies, option labels, `done` outcomes, and st
 
 For a body that reads better as structure (a card of key/value rows, a short list of steps), add `--ui-file <path>` on `ask` or `reply` with an A2UI body: `{"components": [{"id": "root", "component": "Column", "children": [...]}, ...]}` using only `Text` (`variant` `body`/`caption`, or `h1`–`h3`, a decide extension), `Column`, `Row`, `List`, `Card`, `Tabs` (`tabs` of `{"title", "child"}`; the first tab shows), `Divider`, `Image` (an http(s) link, or `attachment:<file name>` for an image filed with `--attach`), and seven decide extensions, `Table` (`columns`, `rows` of scalars, one cell per column; a cell may be `{"text", "state"}` to color it), `Chart` (`series` of `{"t", "v"}`, optional `unit`, `limit`, `projection`) and `BarChart` (`bars` of `{"label", "value", "max", "note"}`, optional chart-wide `max` and `unit`; each value from 0 to its max, e.g. coverage funcs 4/4, lines 59/59, branches 13/15) and `Badge` (`text`, `state` `ok`/`warn`/`fail`/`info`; use it instead of status emoji) and `PullRequest` (`url`, `title`, `state` `open`/`draft`/`merged`/`closed`, `checks` `pass`/`pending`/`fail`, `review` `approved`/`changes`/`pending`, `note`; one per PR you report, instead of a bare `#45343`) and `Code` (`text`, `variant` `plain` or `diff`; for a nit, a log excerpt or a suggested change) and `Details` (`summary`, `child`, `open`; folds long evidence under one line), with literal values. To have the human fill something in with the answer, add input components to the ask body: `CheckBox` (`label`, `value` bool), `ChoicePicker` (`options` of `{"label", "value"}`, `value` list, `variant` `multipleSelection` or the default `mutuallyExclusive`), `TextField` (`label`, `value` string), `DateTimeInput` (`enableDate`/`enableTime`, `value`), `Slider` (`max`, `value`); `value` is the initial value. The answer's option or free text submits them, and you read them from `answer.values` (keyed by component id) in `decide show <id> --json`. Other clients show only the text, so when a body has a Table, Chart or BarChart, put its key rows or numbers in the text too, and keep a question with inputs answerable without them. To show a screenshot, pass `--attach shot.png` on ask or reply (png, jpeg or webp, up to 5 MiB, at most 6) and, in a body, `{"component": "Image", "url": "attachment:shot.png"}`; say in the text what it shows. For a progress card, post it once with `decide reply <id> --ui-file card.json "<status>"`, then `decide edit <id> --ui-file card.json "<new status>"` updates that message in place (no new message, no unread mark); keep the text current too, since the TUI and push show only the text. The question or reply text is still required and checked: it is the plain fallback. A bad body exits 2 and says what was expected. See `docs/items.md` for an example.
 
+An A2UI body may also be written as a tree: one component whose `children`, `child` or `tabs[].child` are inline objects, ids optional. decide flattens it before checking. Recipes:
+
+```
+PR report:    {"component": "Column", "children": [
+                {"component": "PullRequest", "url": "https://github.com/o/r/pull/12", "title": "Fix retry", "state": "open", "checks": "pass", "review": "pending"},
+                {"component": "Badge", "text": "waiting on review", "state": "warn"}]}
+Review nit:   {"component": "Column", "children": [
+                {"component": "Text", "text": "Nit: name the timeout"},
+                {"component": "Code", "variant": "diff", "text": "-sleep(30)\n+sleep(RETRY_TIMEOUT_S)"},
+                {"component": "Details", "summary": "Why", "child": {"component": "Text", "text": "30 is used in three places."}}]}
+Cost card:    {"component": "Card", "child": {"component": "Column", "children": [
+                {"component": "BarChart", "unit": "$", "bars": [{"label": "CI", "value": 4100, "max": 6000}, {"label": "Storage", "value": 900, "max": 2000}]},
+                {"component": "Badge", "text": "under budget", "state": "ok"}]}}
+```
+
 Numbered steps or bullets for details.
 
 The exact command run and the exact error, each on its own indented lines.
