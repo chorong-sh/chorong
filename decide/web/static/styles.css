@@ -236,6 +236,14 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-table .board tbody th { font-weight: 500; }
 @media (max-width: 639px) { .ui-table .board :is(th, td) { padding-inline: .35rem; white-space: normal; overflow-wrap: normal; } }
 .ui-chart { margin: 0; }
+.ui-bar-chart { display: grid; grid-template-columns: fit-content(40%) minmax(4rem, 1fr) auto; gap: .375rem .75rem; align-items: center; }
+.bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.bar-label { overflow-wrap: anywhere; }
+.bar-svg { display: block; width: 100%; height: .625rem; }
+.bar-track { fill: var(--border); }
+.bar-fill { fill: var(--accent); }
+.bar-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar-note { margin-left: .5rem; color: var(--muted); }
 .ui-input { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; min-width: 0; }
 .ui-input .ui-label { font-size: .85rem; font-weight: 600; padding: 0; }
 .ui-input textarea { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--bg); resize: vertical; }

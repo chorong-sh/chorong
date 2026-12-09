@@ -2,7 +2,7 @@
 // catalog subset): turns the flat {"components": [...]} list into a nested
 // tree. Anything it cannot render safely returns null, and the view shows
 // the plain question or message text instead. No DOM here.
-export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500, choiceOptions: 50, inputText: 4096, tabs: 12 };
+export const LIMITS = { components: 200, depth: 8, tableColumns: 12, tableRows: 100, chartPoints: 500, bars: 100, choiceOptions: 50, inputText: 4096, tabs: 12 };
 
 // h1 to h3 are a decide extension to the basic catalog's Text variants.
 const TEXT_VARIANTS = ['body', 'caption', 'h1', 'h2', 'h3'];
@@ -85,6 +85,24 @@ function node(c) {
       if (p !== undefined && !(p && finite(p.to) && str(p.at) && !Number.isNaN(Date.parse(p.at)))) return null;
       return { props: { data: compact({ series: series.map((pt) => ({ t: pt.t, v: pt.v })), unit, limit,
         projection: p && { to: p.to, at: p.at } }) }, kids: [] };
+    }
+    // BarChart is a decide extension: labelled values against a max, the
+    // bar's own or the chart's. A value above its max refuses the body
+    // rather than drawing a full bar.
+    case 'BarChart': {
+      const { bars, unit, max } = c;
+      const txt = (v) => v == null || str(v);
+      const top = (m) => finite(m) && m > 0;
+      if (!Array.isArray(bars) || !bars.length || bars.length > LIMITS.bars) return null;
+      if (!txt(unit) || (max !== undefined && !top(max))) return null;
+      const out = [];
+      for (const b of bars) {
+        if (!b || typeof b !== 'object' || !str(b.label) || !txt(b.note)) return null;
+        const m = b.max === undefined ? max : b.max;
+        if (!top(m) || !finite(b.value) || b.value < 0 || b.value > m) return null;
+        out.push(compact({ label: b.label, value: b.value, max: m, note: b.note || undefined }));
+      }
+      return { props: compact({ bars: out, unit: unit || undefined }), kids: [] };
     }
     default:
       return INPUTS.includes(c.component) ? input(c) : null;

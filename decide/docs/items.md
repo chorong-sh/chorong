@@ -106,6 +106,7 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
 | `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
+| `BarChart` | decide extension: `bars` (1 to 100 `{"label", "value", "max", "note"}`; `value` from 0 to `max`), `max` (the default for every bar, above 0), `unit` |
 | `CheckBox` | `label` (required), `value` (a boolean) |
 | `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
 | `TextField` | `label` (required), `value` (a string, at most 4096 bytes), `placeholder`, `variant` `shortText`, `longText`, `number` or `obscured` |
@@ -121,8 +122,11 @@ decide web renders them as small headings below the page's own.
 the same names ([panels](panels.md)) as components, checked by the same
 rules plus the bounds above. decide web draws a `Table` as a table that
 scrolls sideways when wide, and a `Chart` as the panel sparkline with a
-summary line (latest, min, max, limit, projection). Another A2UI renderer
-shows them as unknown components, and the TUI, push and `--json` readers
+summary line (latest, min, max, limit, projection). `BarChart` is a decide
+extension with no panel kind behind it: one row per bar with the label, a
+track filled to `value`/`max`, then `value/max (pct%)` and the note. A value
+above its max is refused, not drawn as a full bar. Another A2UI renderer
+shows these as unknown components, and the TUI, push and `--json` readers
 show only the text, so the text must carry what they hold: name the rows
 that matter (`#44152 green, #44125 red`) or the headline numbers (`47%
 now, limit 80%, crossing it around Dec 9`), not just "see the table".

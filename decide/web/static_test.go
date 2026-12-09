@@ -822,6 +822,20 @@ func TestTabsAreASegmentedControl(t *testing.T) {
 	}
 }
 
+func TestBarChartRowsShareColumnsAndStayGray(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.ui-bar-chart { display: grid; grid-template-columns: fit-content(40%) minmax(4rem, 1fr) auto;`,
+		`.bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;`,
+		`.bar-track { fill: var(--border); }`,
+		`.bar-fill { fill: var(--accent); }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
+
 // Sizes are in rem so the Size setting (the root font size) scales the whole
 // page. Only these stay in px: media queries (rem there ignores the root),
 // hairlines of 2px or less, zero, the 999px pill radius, the 16px floor that
