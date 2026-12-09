@@ -836,6 +836,19 @@ func TestBarChartRowsShareColumnsAndStayGray(t *testing.T) {
 	}
 }
 
+func TestBadgesUseTheStateColors(t *testing.T) {
+	css := do(tokenHandler(t), req{method: "GET", path: "/static/styles.css"}).Body.String()
+	for _, want := range []string{
+		`.state-info { color: var(--muted); }`,
+		`.ui-badge { display: inline-block;`,
+		`border: 1px solid currentColor; border-radius: 999px;`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css is missing %q", want)
+		}
+	}
+}
+
 // Sizes are in rem so the Size setting (the root font size) scales the whole
 // page. Only these stay in px: media queries (rem there ignores the root),
 // hairlines of 2px or less, zero, the 999px pill radius, the 16px floor that

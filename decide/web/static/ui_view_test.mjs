@@ -231,3 +231,17 @@ test('selectTab shows one panel and moves focus with the arrow keys', async () =
   assert.equal(tabKey('End', 0, 3), 2);
   assert.equal(tabKey('a', 1, 3), null);
 });
+
+test('renderUI draws Badges and stated Table cells as state-colored chips, as text', async () => {
+  const root = await render({ components: [
+    { id: 'root', component: 'Column', children: ['b', 't'] },
+    { id: 'b', component: 'Badge', text: '<i>ok</i>', state: 'ok' },
+    { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['#1', { text: 'red', state: 'fail' }], ['#2', 'plain']] },
+  ] });
+  const chips = all(root).filter((n) => (n.attrs?.class ?? '').startsWith('ui-badge'));
+  assert.deepEqual(chips.map((n) => [n.attrs.class, n.textContent]),
+    [['ui-badge state-ok', '<i>ok</i>'], ['ui-badge state-fail', 'red']]);
+  const tds = all(root).filter((n) => n.tagName === 'TD');
+  assert.equal(tds[0].children[0], chips[1], 'the stated cell holds the chip');
+  assert.equal(tds[1].textContent, 'plain');
+});

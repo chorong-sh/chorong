@@ -411,6 +411,8 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .state-ok { color: var(--c-T); fill: var(--c-T); }
 .state-warn { color: var(--c-Q); fill: var(--c-Q); }
 .state-fail { color: var(--danger); fill: var(--danger); }
+.state-info { color: var(--muted); }
+.ui-badge { display: inline-block; font-size: .75rem; line-height: 1.4; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45rem; white-space: nowrap; }
 .panel-gauge { display: flex; align-items: center; gap: .75rem; }
 .gauge-svg { width: 12rem; height: .65rem; flex: none; }
 .gauge-track { fill: var(--border); }

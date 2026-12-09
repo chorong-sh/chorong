@@ -32,10 +32,11 @@ const (
 // UIComponents lists the components a body may use, in the order errors
 // name them.
 // Table and Chart are decide extensions: the dashboard panel kinds of the
-// same names, as components. BarChart is a decide extension too. Other A2UI
-// renderers show them as unknown, so the plain text must carry their content.
+// same names, as components. BarChart and Badge are decide extensions too.
+// Other A2UI renderers show them as unknown, so the plain text must carry
+// their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -45,6 +46,9 @@ var (
 	uiTextVariants   = []string{"body", "caption", "h1", "h2", "h3"}
 	uiListDirections = []string{"vertical", "horizontal"}
 	uiDividerAxes    = []string{"horizontal", "vertical"}
+	// uiStates color a Badge or a Table cell, like a panel List row's state
+	// plus a neutral info.
+	uiStates = []string{"ok", "warn", "fail", "info"}
 )
 
 // uiNode is one component with the properties decide reads. Other
@@ -60,6 +64,7 @@ type uiNode struct {
 	Axis      json.RawMessage `json:"axis"`
 	URL       json.RawMessage `json:"url"`
 	Tabs      json.RawMessage `json:"tabs"`
+	State     json.RawMessage `json:"state"`
 }
 
 // ValidateUI checks a rich body. Empty means no body. Errors say what was
@@ -189,6 +194,11 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 		return checkUITable(raw)
 	case "Chart":
 		return checkUIChart(raw)
+	case "Badge":
+		if _, err := uiString(n.Text, "text", true); err != nil {
+			return err
+		}
+		return uiEnum(n.State, "state", uiStates)
 	case "BarChart":
 		if err := checkUIBarChart(raw); err != nil {
 			return fmt.Errorf("bar chart: %w", err)
@@ -201,8 +211,14 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 }
 
 // checkUITable runs the Table panel validator, then the body's bounds and
-// one cell per column in every row.
+// one cell per column in every row. A body cell may also be a
+// {"text", "state"} object, a decide extension; the panel validator sees
+// its text.
 func checkUITable(raw json.RawMessage) error {
+	raw, err := uiTableScalars(raw)
+	if err != nil {
+		return fmt.Errorf("table: %w", err)
+	}
 	if err := validatePanelTable(raw); err != nil {
 		return fmt.Errorf("table: %w", err)
 	}
@@ -222,6 +238,40 @@ func checkUITable(raw json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// uiTableScalars checks each {"text", "state"} cell and swaps it for its
+// text. Anything else is left for validatePanelTable to judge.
+func uiTableScalars(raw json.RawMessage) (json.RawMessage, error) {
+	var t map[string]json.RawMessage
+	var rows [][]json.RawMessage
+	if json.Unmarshal(raw, &t) != nil || json.Unmarshal(t["rows"], &rows) != nil {
+		return raw, nil
+	}
+	for i, row := range rows {
+		for j, c := range row {
+			var cell struct {
+				Text  json.RawMessage `json:"text"`
+				State json.RawMessage `json:"state"`
+			}
+			if jsonKind(c) != "an object" || json.Unmarshal(c, &cell) != nil || len(cell.Text) == 0 {
+				continue
+			}
+			if k := jsonKind(cell.Text); k == "an object" || k == "a list" {
+				return nil, fmt.Errorf(`rows[%d][%d]: "text" must be a scalar value, found %s`, i, j, k)
+			}
+			if err := uiEnum(cell.State, "state", uiStates); err != nil {
+				return nil, fmt.Errorf("rows[%d][%d]: %w", i, j, err)
+			}
+			rows[i][j] = cell.Text
+		}
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	t["rows"] = b
+	return json.Marshal(t)
 }
 
 // checkUIChart runs the Chart panel validator, then the body's bounds.

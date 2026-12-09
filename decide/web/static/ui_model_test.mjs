@@ -227,3 +227,25 @@ test('uiTree keeps Tabs with each title and its child, and refuses bad tabs', ()
   }
   assert.equal(tabs([{ title: 'A', child: 'a' }, { title: 'B', child: 'a' }], text('a', 'x')), null, 'a child under two tabs');
 });
+
+test('uiTree keeps Badges and {text, state} Table cells, refusing unknown states', () => {
+  const t = uiTree(body(
+    { id: 'root', component: 'Column', children: ['b', 'i', 't'] },
+    { id: 'b', component: 'Badge', text: 'CI green', state: 'ok' },
+    { id: 'i', component: 'Badge', text: 'draft' },
+    { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['#1', { text: 'red', state: 'fail' }], [{ text: 2 }, null]] },
+  ));
+  assert.deepEqual(t.children.map((c) => c.props), [
+    { text: 'CI green', state: 'ok' },
+    { text: 'draft', state: 'info' },
+    { columns: ['PR', 'CI'], rows: [['#1', { text: 'red', state: 'fail' }], ['2', '']] },
+  ]);
+  const one = (c) => uiTree(body({ id: 'root', ...c }));
+  const bad = {
+    'badge no text': { component: 'Badge', state: 'ok' },
+    'badge bad state': { component: 'Badge', text: 'x', state: 'green' },
+    'cell bad state': { component: 'Table', columns: ['a'], rows: [[{ text: 'x', state: 'green' }]] },
+    'cell text object': { component: 'Table', columns: ['a'], rows: [[{ text: {} }]] },
+  };
+  for (const [name, c] of Object.entries(bad)) assert.equal(one(c), null, name);
+});

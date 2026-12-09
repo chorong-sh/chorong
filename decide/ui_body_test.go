@@ -345,3 +345,40 @@ func TestValidateUITabs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUIBadgesAndCellStates(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "Column", "children": ["b", "i", "t"]}`,
+		`{"id": "b", "component": "Badge", "text": "CI green", "state": "ok"}`,
+		`{"id": "i", "component": "Badge", "text": "draft"}`,
+		`{"id": "t", "component": "Table", "columns": ["PR", "CI"], "rows": [
+		  ["#1", {"text": "green", "state": "ok"}],
+		  [{"text": 2}, {"text": "red", "state": "fail"}],
+		  ["#3", null]]}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(badges and cell states) = %v", err)
+	}
+	root := func(c string) json.RawMessage { return uiWith(`{"id": "root", "component": ` + c + `}`) }
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"badge no text":      {root(`"Badge", "state": "ok"`), []string{`missing "text"`}},
+		"badge bad state":    {root(`"Badge", "text": "x", "state": "red"`), []string{`"state" is "red"`, "ok, warn, fail, info"}},
+		"badge state number": {root(`"Badge", "text": "x", "state": 1`), []string{`"state"`, "a number"}},
+		"cell bad state":     {root(`"Table", "columns": ["a"], "rows": [[{"text": "x", "state": "green"}]]`), []string{"rows[0][0]", `"state" is "green"`}},
+		"cell text object":   {root(`"Table", "columns": ["a"], "rows": [[{"text": {"b": 1}}]]`), []string{"rows[0][0]", `"text" must be a scalar`}},
+		"cell no text":       {root(`"Table", "columns": ["a"], "rows": [[{"state": "ok"}]]`), []string{"rows[0][0]", "scalar"}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}
