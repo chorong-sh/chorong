@@ -56,7 +56,12 @@ truncated).
   - `unit` (string, optional): suffix shown next to the values.
 - `Chart`: `{"series": [{"t": "...", "v": 40}], "unit": "%", "limit": 100, "projection": {"to": 100, "at": "2026-11-26T16:30:00Z"}}`
   - `series` (array of `{t, v}`, required): `t` is a non-empty string
-    and `v` is a finite number.
+    and `v` is a finite number. When every `t` (and `projection.at`)
+    is an RFC 3339 time, the web SVG places points at their time;
+    otherwise it spaces them evenly.
+  - `plan` (array of `{t, v}`, optional): a second, dotted line the
+    series is read against, such as a budget's pace, on the same axes.
+    The terminal sparkline leaves it out.
   - `unit` (string, optional) and `limit` (number, optional).
   - `projection` (optional): `to` (finite number) and `at` (RFC 3339
     timestamp) draw a projection line in the web SVG and print the

@@ -125,7 +125,7 @@ Only this subset of the basic catalog is accepted:
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean, null or `{"text", "state"}` per column) |
-| `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
+| `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `plan` (up to 500 such points, drawn dotted on the same axes), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
 | `BarChart` | decide extension: `bars` (1 to 100 `{"label", "value", "max", "note"}`; `value` from 0 to `max`), `max` (the default for every bar, above 0), `unit` |
 | `Badge`   | decide extension: `text` (required), `state` `ok`, `warn`, `fail` or `info` (default) |
 | `PullRequest` | decide extension: `url` (required, http or https), `title` (required), `state` `open`/`draft`/`merged`/`closed`, `checks` `pass`/`pending`/`fail`, `review` `approved`/`changes`/`pending`, `note` |
