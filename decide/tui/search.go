@@ -42,8 +42,12 @@ func searchText(it *decide.Item) string {
 }
 
 // setFolder caches the folder's rows and their search text, then filters
-// them. The cursor stays on keep when that id still matches.
+// them. When a refresh removes the selection, prefer a visible neighbor
+// from the same folder.
 func (m *Model) setFolder(items []decide.Item, keep string) {
+	previous, cursor := m.items, m.cursor
+	sameFolder := m.itemsFolder == m.folder
+	m.itemsFolder = m.folder
 	m.listTotal = len(items)
 	m.folderItems = items
 	m.folderText = make([]string, len(items))
@@ -51,6 +55,31 @@ func (m *Model) setFolder(items []decide.Item, keep string) {
 		m.folderText[i] = searchText(&items[i])
 	}
 	m.refilter(keep)
+	if sameFolder && keep != "" && m.cursorID() != keep {
+		m.cursor = adjacentCursor(previous, cursor, m.items)
+		if m.mode == modeList {
+			m.revealListCursor()
+		}
+	}
+}
+
+// adjacentCursor prefers surviving rows below the selection, then above it.
+func adjacentCursor(previous []decide.Item, cursor int, items []decide.Item) int {
+	indexes := make(map[string]int, len(items))
+	for i, item := range items {
+		indexes[item.ID] = i
+	}
+	for _, row := range previous[cursor+1:] {
+		if index, ok := indexes[row.ID]; ok {
+			return index
+		}
+	}
+	for _, row := range slices.Backward(previous[:cursor]) {
+		if index, ok := indexes[row.ID]; ok {
+			return index
+		}
+	}
+	return min(cursor, max(0, len(items)-1))
 }
 
 // listQuery is the search folder counts follow. Typing counts at once,

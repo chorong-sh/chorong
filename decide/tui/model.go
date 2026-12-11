@@ -180,6 +180,7 @@ type Model struct {
 	search          string
 	filter          string
 	listTotal       int
+	itemsFolder     int
 	statusTotal     int
 	highlight       string
 	// prior is the state from before /. folderItems and folderText are
@@ -435,7 +436,7 @@ func NewWithBackend(b Backend) *Model {
 }
 
 // Reload reads the current folder from disk. The cursor stays on the same id
-// when that id is still present.
+// when that id is still present, or moves to an adjacent surviving row.
 func (m *Model) Reload() error {
 	all, err := m.store().List()
 	if err != nil {
