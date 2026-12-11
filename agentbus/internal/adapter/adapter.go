@@ -153,18 +153,6 @@ func AsScreenReader(ad Adapter) (ScreenReader, bool) {
 	return r, ok
 }
 
-// KeySender is optional. Adapters that can press keys in an agent pane by
-// handle, such as a menu number or esc, implement it.
-type KeySender interface {
-	PaneSendKeys(ctx context.Context, handle string, keys ...string) error
-}
-
-// AsKeySender returns ad's key sender when implemented.
-func AsKeySender(ad Adapter) (KeySender, bool) {
-	k, ok := ad.(KeySender)
-	return k, ok
-}
-
 // PostErrorChecker is optional. Adapters that can detect when a pane's
 // composer displays a post-error resend placeholder (indicating the last
 // turn ended in an API error) implement it.

@@ -4,9 +4,7 @@ package fake
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
-	"sync"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 )
@@ -59,32 +57,6 @@ type Adapter struct {
 	ReadScreenFunc func(ctx context.Context, handle string) (string, error)
 	// PostErrorResendFunc, when non-nil, overrides PostErrorResend.
 	PostErrorResendFunc func(handle string) (bool, error)
-	// KeysErr is PaneSendKeys's error.
-	KeysErr error
-
-	keysMu sync.Mutex
-	keys   []string
-}
-
-// PaneSendKeys records the keys as "handle:key", or returns KeysErr.
-func (a *Adapter) PaneSendKeys(_ context.Context, handle string, keys ...string) error {
-	a.keysMu.Lock()
-	defer a.keysMu.Unlock()
-	if a.KeysErr != nil {
-		return a.KeysErr
-	}
-	for _, k := range keys {
-		a.keys = append(a.keys, handle+":"+k)
-	}
-	return nil
-}
-
-// KeysPressed is every key PaneSendKeys recorded, safe to read while a
-// daemon runs.
-func (a *Adapter) KeysPressed() []string {
-	a.keysMu.Lock()
-	defer a.keysMu.Unlock()
-	return slices.Clone(a.keys)
 }
 
 // PostErrorResend reports whether handle's composer shows a post-error

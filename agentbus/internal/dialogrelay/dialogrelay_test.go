@@ -24,12 +24,10 @@ func permission(command string) string {
 }
 
 type fakePanes struct {
-	panes    []Pane
-	partial  bool
-	screens  map[string]string
-	readErr  error
-	pressErr error
-	pressed  []string
+	panes   []Pane
+	partial bool
+	screens map[string]string
+	readErr error
 }
 
 func (p *fakePanes) List(context.Context) ([]Pane, bool, error) { return p.panes, p.partial, nil }
@@ -41,20 +39,11 @@ func (p *fakePanes) Read(_ context.Context, h string) (string, error) {
 	return p.screens[h], nil
 }
 
-func (p *fakePanes) Press(_ context.Context, h, key string) error {
-	if p.pressErr != nil {
-		return p.pressErr
-	}
-	p.pressed = append(p.pressed, h+":"+key)
-	return nil
-}
-
 type fakeDecider struct {
 	asks    []Ask
 	askErr  error
 	doneErr error
 	items   map[string]*decide.Item
-	replies map[string][]string
 	done    map[string][]string
 	filed   []Filed
 }
@@ -70,15 +59,6 @@ func (d *fakeDecider) Ask(_ context.Context, a Ask) (string, error) {
 	return id, nil
 }
 
-func (d *fakeDecider) Show(_ context.Context, id string) (decide.Item, error) {
-	return *d.items[id], nil
-}
-
-func (d *fakeDecider) Reply(_ context.Context, id, text string) error {
-	d.replies[id] = append(d.replies[id], text)
-	return nil
-}
-
 func (d *fakeDecider) Done(_ context.Context, id, outcome string) error {
 	if d.doneErr != nil {
 		return d.doneErr
@@ -90,13 +70,6 @@ func (d *fakeDecider) Done(_ context.Context, id, outcome string) error {
 }
 
 func (d *fakeDecider) Filed(context.Context) ([]Filed, error) { return d.filed, nil }
-
-// answer is the person picking key in the inbox.
-func (d *fakeDecider) answer(id, key, via, by string) {
-	it := d.items[id]
-	it.State = decide.StateAnswered
-	it.Answer = &decide.Answer{Key: key, Value: key, AnsweredBy: by, Via: via}
-}
 
 type harness struct {
 	t       *testing.T
@@ -115,9 +88,8 @@ func newHarness(t *testing.T, screen string) *harness {
 			screens: map[string]string{handle: screen},
 		},
 		decider: &fakeDecider{
-			items:   map[string]*decide.Item{},
-			replies: map[string][]string{},
-			done:    map[string][]string{},
+			items: map[string]*decide.Item{},
+			done:  map[string][]string{},
 		},
 		now: time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC),
 	}
@@ -165,10 +137,10 @@ func TestNothingIsFiledBeforeTheWait(t *testing.T) {
 		t.Fatalf("filed %d items at 2m, want 1", len(h.decider.asks))
 	}
 	a := h.decider.asks[0]
-	if a.Handle != handle || a.Owner != "dev/one" || a.Fingerprint == "" || len(a.Options) != 3 {
+	if a.Handle != handle || a.Owner != "dev/one" || a.Fingerprint == "" {
 		t.Fatalf("Ask = %+v", a)
 	}
-	for _, want := range []string{"dev/one", "permission prompt", handle} {
+	for _, want := range []string{"dev/one", "permission prompt", handle, "answer in the original terminal"} {
 		if !strings.Contains(a.Question, want) {
 			t.Fatalf("Question = %q, want it to contain %q", a.Question, want)
 		}
@@ -200,17 +172,6 @@ func TestAListingThatMayMissAPaneDoesNotEndAWatch(t *testing.T) {
 	if len(h.decider.done[id]) != 0 {
 		t.Fatalf("done = %q, want the item left open while the listing is partial", h.decider.done[id])
 	}
-	h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if len(h.panes.pressed) != 0 || len(h.decider.done[id]) != 0 || len(h.decider.replies[id]) != 0 {
-		t.Fatalf("pressed %q, replies %q, done %q; want the answer to wait for the pane", h.panes.pressed, h.decider.replies[id], h.decider.done[id])
-	}
-	// It is back, with the same dialog: the answer is typed.
-	h.panes.panes, h.panes.partial = []Pane{{Handle: handle, Name: "dev/one", Kind: "claude"}}, false
-	h.mustTick(15 * time.Second)
-	if !slices.Equal(h.panes.pressed, []string{handle + ":1"}) {
-		t.Fatalf("pressed %q, want the answer typed once the pane is listed again", h.panes.pressed)
-	}
 	// Whereas a complete listing without the pane means it is gone.
 	h2 := newHarness(t, permission("rm -rf build"))
 	id2 := h2.file()
@@ -232,100 +193,6 @@ func TestOneItemForADialogHoweverLongItStaysOpen(t *testing.T) {
 	}
 }
 
-func TestAnswerIsTypedWhenTheSameDialogIsStillThere(t *testing.T) {
-	h := newHarness(t, permission("rm -rf build"))
-	id := h.file()
-	h.decider.answer(id, "2", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if !slices.Equal(h.panes.pressed, []string{handle + ":2"}) {
-		t.Fatalf("pressed %q, want the key 2 once", h.panes.pressed)
-	}
-	if len(h.decider.replies[id]) != 1 || !strings.Contains(h.decider.replies[id][0], "typed 2") {
-		t.Fatalf("replies = %q, want one that says typed 2", h.decider.replies[id])
-	}
-	if len(h.decider.done[id]) != 1 {
-		t.Fatalf("done %d times, want 1", len(h.decider.done[id]))
-	}
-	h.mustTick(15 * time.Second)
-	if len(h.panes.pressed) != 1 || len(h.decider.asks) != 1 {
-		t.Fatalf("a later tick typed again or filed again: pressed %q, asks %d", h.panes.pressed, len(h.decider.asks))
-	}
-}
-
-func TestStaleAnswerTypesNothing(t *testing.T) {
-	tests := []struct{ name, screen string }{
-		{"another dialog is on the pane", permission("rm -rf dist")},
-		{"no dialog is on the pane", idle},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, permission("rm -rf build"))
-			id := h.file()
-			h.panes.screens[handle] = tt.screen
-			h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-			h.mustTick(15 * time.Second)
-			if len(h.panes.pressed) != 0 {
-				t.Fatalf("typed %q into a pane whose dialog changed", h.panes.pressed)
-			}
-			if len(h.decider.replies[id]) != 1 || !strings.Contains(h.decider.replies[id][0], "nothing was typed") {
-				t.Fatalf("replies = %q, want one that says nothing was typed", h.decider.replies[id])
-			}
-			if len(h.decider.done[id]) != 1 {
-				t.Fatalf("done %d times, want 1", len(h.decider.done[id]))
-			}
-		})
-	}
-}
-
-func TestOnlyTheInboxAnswersAreTyped(t *testing.T) {
-	tests := []struct{ name, via, by string }{
-		{"the person on the command line", decide.ViaCLI, decide.Human},
-		{"an agent", decide.ViaUI, "dev/two"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, permission("rm -rf build"))
-			id := h.file()
-			h.decider.answer(id, "1", tt.via, tt.by)
-			h.mustTick(15 * time.Second)
-			if len(h.panes.pressed) != 0 || len(h.decider.replies[id]) != 0 || len(h.decider.done[id]) != 0 {
-				t.Fatalf("acted on it: pressed %q, replies %q, done %q", h.panes.pressed, h.decider.replies[id], h.decider.done[id])
-			}
-			h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-			h.mustTick(15 * time.Second)
-			if !slices.Equal(h.panes.pressed, []string{handle + ":1"}) {
-				t.Fatalf("pressed %q after the inbox answer, want the key 1", h.panes.pressed)
-			}
-		})
-	}
-}
-
-func TestAKeyThatIsNotAChoiceIsRefused(t *testing.T) {
-	h := newHarness(t, permission("rm -rf build"))
-	id := h.file()
-	h.decider.answer(id, "9", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if len(h.panes.pressed) != 0 {
-		t.Fatalf("typed %q for a key the dialog does not offer", h.panes.pressed)
-	}
-	if len(h.decider.replies[id]) != 1 || !strings.Contains(h.decider.replies[id][0], "not a choice") {
-		t.Fatalf("replies = %q, want one that says not a choice", h.decider.replies[id])
-	}
-	if len(h.decider.done[id]) != 1 {
-		t.Fatalf("done %d times, want 1", len(h.decider.done[id]))
-	}
-}
-
-func TestEscIsTypedAsEsc(t *testing.T) {
-	h := newHarness(t, permission("rm -rf build"))
-	id := h.file()
-	h.decider.answer(id, "esc", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if !slices.Equal(h.panes.pressed, []string{handle + ":esc"}) {
-		t.Fatalf("pressed %q, want esc", h.panes.pressed)
-	}
-}
-
 func TestADialogThatClosesByItselfClosesItsItem(t *testing.T) {
 	h := newHarness(t, permission("rm -rf build"))
 	id := h.file()
@@ -337,9 +204,6 @@ func TestADialogThatClosesByItselfClosesItsItem(t *testing.T) {
 	h.mustTick(15 * time.Second)
 	if len(h.decider.done[id]) != 1 || !strings.Contains(h.decider.done[id][0], "closed in the pane") {
 		t.Fatalf("done = %q, want one that says closed in the pane", h.decider.done[id])
-	}
-	if len(h.panes.pressed) != 0 {
-		t.Fatalf("typed %q", h.panes.pressed)
 	}
 	// The same dialog again is a new dialog: it waits, then gets its own item.
 	h.panes.screens[handle] = permission("rm -rf build")
@@ -389,10 +253,11 @@ func TestARestartDoesNotFileTheSameDialogTwice(t *testing.T) {
 	if len(h.decider.asks) != 1 {
 		t.Fatalf("filed %d items after a restart, want still 1", len(h.decider.asks))
 	}
-	h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if !slices.Equal(h.panes.pressed, []string{handle + ":1"}) {
-		t.Fatalf("pressed %q, want the answer typed by the new router", h.panes.pressed)
+	h.panes.screens[handle] = idle
+	h.mustTick(0)
+	h.mustTick(0)
+	if len(h.decider.done[id]) != 1 {
+		t.Fatalf("done = %q, want the recovered item closed", h.decider.done[id])
 	}
 }
 
@@ -403,8 +268,8 @@ func TestAWithdrawnItemIsNotFiledAgain(t *testing.T) {
 	for range 40 {
 		h.mustTick(15 * time.Second)
 	}
-	if len(h.decider.asks) != 1 || len(h.panes.pressed) != 0 {
-		t.Fatalf("asks %d, pressed %q; want nothing more for a dialog whose item was withdrawn", len(h.decider.asks), h.panes.pressed)
+	if len(h.decider.asks) != 1 {
+		t.Fatalf("asks %d, want no new item for the withdrawn notification", len(h.decider.asks))
 	}
 }
 
@@ -424,25 +289,6 @@ func TestOnlyClaudeMenusAreFiled(t *testing.T) {
 				t.Fatalf("filed %+v", h.decider.asks)
 			}
 		})
-	}
-}
-
-func TestATypingFailureIsReportedAndNotRetried(t *testing.T) {
-	h := newHarness(t, permission("rm -rf build"))
-	id := h.file()
-	h.panes.pressErr = errors.New("herdr: pane gone")
-	h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-	h.mustTick(15 * time.Second)
-	if len(h.decider.replies[id]) != 1 || !strings.Contains(h.decider.replies[id][0], "could not type") {
-		t.Fatalf("replies = %q, want one that says could not type", h.decider.replies[id])
-	}
-	if len(h.decider.done[id]) != 1 {
-		t.Fatalf("done %d times, want 1", len(h.decider.done[id]))
-	}
-	h.panes.pressErr = nil
-	h.mustTick(15 * time.Second)
-	if len(h.panes.pressed) != 0 {
-		t.Fatalf("typed %q on a retry", h.panes.pressed)
 	}
 }
 
@@ -466,27 +312,6 @@ func TestAnItemThatCannotBeClosedIsClosedOnALaterTick(t *testing.T) {
 	}
 }
 
-func TestAnAnswerIsTypedOnceEvenIfTheItemCannotBeClosed(t *testing.T) {
-	h := newHarness(t, permission("rm -rf build"))
-	id := h.file()
-	h.decider.answer(id, "1", decide.ViaUI, decide.Human)
-	h.decider.doneErr = errors.New("decide: timeout")
-	if err := h.tick(15 * time.Second); err == nil {
-		t.Fatal("Tick = nil, want the error of the close that failed")
-	}
-	if err := h.tick(15 * time.Second); err == nil {
-		t.Fatal("Tick = nil, want the close tried again")
-	}
-	h.decider.doneErr = nil
-	h.mustTick(15 * time.Second)
-	if !slices.Equal(h.panes.pressed, []string{handle + ":1"}) {
-		t.Fatalf("pressed %q, want the key 1 once", h.panes.pressed)
-	}
-	if len(h.decider.done[id]) != 1 || len(h.decider.replies[id]) != 1 {
-		t.Fatalf("done %d times, replies %q; want the item closed once and one reply", len(h.decider.done[id]), h.decider.replies[id])
-	}
-}
-
 // inboxShape is the shape decide checks a message against, with its default limits.
 var inboxShape = decide.ShapeLimits{MaxLineLength: 160, MaxFirstLineLength: 100, MaxParagraphLines: 3, MaxMessageChars: 1200}
 
@@ -497,36 +322,16 @@ func TestEveryTextTheRouterSendsFitsTheInboxShape(t *testing.T) {
 			t.Errorf("%s fails the inbox shape check: %v\n%q", what, err, text)
 		}
 	}
-	long := strings.Repeat("the pane did not answer ", 20)
-	dialog := permission(longCommand("rm -rf build"))
-	for _, tt := range []struct {
-		name  string
-		after string // the screen when the answer comes in
-		key   string
-		press error
-	}{
-		{"typed", dialog, "1", nil},
-		{"stale", idle, "1", nil},
-		{"not a choice", dialog, "9", nil},
-		{"typing failed", dialog, "1", errors.New(long)},
-	} {
-		h := newHarness(t, dialog)
-		id := h.file()
-		check("the question", h.decider.asks[0].Question)
-		h.panes.screens[handle] = tt.after
-		h.panes.pressErr = tt.press
-		h.decider.answer(id, tt.key, decide.ViaUI, decide.Human)
-		h.mustTick(15 * time.Second)
-		for _, text := range h.decider.replies[id] {
-			check(tt.name+" reply", text)
-		}
-		for _, text := range h.decider.done[id] {
-			check(tt.name+" outcome", text)
-		}
-		if len(h.decider.replies[id]) == 0 {
-			t.Errorf("%s: no reply was sent", tt.name)
-		}
+	h := newHarness(t, permission(longCommand("echo build")))
+	id := h.file()
+	check("the question", h.decider.asks[0].Question)
+	h.panes.screens[handle] = idle
+	h.mustTick(0)
+	h.mustTick(0)
+	if len(h.decider.done[id]) != 1 {
+		t.Fatalf("done = %q, want one closing outcome", h.decider.done[id])
 	}
+	check("the outcome", h.decider.done[id][0])
 }
 
 // longCommand is a command of 30 lines.

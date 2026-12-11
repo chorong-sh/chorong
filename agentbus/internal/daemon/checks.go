@@ -106,7 +106,6 @@ func positiveCheckDuration(raw, flagName string) (time.Duration, error) {
 }
 
 type dialogTarget struct {
-	ad      adapter.Adapter
 	sr      adapter.ScreenReader
 	ag      adapter.Agent
 	machine string
@@ -222,7 +221,6 @@ func (s *server) listDialogTargets(baseCtx, scanCtx context.Context, machineFilt
 			}
 			machine, pane := agentMachineAndPane(ag)
 			targets = append(targets, dialogTarget{
-				ad:      ad,
 				sr:      sr,
 				ag:      ag,
 				machine: machine,

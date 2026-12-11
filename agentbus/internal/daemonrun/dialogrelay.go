@@ -22,8 +22,7 @@ const (
 	relayFingerprintTopic = "dialog-fp:"
 )
 
-// relayDecider is the dialog relay's Decider over the decide command. Show
-// and Done are the ask gate's.
+// relayDecider is the dialog relay's Decider over the decide command.
 type relayDecider struct{ decideGate }
 
 // dialogRelayDecider is the dialog relay's Decider, or nil when decide is
@@ -36,19 +35,12 @@ func dialogRelayDecider(lookPath func(string) (string, error), output func(ctx c
 	return relayDecider{decideGate{decide: path, output: output}}
 }
 
-// Ask files a request the owner pane does not get: the pull target keeps
-// decide from typing the answer into the pane that is stuck. The relay
-// reads the answer itself. The question is a short note that passes
-// decide's inbox shape checks; the dialog is the verbatim block, which has
-// none.
+// Ask files a notification. The verbatim block carries the complete menu.
 func (d relayDecider) Ask(ctx context.Context, a dialogrelay.Ask) (string, error) {
 	args := []string{
 		"ask", "--class", "request", "--owner", a.Owner, "--kind", "relay",
 		"--notify-pane", "pull", "--options-only",
 		"--topic", relayTopic, "--topic", relayPaneTopic + a.Handle, "--topic", relayFingerprintTopic + a.Fingerprint,
-	}
-	for _, o := range a.Options {
-		args = append(args, "--option", o.Key+":"+o.Label)
 	}
 	if a.Verbatim != "" {
 		args = append(args, "--verbatim", a.Verbatim)
@@ -64,15 +56,21 @@ func (d relayDecider) Ask(ctx context.Context, a dialogrelay.Ask) (string, error
 	return it.ID, nil
 }
 
-// Reply writes text into the item's thread.
-func (d relayDecider) Reply(ctx context.Context, id, text string) error {
-	var it decide.Item
-	return d.run(ctx, &it, "reply", "--json", id, text)
+// Done closes an active notification and preserves an existing terminal state.
+func (d relayDecider) Done(ctx context.Context, id, outcome string) error {
+	item, err := d.Show(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch item.State {
+	case decide.StateDone, decide.StateDoneUnread, decide.StateWithdrawn:
+		return nil
+	}
+	return d.decideGate.Done(ctx, id, outcome)
 }
 
-// Filed lists the relay's items that are open, or answered and not yet
-// closed: an answer the relay has not typed yet must survive a restart. A
-// snoozed item is in neither list, so it has its own.
+// Filed recovers active notifications, including snoozed items and any
+// answered items from an earlier version of the relay.
 func (d relayDecider) Filed(ctx context.Context) ([]dialogrelay.Filed, error) {
 	var out []dialogrelay.Filed
 	for _, args := range [][]string{
@@ -110,6 +108,9 @@ func (d relayDecider) list(ctx context.Context, args ...string) ([]decide.Item, 
 // filedFrom reads the pane and the dialog fingerprint off an item the
 // relay filed.
 func filedFrom(it decide.Item) (dialogrelay.Filed, bool) {
+	if it.State == decide.StateDoneUnread {
+		return dialogrelay.Filed{}, false
+	}
 	f := dialogrelay.Filed{ID: it.ID}
 	mine := false
 	for _, topic := range decide.ItemTopics(&it) {

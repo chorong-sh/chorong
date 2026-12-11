@@ -10,7 +10,6 @@ import (
 
 	"github.com/chorong-sh/chorong/agentbus/internal/config"
 	"github.com/chorong-sh/chorong/agentbus/internal/daemon"
-	"github.com/chorong-sh/chorong/agentbus/internal/dialog"
 	"github.com/chorong-sh/chorong/agentbus/internal/dialogrelay"
 )
 
@@ -24,7 +23,7 @@ func TestDialogRelayDeciderIsNilWithoutDecide(t *testing.T) {
 	}
 }
 
-func TestDialogRelayAskFilesARequestThatTheRelayPolls(t *testing.T) {
+func TestDialogRelayAskFilesAnInformationalRequest(t *testing.T) {
 	var argv []string
 	d := dialogRelayDecider(lookDecide, func(_ context.Context, a []string) ([]byte, error) {
 		argv = a
@@ -33,7 +32,6 @@ func TestDialogRelayAskFilesARequestThatTheRelayPolls(t *testing.T) {
 	id, err := d.Ask(context.Background(), dialogrelay.Ask{
 		Owner: "dev/one", Question: "dev/one is waiting on a permission prompt", Verbatim: "Do you want to proceed?\n  1. Yes",
 		Handle: "w1:p1", Fingerprint: "abc",
-		Options: []dialog.Option{{Key: "1", Label: "Yes"}, {Key: "esc", Label: "Cancel (Esc)"}},
 	})
 	if err != nil || id != "X-7" {
 		t.Fatalf("Ask = %q, %v", id, err)
@@ -44,7 +42,6 @@ func TestDialogRelayAskFilesARequestThatTheRelayPolls(t *testing.T) {
 		"/bin/decide", "ask", "--class", "request", "--owner", "dev/one", "--kind", "relay",
 		"--notify-pane", "pull", "--options-only",
 		"--topic", "agentbus-dialog", "--topic", "pane:w1:p1", "--topic", "dialog-fp:abc",
-		"--option", "1:Yes", "--option", "esc:Cancel (Esc)",
 		"--verbatim", "Do you want to proceed?\n  1. Yes",
 		"--json", "dev/one is waiting on a permission prompt",
 	}
@@ -53,23 +50,25 @@ func TestDialogRelayAskFilesARequestThatTheRelayPolls(t *testing.T) {
 	}
 }
 
-func TestDialogRelayReplyAndDone(t *testing.T) {
-	var argv []string
-	d := dialogRelayDecider(lookDecide, func(_ context.Context, a []string) ([]byte, error) {
-		argv = a
-		return []byte(`{"id":"X-7"}`), nil
-	})
-	if err := d.Reply(context.Background(), "X-7", "agentbus typed 1 into the pane."); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"/bin/decide", "reply", "--json", "X-7", "agentbus typed 1 into the pane."}; !slices.Equal(argv, want) {
-		t.Fatalf("reply argv = %q, want %q", argv, want)
-	}
-	if err := d.Done(context.Background(), "X-7", "typed 1"); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"/bin/decide", "done", "--json", "X-7", "typed 1"}; !slices.Equal(argv, want) {
-		t.Fatalf("done argv = %q, want %q", argv, want)
+func TestDialogRelayDonePreservesClosedItems(t *testing.T) {
+	for _, state := range []string{"open", "done", "done-unread", "withdrawn"} {
+		t.Run(state, func(t *testing.T) {
+			var calls []string
+			d := dialogRelayDecider(lookDecide, func(_ context.Context, a []string) ([]byte, error) {
+				calls = append(calls, strings.Join(a[1:], " "))
+				return []byte(`{"id":"X-7","state":"` + state + `"}`), nil
+			})
+			if err := d.Done(context.Background(), "X-7", "dialog closed in the pane"); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"show --json X-7"}
+			if state == "open" {
+				want = append(want, "done --json X-7 dialog closed in the pane")
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("calls = %q, want %q", calls, want)
+			}
+		})
 	}
 }
 
@@ -107,7 +106,7 @@ func TestDialogRelayFiledReadsItsOwnOpenAndAnsweredItems(t *testing.T) {
 	}
 	wantLists := []string{"list --state open --json", "list --state answered --json", "list --snoozed --json"}
 	if !slices.Equal(lists, wantLists) {
-		t.Fatalf("lists = %q, want %q: an answered item still waits to be typed, and a snoozed one is still filed", lists, wantLists)
+		t.Fatalf("lists = %q, want %q: legacy answered and snoozed notifications are recovered", lists, wantLists)
 	}
 }
 

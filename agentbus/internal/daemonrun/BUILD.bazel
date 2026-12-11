@@ -45,7 +45,6 @@ go_test(
     deps = [
         "//agentbus/internal/config:go_default_library",
         "//agentbus/internal/daemon:go_default_library",
-        "//agentbus/internal/dialog:go_default_library",
         "//agentbus/internal/dialogrelay:go_default_library",
         "//agentbus/internal/hibernate:go_default_library",
         "//agentbus/internal/jobs:go_default_library",

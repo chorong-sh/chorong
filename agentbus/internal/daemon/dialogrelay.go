@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 	"github.com/chorong-sh/chorong/agentbus/internal/dialogrelay"
 )
 
@@ -21,7 +20,7 @@ const (
 )
 
 // relayPanes gives the dialog relay the panes that op dialogs reads. List
-// remembers them for the Read and Press calls that follow in the same tick.
+// remembers them for the Read calls that follow in the same tick.
 type relayPanes struct {
 	s       *server
 	targets map[string]dialogTarget
@@ -57,20 +56,8 @@ func (p *relayPanes) Read(ctx context.Context, handle string) (string, error) {
 	return t.sr.ReadScreen(readCtx, handle) //nolint:wrapcheck // the adapter names the failed call
 }
 
-func (p *relayPanes) Press(ctx context.Context, handle, key string) error {
-	t, ok := p.targets[handle]
-	if !ok {
-		return fmt.Errorf("pane %s is not listed", handle)
-	}
-	keys, ok := adapter.AsKeySender(t.ad)
-	if !ok {
-		return fmt.Errorf("the %s adapter cannot press keys", t.ad.Name())
-	}
-	return keys.PaneSendKeys(ctx, handle, key) //nolint:wrapcheck // the adapter names the failed call
-}
-
 // newDialogRelay is the router that files dialogs which stay open on an
-// agent pane in the decide inbox and types the answers back.
+// agent pane in the decide inbox.
 func (s *server) newDialogRelay(cfg Config) *dialogrelay.Router {
 	return &dialogrelay.Router{
 		Panes:   &relayPanes{s: s},

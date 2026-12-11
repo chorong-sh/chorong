@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"context"
-	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,39 +10,22 @@ import (
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter/fake"
 	"github.com/chorong-sh/chorong/agentbus/internal/dialogrelay"
-	"github.com/chorong-sh/chorong/decide"
 )
 
 const relayPermission = "⏺ Bash(rm -rf build)\n──────────────────────────\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
 
 // relayDecide is a decide inbox with one item.
 type relayDecide struct {
-	mu      sync.Mutex
-	asked   []dialogrelay.Ask
-	item    decide.Item
-	replies []string
-	done    []string
+	mu    sync.Mutex
+	asked []dialogrelay.Ask
+	done  []string
 }
 
 func (d *relayDecide) Ask(_ context.Context, a dialogrelay.Ask) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.asked = append(d.asked, a)
-	d.item = decide.Item{ID: "X-1", State: decide.StateOpen}
 	return "X-1", nil
-}
-
-func (d *relayDecide) Show(context.Context, string) (decide.Item, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.item, nil
-}
-
-func (d *relayDecide) Reply(_ context.Context, _, text string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.replies = append(d.replies, text)
-	return nil
 }
 
 func (d *relayDecide) Done(_ context.Context, _, outcome string) error {
@@ -53,13 +36,6 @@ func (d *relayDecide) Done(_ context.Context, _, outcome string) error {
 }
 
 func (d *relayDecide) Filed(context.Context) ([]dialogrelay.Filed, error) { return nil, nil }
-
-func (d *relayDecide) answer(key string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.item.State = decide.StateAnswered
-	d.item.Answer = &decide.Answer{Key: key, Value: key, AnsweredBy: decide.Human, Via: decide.ViaUI}
-}
 
 func (d *relayDecide) askedCount() int {
 	d.mu.Lock()
@@ -126,11 +102,17 @@ func (r *relayRun) advance(d time.Duration) {
 	r.mu.Unlock()
 }
 
-func TestDialogRelayFilesAndTypesThroughTheDaemonsPanes(t *testing.T) {
+func TestDialogRelayFilesAndClosesNotification(t *testing.T) {
+	var screenMu sync.Mutex
+	screen := relayPermission
 	ad := &fake.Adapter{
 		AdapterName:     "herdr",
 		InventoryAgents: []adapter.Agent{{Handle: relayHandle, PaneID: "w1:p1", Kind: "claude", Status: "blocked"}},
-		PaneScreens:     map[string]string{relayHandle: relayPermission},
+		ReadScreenFunc: func(context.Context, string) (string, error) {
+			screenMu.Lock()
+			defer screenMu.Unlock()
+			return screen, nil
+		},
 	}
 	d := &relayDecide{}
 	r, stop := startRelay(t, ad, d)
@@ -146,17 +128,16 @@ func TestDialogRelayFilesAndTypesThroughTheDaemonsPanes(t *testing.T) {
 	d.mu.Lock()
 	a := d.asked[0]
 	d.mu.Unlock()
-	if a.Handle != relayHandle || len(a.Options) != 3 {
-		t.Fatalf("Ask = %+v, want the pane, its two choices and esc", a)
+	if a.Handle != relayHandle || !strings.Contains(a.Verbatim, "2. No") {
+		t.Fatalf("Ask = %+v, want the pane and both choices in the verbatim text", a)
 	}
-
-	d.answer("1")
-	r.tick()
-	waitFor(t, func() bool { return len(ad.KeysPressed()) == 1 })
-	if got := ad.KeysPressed(); !slices.Equal(got, []string{relayHandle + ":1"}) {
-		t.Fatalf("keys pressed = %q, want the answer typed into the pane", got)
+	screenMu.Lock()
+	screen = ""
+	screenMu.Unlock()
+	r.tickN(2)
+	if n := d.count(&d.done); n != 1 {
+		t.Fatalf("closed %d notifications after the menu disappeared, want 1", n)
 	}
-	waitFor(t, func() bool { return d.count(&d.done) == 1 })
 }
 
 func TestDialogRelayKeepsItsItemWhileTheInventoryIsPartial(t *testing.T) {

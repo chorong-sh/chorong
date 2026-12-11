@@ -2,12 +2,10 @@ package daemonrun
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +33,7 @@ func e2eDialog(first string) string {
 
 // screenPanes is one pane whose screen a test sets.
 type screenPanes struct {
-	screen   string
-	pressErr error
-	pressed  []string
+	screen string
 }
 
 func (p *screenPanes) List(context.Context) ([]dialogrelay.Pane, bool, error) {
@@ -45,14 +41,6 @@ func (p *screenPanes) List(context.Context) ([]dialogrelay.Pane, bool, error) {
 }
 
 func (p *screenPanes) Read(context.Context, string) (string, error) { return p.screen, nil }
-
-func (p *screenPanes) Press(_ context.Context, handle, key string) error {
-	if p.pressErr != nil {
-		return p.pressErr
-	}
-	p.pressed = append(p.pressed, handle+":"+key)
-	return nil
-}
 
 // buildDecide builds the decide command of this repository, run from dir (the
 // test's own directory when dir is empty), and returns its path.
@@ -162,12 +150,6 @@ func TestDialogRelayThroughTheRealDecide(t *testing.T) {
 		tick(r, 0)
 		tick(r, 0)
 	}
-	answer := func(it decide.Item, key string) {
-		t.Helper()
-		if _, err := led.Answer(it.ID, key, decide.ViaUI); err != nil {
-			t.Fatal(err)
-		}
-	}
 	fetch := func(id string) decide.Item {
 		t.Helper()
 		got, err := led.Get(id)
@@ -177,47 +159,20 @@ func TestDialogRelayThroughTheRealDecide(t *testing.T) {
 		return got
 	}
 
-	// A dialog of 30 lines is filed, and the answer is typed.
-	it := next("rm -rf build")
-	if !strings.Contains(it.Verbatim, "echo step 30") || !strings.Contains(it.Verbatim, "Do you want to proceed?") {
-		t.Fatalf("verbatim = %q, want the whole dialog", it.Verbatim)
+	// The inbox shows the entire menu as context for answering in the pane.
+	it := next("echo build")
+	for _, want := range []string{"echo step 30", "Do you want to proceed?", "3. No", "Esc to cancel"} {
+		if !strings.Contains(it.Verbatim, want) {
+			t.Fatalf("verbatim omits %q: %q", want, it.Verbatim)
+		}
 	}
-	if keys := optionKeys(it); !slices.Equal(keys, []string{"1", "2", "3", "esc"}) {
-		t.Fatalf("option keys = %q", keys)
-	}
-	answer(it, "1")
-	tick(r, 15*time.Second)
-	if !slices.Equal(panes.pressed, []string{e2eHandle + ":1"}) {
-		t.Fatalf("pressed %q, want the answer typed once", panes.pressed)
-	}
-	if got := fetch(it.ID); !closed(got) || !strings.Contains(got.Outcome, "typed 1") {
-		t.Fatalf("item = %s %q, want closed, typed 1", got.State, got.Outcome)
+	if len(it.Options) != 0 || it.FreeText || !strings.Contains(it.Question, "answer in the original terminal") {
+		t.Fatalf("expected an informational notification: %+v", it)
 	}
 	settle()
-
-	// An answer that comes after the dialog changed is not typed.
-	it = next("rm -rf dist")
-	answer(it, "1")
-	panes.screen = e2eIdle
-	tick(r, 15*time.Second)
-	if len(panes.pressed) != 1 {
-		t.Fatalf("pressed %q, want nothing typed for a stale answer", panes.pressed)
+	if got := fetch(it.ID); !closed(got) || got.Outcome != "dialog closed in the pane" {
+		t.Fatalf("item = %s %q, want closed after the original pane changes", got.State, got.Outcome)
 	}
-	if got := fetch(it.ID); !closed(got) || !strings.Contains(got.Outcome, "stale") {
-		t.Fatalf("item = %s %q, want closed, stale", got.State, got.Outcome)
-	}
-	settle()
-
-	// A key press that fails, with a long error, is reported in the thread.
-	it = next("rm -rf cache")
-	panes.pressErr = errors.New(strings.Repeat("herdr could not reach the pane, ", 20))
-	answer(it, "2")
-	tick(r, 15*time.Second)
-	if got := fetch(it.ID); !closed(got) || !strings.Contains(got.Outcome, "could not type") {
-		t.Fatalf("item = %s %q, want closed, could not type", got.State, got.Outcome)
-	}
-	panes.pressErr = nil
-	settle()
 
 	// A snoozed item is still the dialog's item after a restart.
 	it = next("rm -rf tmp")
@@ -237,12 +192,4 @@ func TestDialogRelayThroughTheRealDecide(t *testing.T) {
 // until the person has seen it.
 func closed(it decide.Item) bool {
 	return it.State == decide.StateDone || it.State == decide.StateDoneUnread
-}
-
-func optionKeys(it decide.Item) []string {
-	var keys []string
-	for _, o := range it.Options {
-		keys = append(keys, o.Key)
-	}
-	return keys
 }
