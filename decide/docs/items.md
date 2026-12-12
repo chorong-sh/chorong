@@ -93,7 +93,27 @@ decide ask --ui-file disk.json "Clean up node-7?"
 ```
 
 The body is a flat list; children are referenced by id, and one component
-has id `root`. Only this subset of the basic catalog is accepted:
+has id `root`. `--ui-file` also takes a tree: a single component with its
+`children`, `child` or `tabs[].child` written inline as objects. decide
+flattens it before checking (the root gets id `root`, an inline component
+without an id gets a generated one), so these two are the same body:
+
+```json
+{"component": "Column", "children": [
+  {"component": "Text", "text": "Disk alert on node-7", "variant": "h2"},
+  {"component": "Badge", "text": "91% used", "state": "warn"}
+]}
+```
+
+```json
+{"components": [
+  {"id": "root", "component": "Column", "children": ["_1", "_2"]},
+  {"id": "_1", "component": "Text", "text": "Disk alert on node-7", "variant": "h2"},
+  {"id": "_2", "component": "Badge", "text": "91% used", "state": "warn"}
+]}
+```
+
+Only this subset of the basic catalog is accepted:
 
 | Component | Properties decide reads |
 | --------- | ----------------------- |
@@ -104,8 +124,13 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Tabs`    | `tabs` (1 to 12 `{"title", "child"}`, each child one id); decide web shows the first tab |
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
-| `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
+| `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean, null or `{"text", "state"}` per column) |
 | `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
+| `BarChart` | decide extension: `bars` (1 to 100 `{"label", "value", "max", "note"}`; `value` from 0 to `max`), `max` (the default for every bar, above 0), `unit` |
+| `Badge`   | decide extension: `text` (required), `state` `ok`, `warn`, `fail` or `info` (default) |
+| `PullRequest` | decide extension: `url` (required, http or https), `title` (required), `state` `open`/`draft`/`merged`/`closed`, `checks` `pass`/`pending`/`fail`, `review` `approved`/`changes`/`pending`, `note` |
+| `Details` | decide extension: `summary` (required), `child` (one id), `open` (a boolean, default false) |
+| `Code`    | decide extension: `text` (required), `variant` `plain` (default) or `diff` |
 | `CheckBox` | `label` (required), `value` (a boolean) |
 | `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
 | `TextField` | `label` (required), `value` (a string, at most 4096 bytes), `placeholder`, `variant` `shortText`, `longText`, `number` or `obscured` |
@@ -121,8 +146,18 @@ decide web renders them as small headings below the page's own.
 the same names ([panels](panels.md)) as components, checked by the same
 rules plus the bounds above. decide web draws a `Table` as a table that
 scrolls sideways when wide, and a `Chart` as the panel sparkline with a
-summary line (latest, min, max, limit, projection). Another A2UI renderer
-shows them as unknown components, and the TUI, push and `--json` readers
+summary line (latest, min, max, limit, projection). `BarChart` is a decide
+extension with no panel kind behind it: one row per bar with the label, a
+track filled to `value`/`max`, then `value/max (pct%)` and the note. A value
+above its max is refused, not drawn as a full bar. `Badge` is a decide
+extension too: a short label in a pill colored by `state` (green, amber,
+red, gray). A `Table` cell written as `{"text": "red", "state": "fail"}`
+draws the same pill inside the table. `PullRequest` is a PR chip: `#number`
+(read from a `/pull/N` or `/merge_requests/N` link) and the title as one
+link, then a pill each for state, checks and review, and the note below.
+decide does not ask the forge: the states are what the author read, so post
+a fresh chip (or `decide edit` it) when they change. Another A2UI renderer
+shows these as unknown components, and the TUI, push and `--json` readers
 show only the text, so the text must carry what they hold: name the rows
 that matter (`#44152 green, #44125 red`) or the headline numbers (`47%
 now, limit 80%, crossing it around Dec 9`), not just "see the table".

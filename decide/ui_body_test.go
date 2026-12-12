@@ -236,6 +236,76 @@ func TestValidateUIRejectsBadTablesAndCharts(t *testing.T) {
 	}
 }
 
+// BarChart is a decide extension: labelled values against a max.
+const uiBarChart = `{"components": [
+  {"id": "root", "component": "BarChart", "max": 4, "bars": [
+    {"label": "funcs", "value": 4},
+    {"label": "lines", "value": 59, "max": 59},
+    {"label": "branches", "value": 13, "max": 15, "note": "2 error paths"},
+    {"label": "empty", "value": 0}
+  ]}
+]}`
+
+func TestValidateUIAcceptsBarChart(t *testing.T) {
+	if err := ValidateUI(json.RawMessage(uiBarChart)); err != nil {
+		t.Fatalf("ValidateUI(bar chart) = %v", err)
+	}
+	unit := uiWith(`{"id": "root", "component": "BarChart", "unit": "%", "bars": [{"label": "cov", "value": 87.5, "max": 100}]}`)
+	if err := ValidateUI(unit); err != nil {
+		t.Fatalf("ValidateUI(bar chart with unit) = %v", err)
+	}
+}
+
+func TestValidateUIRejectsBadBarCharts(t *testing.T) {
+	root := func(c string) json.RawMessage { return uiWith(`{"id": "root", "component": "BarChart", ` + c + `}`) }
+	bars := func(n int) string {
+		b := make([]string, n)
+		for i := range b {
+			b[i] = `{"label": "x", "value": 1, "max": 2}`
+		}
+		return "[" + strings.Join(b, ",") + "]"
+	}
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"no bars":            {root(`"max": 1`), []string{"bar chart", `missing "bars"`}},
+		"bars object":        {root(`"bars": {"label": "x"}`), []string{`"bars" must be a list`, "an object"}},
+		"zero bars":          {root(`"bars": []`), []string{`0 "bars"`, "at least 1"}},
+		"many bars":          {root(`"bars": ` + bars(MaxUIBarChartBars+1)), []string{"bars", fmt.Sprint(MaxUIBarChartBars)}},
+		"bar not object":     {root(`"bars": [3]`), []string{"bars[0]", "want an object", "a number"}},
+		"bar null":           {root(`"bars": [null]`), []string{"bars[0]", "want an object", "null"}},
+		"no label":           {root(`"bars": [{"value": 1, "max": 2}]`), []string{"bars[0]", `"label"`}},
+		"label number":       {root(`"bars": [{"label": 1, "value": 1, "max": 2}]`), []string{"bars[0]", `"label"`}},
+		"note object":        {root(`"bars": [{"label": "x", "value": 1, "max": 2, "note": {}}]`), []string{"bars[0]", `"note"`}},
+		"no value":           {root(`"bars": [{"label": "x", "max": 2}]`), []string{"bars[0]", `missing "value"`}},
+		"value string":       {root(`"bars": [{"label": "x", "value": "1", "max": 2}]`), []string{"bars[0]", `"value" must be a number`, "a string"}},
+		"value null":         {root(`"bars": [{"label": "x", "value": null, "max": 2}]`), []string{"bars[0]", `"value"`, "null"}},
+		"value huge":         {root(`"bars": [{"label": "x", "value": 1e400, "max": 2}]`), []string{"bars[0]", "finite", "1e400"}},
+		"value negative":     {root(`"bars": [{"label": "x", "value": -1, "max": 2}]`), []string{"bars[0]", `"value" is -1`, "at least 0"}},
+		"value above max":    {root(`"bars": [{"label": "lines", "value": 60, "max": 59}]`), []string{"bars[0]", `"value" 60 is above "max" 59`}},
+		"above chart max":    {root(`"max": 4, "bars": [{"label": "a", "value": 4}, {"label": "b", "value": 5}]`), []string{"bars[1]", "above", `"max" 4`}},
+		"no max anywhere":    {root(`"bars": [{"label": "x", "value": 1}]`), []string{"bars[0]", `no "max"`}},
+		"bar max zero":       {root(`"bars": [{"label": "x", "value": 0, "max": 0}]`), []string{"bars[0]", `"max" must be above 0`}},
+		"chart max zero":     {root(`"max": 0, "bars": [{"label": "x", "value": 0}]`), []string{"bar chart", `"max" must be above 0`}},
+		"chart max string":   {root(`"max": "4", "bars": [{"label": "x", "value": 0}]`), []string{"bar chart", `"max" must be a number`}},
+		"chart max negative": {root(`"max": -4, "bars": [{"label": "x", "value": 0}]`), []string{"bar chart", `"max" is -4`}},
+		"unit object":        {root(`"unit": {"x": 1}, "bars": [{"label": "x", "value": 1, "max": 2}]`), []string{"bar chart", `"unit"`}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}
+
 func TestValidateUITabs(t *testing.T) {
 	ok := uiWith(`{"id": "root", "component": "Tabs", "tabs": [{"title": "Summary", "child": "a"}, {"title": "Logs", "child": "b"}]}`,
 		`{"id": "a", "component": "Text", "text": "All green"}`, `{"id": "b", "component": "Text", "text": "no errors"}`)
@@ -272,6 +342,124 @@ func TestValidateUITabs(t *testing.T) {
 			if !strings.Contains(err.Error(), w) {
 				t.Errorf("%s: error %q does not mention %q", name, err, w)
 			}
+		}
+	}
+}
+
+func TestValidateUIBadgesAndCellStates(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "Column", "children": ["b", "i", "t"]}`,
+		`{"id": "b", "component": "Badge", "text": "CI green", "state": "ok"}`,
+		`{"id": "i", "component": "Badge", "text": "draft"}`,
+		`{"id": "t", "component": "Table", "columns": ["PR", "CI"], "rows": [
+		  ["#1", {"text": "green", "state": "ok"}],
+		  [{"text": 2}, {"text": "red", "state": "fail"}],
+		  ["#3", null]]}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(badges and cell states) = %v", err)
+	}
+	root := func(c string) json.RawMessage { return uiWith(`{"id": "root", "component": ` + c + `}`) }
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"badge no text":      {root(`"Badge", "state": "ok"`), []string{`missing "text"`}},
+		"badge bad state":    {root(`"Badge", "text": "x", "state": "red"`), []string{`"state" is "red"`, "ok, warn, fail, info"}},
+		"badge state number": {root(`"Badge", "text": "x", "state": 1`), []string{`"state"`, "a number"}},
+		"cell bad state":     {root(`"Table", "columns": ["a"], "rows": [[{"text": "x", "state": "green"}]]`), []string{"rows[0][0]", `"state" is "green"`}},
+		"cell text object":   {root(`"Table", "columns": ["a"], "rows": [[{"text": {"b": 1}}]]`), []string{"rows[0][0]", `"text" must be a scalar`}},
+		"cell no text":       {root(`"Table", "columns": ["a"], "rows": [[{"state": "ok"}]]`), []string{"rows[0][0]", "scalar"}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}
+
+func TestValidateUIPullRequest(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "PullRequest", "url": "https://github.com/o/r/pull/45343",
+	  "title": "costdown: pin image", "state": "open", "checks": "fail", "review": "approved", "note": "waits on #45341"}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(pull request) = %v", err)
+	}
+	if err := ValidateUI(uiWith(`{"id": "root", "component": "PullRequest", "url": "https://x.test/1", "title": "t"}`)); err != nil {
+		t.Fatalf("ValidateUI(bare pull request) = %v", err)
+	}
+	root := func(c string) json.RawMessage {
+		return uiWith(`{"id": "root", "component": "PullRequest", ` + c + `}`)
+	}
+	cases := map[string]struct {
+		body json.RawMessage
+		want []string
+	}{
+		"no url":       {root(`"title": "t"`), []string{`missing "url"`}},
+		"url relative": {root(`"url": "/pull/1", "title": "t"`), []string{`"url" must be an absolute http`}},
+		"url js":       {root(`"url": "javascript:alert(1)", "title": "t"`), []string{`"url" must be an absolute http`}},
+		"no title":     {root(`"url": "https://x.test/1"`), []string{`missing "title"`}},
+		"bad state":    {root(`"url": "https://x.test/1", "title": "t", "state": "green"`), []string{`"state" is "green"`, "open, draft, merged, closed"}},
+		"bad checks":   {root(`"url": "https://x.test/1", "title": "t", "checks": "ok"`), []string{`"checks" is "ok"`, "pass, pending, fail"}},
+		"bad review":   {root(`"url": "https://x.test/1", "title": "t", "review": "lgtm"`), []string{`"review" is "lgtm"`}},
+		"note number":  {root(`"url": "https://x.test/1", "title": "t", "note": 1`), []string{`"note"`}},
+	}
+	for name, tc := range cases {
+		err := ValidateUI(tc.body)
+		if err == nil {
+			t.Errorf("%s: ValidateUI = nil, want an error", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q does not mention %q", name, err, w)
+			}
+		}
+	}
+}
+
+func TestValidateUICode(t *testing.T) {
+	for _, c := range []string{
+		`{"id": "root", "component": "Code", "text": "x := 1"}`,
+		`{"id": "root", "component": "Code", "text": "@@ -1 +1 @@\n-a\n+b", "variant": "diff"}`,
+	} {
+		if err := ValidateUI(uiWith(c)); err != nil {
+			t.Errorf("ValidateUI(%s) = %v", c, err)
+		}
+	}
+	for c, want := range map[string]string{
+		`{"id": "root", "component": "Code"}`:                                   `missing "text"`,
+		`{"id": "root", "component": "Code", "text": ["a"]}`:                    `"text" must be a literal string`,
+		`{"id": "root", "component": "Code", "text": "x", "variant": "python"}`: `"variant" is "python", want one of plain, diff`,
+	} {
+		if err := ValidateUI(uiWith(c)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateUI(%s) = %v, want %q", c, err, want)
+		}
+	}
+}
+
+func TestValidateUIDetails(t *testing.T) {
+	ok := uiWith(`{"id": "root", "component": "Details", "summary": "Evidence (3 runs)", "open": false, "child": "c"}`,
+		`{"id": "c", "component": "Text", "text": "run 1 failed"}`)
+	if err := ValidateUI(ok); err != nil {
+		t.Fatalf("ValidateUI(details) = %v", err)
+	}
+	for name, tc := range map[string]struct {
+		body json.RawMessage
+		want string
+	}{
+		"no summary":   {uiWith(`{"id": "root", "component": "Details", "child": "c"}`, `{"id": "c", "component": "Divider"}`), `missing "summary"`},
+		"no child":     {uiWith(`{"id": "root", "component": "Details", "summary": "s"}`), `missing "child"`},
+		"open string":  {uiWith(`{"id": "root", "component": "Details", "summary": "s", "open": "yes", "child": "c"}`, `{"id": "c", "component": "Divider"}`), `"open" must be a boolean`},
+		"child absent": {uiWith(`{"id": "root", "component": "Details", "summary": "s", "child": "c"}`), `child "c", which does not exist`},
+		"child unused": {uiWith(`{"id": "root", "component": "Details", "summary": "s", "child": "c"}`, `{"id": "c", "component": "Divider"}`, `{"id": "d", "component": "Divider"}`), `"d" is not reachable`},
+	} {
+		if err := ValidateUI(tc.body); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: ValidateUI = %v, want %q", name, err, tc.want)
 		}
 	}
 }
