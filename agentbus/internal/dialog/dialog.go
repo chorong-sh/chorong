@@ -27,6 +27,8 @@ const maxAgyBelowBox = 4
 // its composer after an API error ends a turn.
 const PostErrorResendPlaceholder = "Resend your message to try again"
 
+const claudeQueuedPlaceholder = "Press up to edit queued messages"
+
 // DefaultComposerPlaceholders are the known post-error and idle
 // placeholder suggestions treated as empty.
 var DefaultComposerPlaceholders = []string{
@@ -356,7 +358,11 @@ func matchPlaceholderOnly(rawLines, plainLines []string, marker string, placehol
 	if nonBlankIdx < 0 {
 		return "", false
 	}
-	matched, ok := matchPlaceholderText(plainLines[nonBlankIdx], placeholders)
+	line := plainLines[nonBlankIdx]
+	matched, ok := matchPlaceholderText(line, placeholders)
+	if !ok && marker == PromptMarker && normalizePlaceholder(line) == normalizePlaceholder(claudeQueuedPlaceholder) {
+		matched, ok = claudeQueuedPlaceholder, true
+	}
 	if !ok {
 		return "", false
 	}

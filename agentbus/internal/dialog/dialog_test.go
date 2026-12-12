@@ -260,8 +260,8 @@ func TestClaudeComposerEmptyPlaceholdersAndStyle(t *testing.T) {
 
 func TestEffectivePlaceholdersExtendsDefaults(t *testing.T) {
 	got := EffectivePlaceholders([]string{"Try again later", "Once fixed, resend your message.", ""})
-	if len(got) != 3 {
-		t.Fatalf("EffectivePlaceholders = %q, want 3 entries", got)
+	if want := len(DefaultComposerPlaceholders) + 1; len(got) != want {
+		t.Fatalf("EffectivePlaceholders = %q, want %d entries", got, want)
 	}
 	if !IsPostErrorResendPlaceholder(got[1]) {
 		t.Fatalf("expected post-error resend placeholder in defaults, got %q", got)
@@ -271,6 +271,78 @@ func TestEffectivePlaceholdersExtendsDefaults(t *testing.T) {
 	}
 	if empty, ok := ClaudeComposerEmpty(claudeIdleScreen("❯ \x1b[2mResend your message to try again\x1b[0m"), got); !empty || !ok {
 		t.Fatalf("built-in resend placeholder = %v, %v; want true, true", empty, ok)
+	}
+}
+
+// claudeQueuedScreen is the bottom of a Claude Code v2.1.337 screen captured
+// while a message waits in its queue: the queued message is echoed above the
+// spinner, outside the two rules, and box is the line between them. The
+// scrollback above the running command is dropped, a temp path is shortened
+// and the rules are narrower; the rest is as captured.
+func claudeQueuedScreen(box string) string {
+	const grey = "\x1b[0m\x1b[38;2;153;153;153m"
+	rule := "\x1b[0m\x1b[38;2;136;136;136m" + testRule + "\x1b[0m"
+	return strings.Join([]string{
+		grey + " \x1b[0m \x1b[0m\x1b[1mBash\x1b[0m(until [ -e /tmp/release ]; do sleep 2; done)",
+		grey + "  ⎿  Running… (12s · timeout 10m)\x1b[0m",
+		"     " + grey + "(ctrl+b to run in background)\x1b[0m",
+		"",
+		grey + "\x1b[48;2;55;55;55m❯ queued test message, after the wait reply pong\x1b[0m\x1b[48;2;55;55;55m      \x1b[0m",
+		grey + "  ⎿  Queued · ctrl+enter to send now\x1b[0m",
+		"",
+		"\x1b[0m\x1b[38;2;215;119;87m✽\x1b[0m \x1b[0m\x1b[38;2;228;144;112mForging…\x1b[0m\x1b[38;2;215;119;87m \x1b[0m" + grey + "(14s · ↓\x1b[0m " + grey + "240 tokens)\x1b[0m",
+		grey + "  ⎿  Tip: Use /theme to change the color theme\x1b[0m",
+		"",
+		rule,
+		box,
+		rule,
+		"  " + grey + "Haiku 5.5 | ctx: 17% | 5h: 23% | reset 14:40\x1b[0m",
+		"  \x1b[0m\x1b[38;2;255;193;7m⏵⏵ auto mode on\x1b[0m\x1b[38;2;153;153;153m (shift+tab to cycle) · esc to interrupt · ↓ 10 agents\x1b[0m",
+	}, "\n")
+}
+
+func TestClaudeQueuedHintIsAnEmptyComposer(t *testing.T) {
+	// Claude Code puts its own dim hint in the box while a message is queued,
+	// after the prompt marker and a no-break space.
+	const prompt = "\x1b[0m\x1b[38;2;153;153;153m❯ \x1b[0m"
+	const hintText = "Press up to edit queued messages"
+	const hint = "\x1b[2m" + hintText + "\x1b[0m"
+	tests := []struct {
+		name      string
+		box       string
+		crlf      bool
+		wantEmpty bool
+	}{
+		{name: "the hint while a message is queued", box: prompt + hint, wantEmpty: true},
+		{name: "the hint on a screen with CRLF line ends", box: prompt + hint, crlf: true, wantEmpty: true},
+		{name: "a typed draft is held", box: prompt + "hello"},
+		{name: "the hint phrase in normal style is held", box: prompt + hintText},
+		{name: "text typed after the hint is held", box: prompt + hint + " hello"},
+		{name: "more words after the hint text are held", box: prompt + "Press up to edit queued messages and more"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			screen := claudeQueuedScreen(tt.box)
+			if tt.crlf {
+				screen = strings.ReplaceAll(screen, "\n", "\r\n")
+			}
+			empty, ok := ClaudeComposerEmpty(screen, DefaultComposerPlaceholders)
+			if empty != tt.wantEmpty || !ok {
+				t.Fatalf("ClaudeComposerEmpty = %v, %v; want %v, true", empty, ok, tt.wantEmpty)
+			}
+			draft, ok := ClaudeComposerDraftText(screen, DefaultComposerPlaceholders)
+			if (draft == "") != tt.wantEmpty || !ok {
+				t.Fatalf("ClaudeComposerDraftText = %q, %v; want empty = %v, true", draft, ok, tt.wantEmpty)
+			}
+		})
+	}
+}
+
+func TestClaudeQueueHintIsNotAnAgyPlaceholder(t *testing.T) {
+	const draft = " Press up to edit queued messages"
+	got, ok := AgyComposerDraftText(agyIdleScreen(">"+draft), EffectivePlaceholders(nil))
+	if !ok || got != draft {
+		t.Fatalf("Agy draft = %q, parsed = %v; want %q", got, ok, draft)
 	}
 }
 
