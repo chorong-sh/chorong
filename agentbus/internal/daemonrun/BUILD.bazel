@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "dialogrelay.go",
         "jobs.go",
         "notify.go",
         "run.go",
@@ -15,6 +16,7 @@ go_library(
         "//agentbus/internal/config:go_default_library",
         "//agentbus/internal/daemon:go_default_library",
         "//agentbus/internal/dialog:go_default_library",
+        "//agentbus/internal/dialogrelay:go_default_library",
         "//agentbus/internal/hibernate:go_default_library",
         "//agentbus/internal/jobs:go_default_library",
         "//agentbus/internal/lastturn:go_default_library",
@@ -30,6 +32,8 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "dialogrelay_decide_test.go",
+        "dialogrelay_test.go",
         "jobs_test.go",
         "notify_test.go",
         "run_test.go",
@@ -37,9 +41,12 @@ go_test(
     embed = [":go_default_library"],
     deps = [
         "//agentbus/internal/config:go_default_library",
+        "//agentbus/internal/daemon:go_default_library",
+        "//agentbus/internal/dialogrelay:go_default_library",
         "//agentbus/internal/hibernate:go_default_library",
         "//agentbus/internal/jobs:go_default_library",
         "//agentbus/internal/lease:go_default_library",
+        "//decide:go_default_library",
         "//pkg/notify:go_default_library",
     ],
 )

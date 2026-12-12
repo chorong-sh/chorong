@@ -141,15 +141,24 @@ func Detect(kind, screen string, extra []Rule) (Match, bool) {
 	return Match{}, false
 }
 
+// detectClaudeBuiltins tells a question from a permission prompt. Both
+// footers can say "Esc to cancel" (a permission prompt adds "Tab to
+// amend"), so that line decides last: only a question's footer offers
+// "Enter to select", and a permission prompt asks "Do you want to".
 func detectClaudeBuiltins(lines []string) (Match, bool) {
 	for _, line := range lines {
-		if strings.Contains(line, "Esc to cancel") {
+		if strings.Contains(line, "Enter to select") || strings.Contains(line, "↑/↓ to navigate") {
 			return Match{Rule: "question prompt", Text: truncateLine(line, maxMatchRunes)}, true
 		}
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "Do you want to") {
 			return Match{Rule: "permission prompt", Text: truncateLine(line, maxMatchRunes)}, true
+		}
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "Esc to cancel") {
+			return Match{Rule: "question prompt", Text: truncateLine(line, maxMatchRunes)}, true
 		}
 	}
 	for _, line := range lines {

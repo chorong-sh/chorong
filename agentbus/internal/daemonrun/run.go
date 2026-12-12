@@ -109,6 +109,15 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 		return 1
 	}
 	notifyFn := notifyCallback(prefix, notifier, stderr)
+	relay, relayAfter := dialogRelaySettings(cfg, exec.LookPath, runOutput)
+	if relay == nil {
+		fmt.Fprintf(stderr, "%s: dialog_relay=off\n", prefix)
+	} else {
+		fmt.Fprintf(stderr, "%s: dialog_relay_after=%s\n", prefix, relayAfter)
+	}
+	relayLog := func(format string, a ...any) {
+		fmt.Fprintf(stderr, prefix+": "+format+"\n", a...)
+	}
 	if err := daemon.Serve(ctx, dirs, daemon.Config{
 		RetentionDays:      days,
 		Adapters:           []adapter.Adapter{ad},
@@ -146,6 +155,9 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 		DialogRules:          cfg.DialogRules,
 		DialogsParallel:      cfg.DialogsParallel,
 		DialogsReadTimeout:   cfg.DialogsReadTimeout,
+		DialogRelay:          relay,
+		DialogRelayAfter:     relayAfter,
+		DialogRelayLog:       relayLog,
 		ExpectReplySenders:   cfg.ExpectReplySenders,
 		Services:             cfg.Services,
 		Machine:              cfg.Machine,

@@ -352,6 +352,23 @@ returns partial results.
   `machine`, matched `rule`, and one-line truncated `text`. Invalid
   regexes in `dialog_rules` fail loud on config load with exit `2`.
 
+#### Dialog relay
+
+A Claude Code pane on a numbered permission or question menu holds
+messages sent to it. When the same menu has been open for
+`dialog_relay_after` (default `2m`, `"0s"` turns the relay off), the daemon
+files one notification in the Decide inbox. Read it there and answer in
+the original Claude terminal. The relay runs when `decide` is on `PATH`.
+The daemon prints `dialog_relay_after=<d>` or `dialog_relay=off` at start.
+
+- The notification shows the pane ID and the full menu, including the
+  choices, as verbatim text. The relay files menus whose opening rule is
+  visible, so the reader can see the full request.
+- When the menu goes away, the relay closes the notification. A different
+  menu on the same pane gets its own notification after the wait. During
+  partial inventory, unlisted panes keep their notifications.
+- The relay supports built-in numbered Claude Code menus.
+
 `status --json <id>...` is for a UI that shows delivery state per
 message. It takes several ids, message or client ids, in one call, and
 prints one object per line in the order given:

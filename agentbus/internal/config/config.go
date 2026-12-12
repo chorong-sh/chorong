@@ -36,6 +36,7 @@
 //	dialog_rules = {"oauth" = 'Paste code'}  # extra dialog regex rules
 //	dialogs_parallel = 8            # concurrent pane reads in dialogs
 //	dialogs_read_timeout = "3s"     # per-pane read timeout in dialogs
+//	dialog_relay_after = "2m"       # a dialog open this long goes to the decide inbox; "0s" turns it off
 //	expect_reply_senders = ["ops/reviewer"]  # senders whose messages expect a reply
 //	services = {"ops/bot" = {unit = "bot.service", when = "runs bot"}}
 package config
@@ -150,6 +151,10 @@ type Config struct {
 	// HoldNoticeAfter is how long a hold waits before one notice to the
 	// sender. Nil means 10 minutes. A pointer to zero disables notices.
 	HoldNoticeAfter *time.Duration
+	// DialogRelayAfter is how long a dialog stays open on a pane before it
+	// is filed in the decide inbox. Nil means 2 minutes. A pointer to zero
+	// turns the relay off.
+	DialogRelayAfter *time.Duration
 	// GoneAfter is how long a message to a raw pane handle waits after
 	// its pane is gone before it expires. Nil means one hour. A pointer
 	// to zero expires it at the first gone check.
@@ -560,7 +565,7 @@ func parseLine(cfg *Config, rawLine, line string, state *parseState) error {
 	case "machines":
 		return parseMachines(cfg, value)
 	case "remote_timeout", "list_liveness_max_age", "lease_check_interval", "lease_checkin_repeat", "lease_idle_grace", "lease_notify_repeat", "wake_timeout",
-		"hibernate_min_idle", "hibernate_interval", "hold_notice_after", "gone_after", "verify_delivery_within", "stale_composer_after", "hibernate_warn_within", "dialogs_read_timeout":
+		"hibernate_min_idle", "hibernate_interval", "hold_notice_after", "gone_after", "verify_delivery_within", "stale_composer_after", "hibernate_warn_within", "dialogs_read_timeout", "dialog_relay_after":
 		return parseDurationKey(cfg, key, value)
 	case "dialogs_parallel":
 		return parsePositiveInt(&cfg.DialogsParallel, key, value, "8")
@@ -1198,6 +1203,8 @@ func parseDurationKey(cfg *Config, key, value string) error {
 		return parseDuration(&cfg.HibernateInterval, key, value, "1m")
 	case "hold_notice_after":
 		return parseOptionalDuration(&cfg.HoldNoticeAfter, key, value, "10m")
+	case "dialog_relay_after":
+		return parseOptionalDuration(&cfg.DialogRelayAfter, key, value, "2m")
 	case "gone_after":
 		return parseOptionalDuration(&cfg.GoneAfter, key, value, "1h")
 	case "verify_delivery_within":
