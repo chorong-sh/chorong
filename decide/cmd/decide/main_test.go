@@ -80,7 +80,7 @@ func TestAskPrintsSequentialIDsAndStoresNotifyPane(t *testing.T) {
 	}
 
 	stdout, stderr, code := runCLI(
-		"ask", "--owner", "ada", "--kind", "relay",
+		"ask", "--class", "decision", "--owner", "ada", "--kind", "relay",
 		"--option", "a:Alpha", "--option", "b:Beta", "--rec", "a",
 		"--json", "--notify-pane", "pane-9",
 		"third question",
@@ -428,7 +428,7 @@ func setupNotifyDump(t *testing.T) string {
 func askChoice(t *testing.T, question string, extra ...string) string {
 	t.Helper()
 	args := []string{
-		"ask", "--owner", "ada", "--kind", "relay",
+		"ask", "--class", "decision", "--owner", "ada", "--kind", "relay",
 		"--option", "a:Ship it", "--option", "b:Later", "--rec", "a",
 	}
 	args = append(args, extra...)
@@ -931,7 +931,7 @@ func relayArgs(question string) []string {
 func askTypeIn(t *testing.T, text, where string) string {
 	t.Helper()
 	stdout, stderr, code := runCLI(
-		"ask", "--owner", "ada", "--kind", "type-in",
+		"ask", "--class", "decision", "--owner", "ada", "--kind", "type-in",
 		"--type-text", text, "--where", where,
 		"what should I type",
 	)
@@ -1303,7 +1303,7 @@ fi
 func askDraft(t *testing.T) string {
 	t.Helper()
 	stdout, stderr, code := runCLI(
-		"ask", "--owner", "ada", "--kind", "relay",
+		"ask", "--class", "decision", "--owner", "ada", "--kind", "relay",
 		"--option", "draft:draft a message for me",
 		"--option", "later:Later",
 		"--rec", "later",

@@ -132,7 +132,7 @@ func TestShapeChecksEnforcedAcrossDoneOptionsStatusAndHub(t *testing.T) {
 	})
 	t.Run("option label", func(t *testing.T) {
 		useState(t)
-		_, stderr, code := runCLI("ask", "--owner", "ada", "--kind", "relay",
+		_, stderr, code := runCLI("ask", "--class", "decision", "--owner", "ada", "--kind", "relay",
 			"--option", "a:"+prose(101),
 			"--option", "b:Beta", "--rec", "a", "Pick one")
 		if code != 2 || !strings.Contains(stderr, "option \"a\" label") {
@@ -199,14 +199,14 @@ func TestVerbatimFileStoredByteForByteAndAuthorTextStillChecked(t *testing.T) {
 	}
 
 	// Bad author question still fails even with --verbatim-file.
-	badArgs := append([]string{"ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--verbatim-file", draftPath}, prose(101))
+	badArgs := append([]string{"ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--verbatim-file", draftPath}, prose(101))
 	if _, stderr, code := runCLI(badArgs...); code != 2 || !strings.Contains(stderr, "first line is 101 characters") {
 		t.Fatalf("bad ask with verbatim = %d\n%s", code, stderr)
 	}
 	assertNoItems(t)
 
 	// Good author question + --verbatim-file succeeds and stores exact bytes.
-	goodArgs := []string{"ask", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--verbatim-file", draftPath, "Post this draft?"}
+	goodArgs := []string{"ask", "--class", "decision", "--owner", "ada", "--kind", "relay", "--option", "a:Alpha", "--option", "b:Beta", "--rec", "a", "--verbatim-file", draftPath, "Post this draft?"}
 	stdout, stderr, code := runCLI(goodArgs...)
 	if code != 0 {
 		t.Fatalf("ask with verbatim = %d\n%s", code, stderr)

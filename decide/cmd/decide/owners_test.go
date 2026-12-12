@@ -95,7 +95,7 @@ func TestAskOwnerAllowListWarn(t *testing.T) {
 					"managers": {"team/*": "lead/planner"}
 				}
 			}`)
-			stdout, stderr, code := runCLI("ask", "--owner", tc.owner, "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Proceed?")
+			stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", tc.owner, "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Proceed?")
 			if code != 0 {
 				t.Fatalf("ask = %d, stderr=%q", code, stderr)
 			}
@@ -145,7 +145,7 @@ func TestAskAndSendOwnerAllowListEnforce(t *testing.T) {
 		"sendTemplate": "true {pane}"
 	}`)
 
-	stdout, stderr, code := runCLI("ask", "--owner", "team/bob", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Proceed?")
+	stdout, stderr, code := runCLI("ask", "--class", "decision", "--owner", "team/bob", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Proceed?")
 	if code != 3 {
 		t.Fatalf("ask exit = %d, want 3 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
@@ -257,7 +257,7 @@ func TestListOffLine(t *testing.T) {
 	}`)
 
 	// Create an untagged item (allowed owner).
-	allowedOut, stderr, code := runCLI("ask", "--owner", "lead/planner", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Allowed open?")
+	allowedOut, stderr, code := runCLI("ask", "--class", "decision", "--owner", "lead/planner", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Allowed open?")
 	if code != 0 {
 		t.Fatalf("ask allowed = %d, stderr=%q", code, stderr)
 	}
@@ -280,13 +280,13 @@ func TestListOffLine(t *testing.T) {
 	}
 
 	// Create two off-line items (disallowed owners in warn mode).
-	offOpenOut, _, code := runCLI("ask", "--owner", "team/bob", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Off-line open?")
+	offOpenOut, _, code := runCLI("ask", "--class", "decision", "--owner", "team/bob", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Off-line open?")
 	if code != 0 {
 		t.Fatalf("ask off-line 1 = %d", code)
 	}
 	offOpenID := strings.TrimSpace(offOpenOut)
 
-	offAnsweredOut, _, code := runCLI("ask", "--owner", "team/alice", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Off-line answered?")
+	offAnsweredOut, _, code := runCLI("ask", "--class", "decision", "--owner", "team/alice", "--kind", "relay", "--option", "a:Yes", "--option", "b:No", "--rec", "a", "Off-line answered?")
 	if code != 0 {
 		t.Fatalf("ask off-line 2 = %d", code)
 	}
