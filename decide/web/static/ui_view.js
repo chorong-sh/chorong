@@ -3,7 +3,7 @@
 // page's CSP keeps third-party URLs from loading, and a link never fetches.
 import { el, linked } from './dom.js';
 import { uiTree, inputValue, attachmentRefs } from './ui_model.js';
-import { boardTable, chartNodes } from './panel_view.js';
+import { boardTable, chartNodes, svgEl } from './panel_view.js';
 
 // Body headings sit under the page's own h1 to h3.
 const TEXT_TAGS = { h1: 'h3', h2: 'h4', h3: 'h5' };
@@ -42,6 +42,24 @@ function tabsEl(titles, panelKids) {
   });
   return el('div', { class: 'ui-tabs' }, el('div', { role: 'tablist', class: 'ui-tablist' }, ...tabs), ...panels);
 }
+
+// barChart draws one row per bar: label, a track filled to value/max, and
+// "value/max (pct%)" with the optional note after it.
+function barChart({ bars, unit = '' }) {
+  return el('div', { class: 'ui-bar-chart', role: 'list' }, ...bars.map((b) => {
+    const ratio = b.value / b.max;
+    const num = `${b.value}/${b.max}${unit} (${Math.round(ratio * 100)}%)`;
+    const fill = svgEl('svg', { class: 'bar-svg', role: 'img', 'aria-label': `${b.label}: ${num}` },
+      svgEl('rect', { class: 'bar-track', width: '100%', height: '100%', rx: 3 }),
+      svgEl('rect', { class: 'bar-fill', width: `${(ratio * 100).toFixed(1)}%`, height: '100%', rx: 3 }));
+    return el('div', { class: 'bar-row', role: 'listitem' },
+      el('span', { class: 'bar-label', text: b.label }), fill,
+      el('span', { class: 'bar-val' }, el('span', { class: 'bar-num', text: num }),
+        ...(b.note ? [el('span', { class: 'bar-note', text: b.note })] : [])));
+  }));
+}
+
+const badge = ({ text, state = 'info' }) => el('span', { class: `ui-badge state-${state}`, text });
 
 const SHA = /^[0-9a-f]{64}$/;
 const attachmentURL = (a) => (a && SHA.test(a.sha256) ? '/api/v1/attachments/' + a.sha256 : null);
@@ -136,9 +154,11 @@ function render(n, ctx) {
       return el('a', { class: 'ui-image', href: n.props.url, target: '_blank', rel: 'noopener noreferrer',
         text: '🖼 ' + (n.props.description || n.props.url) });
     }
+    case 'Badge': return badge(n.props);
     case 'Table': return el('div', { class: 'ui-table' },
-      boardTable(n.props.columns, n.props.rows, (r) => r, () => ({ tabindex: false })));
+      boardTable(n.props.columns, n.props.rows, (r) => r.map((c) => (typeof c === 'string' ? c : badge(c))), () => ({ tabindex: false })));
     case 'Chart': return el('figure', { class: 'ui-chart' }, ...chartNodes(n.props.data, 'Chart'));
+    case 'BarChart': return barChart(n.props);
   }
   return input(n, ctx);
 }

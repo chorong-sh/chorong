@@ -23,6 +23,7 @@ const (
 	MaxUITableColumns = 12
 	MaxUITableRows    = 100
 	MaxUIChartPoints  = 500
+	MaxUIBarChartBars = 100
 
 	// MaxUITabs bounds a Tabs component's tabs.
 	MaxUITabs = 12
@@ -31,10 +32,11 @@ const (
 // UIComponents lists the components a body may use, in the order errors
 // name them.
 // Table and Chart are decide extensions: the dashboard panel kinds of the
-// same names, as components. Other A2UI renderers show them as unknown, so
-// the plain text must carry their content.
+// same names, as components. BarChart and Badge are decide extensions too.
+// Other A2UI renderers show them as unknown, so the plain text must carry
+// their content.
 var UIComponents = []string{
-	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart",
+	"Text", "Column", "Row", "List", "Card", "Divider", "Image", "Tabs", "Table", "Chart", "BarChart", "Badge",
 	"CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider",
 }
 
@@ -44,6 +46,9 @@ var (
 	uiTextVariants   = []string{"body", "caption", "h1", "h2", "h3"}
 	uiListDirections = []string{"vertical", "horizontal"}
 	uiDividerAxes    = []string{"horizontal", "vertical"}
+	// uiStates color a Badge or a Table cell, like a panel List row's state
+	// plus a neutral info.
+	uiStates = []string{"ok", "warn", "fail", "info"}
 )
 
 // uiNode is one component with the properties decide reads. Other
@@ -59,6 +64,7 @@ type uiNode struct {
 	Axis      json.RawMessage `json:"axis"`
 	URL       json.RawMessage `json:"url"`
 	Tabs      json.RawMessage `json:"tabs"`
+	State     json.RawMessage `json:"state"`
 }
 
 // ValidateUI checks a rich body. Empty means no body. Errors say what was
@@ -188,6 +194,16 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 		return checkUITable(raw)
 	case "Chart":
 		return checkUIChart(raw)
+	case "Badge":
+		if _, err := uiString(n.Text, "text", true); err != nil {
+			return err
+		}
+		return uiEnum(n.State, "state", uiStates)
+	case "BarChart":
+		if err := checkUIBarChart(raw); err != nil {
+			return fmt.Errorf("bar chart: %w", err)
+		}
+		return nil
 	case "CheckBox", "ChoicePicker", "TextField", "DateTimeInput", "Slider":
 		return checkUIInput(raw)
 	}
@@ -195,8 +211,14 @@ func checkUINode(n uiNode, raw json.RawMessage) error {
 }
 
 // checkUITable runs the Table panel validator, then the body's bounds and
-// one cell per column in every row.
+// one cell per column in every row. A body cell may also be a
+// {"text", "state"} object, a decide extension; the panel validator sees
+// its text.
 func checkUITable(raw json.RawMessage) error {
+	raw, err := uiTableScalars(raw)
+	if err != nil {
+		return fmt.Errorf("table: %w", err)
+	}
 	if err := validatePanelTable(raw); err != nil {
 		return fmt.Errorf("table: %w", err)
 	}
@@ -218,6 +240,40 @@ func checkUITable(raw json.RawMessage) error {
 	return nil
 }
 
+// uiTableScalars checks each {"text", "state"} cell and swaps it for its
+// text. Anything else is left for validatePanelTable to judge.
+func uiTableScalars(raw json.RawMessage) (json.RawMessage, error) {
+	var t map[string]json.RawMessage
+	var rows [][]json.RawMessage
+	if json.Unmarshal(raw, &t) != nil || json.Unmarshal(t["rows"], &rows) != nil {
+		return raw, nil
+	}
+	for i, row := range rows {
+		for j, c := range row {
+			var cell struct {
+				Text  json.RawMessage `json:"text"`
+				State json.RawMessage `json:"state"`
+			}
+			if jsonKind(c) != "an object" || json.Unmarshal(c, &cell) != nil || len(cell.Text) == 0 {
+				continue
+			}
+			if k := jsonKind(cell.Text); k == "an object" || k == "a list" {
+				return nil, fmt.Errorf(`rows[%d][%d]: "text" must be a scalar value, found %s`, i, j, k)
+			}
+			if err := uiEnum(cell.State, "state", uiStates); err != nil {
+				return nil, fmt.Errorf("rows[%d][%d]: %w", i, j, err)
+			}
+			rows[i][j] = cell.Text
+		}
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	t["rows"] = b
+	return json.Marshal(t)
+}
+
 // checkUIChart runs the Chart panel validator, then the body's bounds.
 func checkUIChart(raw json.RawMessage) error {
 	if err := validatePanelChart(raw); err != nil {
@@ -231,6 +287,113 @@ func checkUIChart(raw json.RawMessage) error {
 		return fmt.Errorf("chart: %d points in \"series\", want at least 1 and at most %d", n, MaxUIChartPoints)
 	}
 	return nil
+}
+
+// checkUIBarChart checks a BarChart: 1 to MaxUIBarChartBars bars, each a
+// labelled value from 0 up to its max, the bar's own or the chart's. A value
+// above its max is an error rather than a full bar, so a bar never hides
+// how far over it is.
+func checkUIBarChart(raw json.RawMessage) error {
+	var c struct {
+		Bars json.RawMessage `json:"bars"`
+		Max  json.RawMessage `json:"max"`
+		Unit json.RawMessage `json:"unit"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return err
+	}
+	if _, err := uiString(c.Unit, "unit", false); err != nil {
+		return err
+	}
+	chartMax, err := uiBarMax(c.Max)
+	if err != nil {
+		return err
+	}
+	if len(c.Bars) == 0 {
+		return errors.New(`missing "bars" (a list of {"label", "value", "max", "note"})`)
+	}
+	var bars []json.RawMessage
+	if err := json.Unmarshal(c.Bars, &bars); err != nil {
+		return fmt.Errorf(`"bars" must be a list of {"label", "value"}, found %s`, jsonKind(c.Bars))
+	}
+	if n := len(bars); n < 1 || n > MaxUIBarChartBars {
+		return fmt.Errorf(`%d "bars", want at least 1 and at most %d`, n, MaxUIBarChartBars)
+	}
+	for i, b := range bars {
+		if err := checkUIBar(b, chartMax); err != nil {
+			return fmt.Errorf("bars[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func checkUIBar(raw json.RawMessage, chartMax *float64) error {
+	var b struct {
+		Label json.RawMessage `json:"label"`
+		Value json.RawMessage `json:"value"`
+		Max   json.RawMessage `json:"max"`
+		Note  json.RawMessage `json:"note"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || jsonKind(raw) != "an object" {
+		return fmt.Errorf(`want an object {"label", "value"}, found %s`, jsonKind(raw))
+	}
+	if _, err := uiString(b.Label, "label", true); err != nil {
+		return err
+	}
+	if _, err := uiString(b.Note, "note", false); err != nil {
+		return err
+	}
+	if len(b.Value) == 0 {
+		return errors.New(`missing "value" (a number from 0 to "max")`)
+	}
+	value, err := uiAmount(b.Value, "value")
+	if err != nil {
+		return err
+	}
+	limit := chartMax
+	if len(b.Max) > 0 {
+		if limit, err = uiBarMax(b.Max); err != nil {
+			return err
+		}
+	}
+	if limit == nil {
+		return errors.New(`no "max": set it on the bar or on the chart`)
+	}
+	if value > *limit {
+		return fmt.Errorf(`"value" %v is above "max" %v`, value, *limit)
+	}
+	return nil
+}
+
+// uiBarMax reads an optional "max": nil when absent, else a number above 0.
+func uiBarMax(raw json.RawMessage) (*float64, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	v, err := uiAmount(raw, "max")
+	if err != nil {
+		return nil, err
+	}
+	if v == 0 {
+		return nil, errors.New(`"max" must be above 0`)
+	}
+	return &v, nil
+}
+
+// uiAmount reads a finite number of at least 0. Unlike uiNumber, null and
+// an out-of-range literal are errors, not 0.
+func uiAmount(raw json.RawMessage, field string) (float64, error) {
+	if k := jsonKind(raw); k != "a number" {
+		return 0, fmt.Errorf("%q must be a number, found %s", field, k)
+	}
+	var v float64
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return 0, fmt.Errorf("%q must be a finite number, found %s", field, bytes.TrimSpace(raw))
+	}
+	if v < 0 {
+		return 0, fmt.Errorf("%q is %v, want at least 0", field, v)
+	}
+	return v, nil
 }
 
 // uiKids lists the ids a component points at, in order.
