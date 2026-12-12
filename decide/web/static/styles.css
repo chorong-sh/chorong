@@ -236,6 +236,8 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-table .board tbody th { font-weight: 500; }
 @media (max-width: 639px) { .ui-table .board :is(th, td) { padding-inline: .35rem; white-space: normal; overflow-wrap: normal; } }
 .ui-chart { margin: 0; }
+.ui-chart .chart-svg { max-width: none; height: auto; }
+.ui-chart .chart-svg * { vector-effect: non-scaling-stroke; }
 .ui-input { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; min-width: 0; }
 .ui-input .ui-label { font-size: .85rem; font-weight: 600; padding: 0; }
 .ui-input textarea { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--bg); resize: vertical; }
@@ -409,6 +411,7 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .chart-svg { width: 100%; max-width: 24rem; height: 4rem; display: block; }
 .chart-line { stroke: var(--accent); stroke-width: 2; }
 .chart-limit { stroke: var(--c-Q); stroke-width: 1; stroke-dasharray: 4 3; }
+.chart-plan { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 3; }
 .chart-proj { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .panel-more { margin: .35rem 0 0; font-size: .85rem; }
 .table-wrap { overflow-x: auto; }

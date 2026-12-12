@@ -105,7 +105,7 @@ has id `root`. Only this subset of the basic catalog is accepted:
 | `Divider` | `axis` `horizontal` or `vertical` |
 | `Image`   | `url` (absolute http or https, or `attachment:<name>`, a decide extension), `description` |
 | `Table`   | decide extension: `columns` (1 to 12 strings), `rows` (up to 100 rows, each one string, number, boolean or null per column) |
-| `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
+| `Chart`   | decide extension: `series` (1 to 500 `{"t": time, "v": finite number}` points), `plan` (up to 500 such points, drawn dotted on the same axes), `unit`, `limit`, `projection` `{"to", "at"}` (`at` in RFC 3339) |
 | `CheckBox` | `label` (required), `value` (a boolean) |
 | `ChoicePicker` | `label`, `options` (1 to 50 `{"label", "value"}` with distinct values), `value` (a list of option values), `variant` `mutuallyExclusive` (default, at most one) or `multipleSelection`, `displayStyle` `checkbox` or `chips`, `filterable` |
 | `TextField` | `label` (required), `value` (a string, at most 4096 bytes), `placeholder`, `variant` `shortText`, `longText`, `number` or `obscured` |

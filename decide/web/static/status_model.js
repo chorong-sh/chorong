@@ -231,9 +231,10 @@ export function chartModel(data) {
   if (!series.length) {
     return { empty: true, points: [], min: 0, max: 0, latest: 0, unit, limit, projection };
   }
+  const plan = Array.isArray(data?.plan) ? data.plan : [];
   const vals = series.map((p) => Number(p.v));
-  let min = Math.min(...vals);
-  let max = Math.max(...vals);
+  let min = Math.min(...vals, ...plan.map((p) => Number(p.v)));
+  let max = Math.max(...vals, ...plan.map((p) => Number(p.v)));
   if (limit !== null) {
     min = Math.min(min, limit);
     max = Math.max(max, limit);
@@ -243,15 +244,24 @@ export function chartModel(data) {
     max = Math.max(max, projection.to);
   }
   const span = max - min;
-  const hasProj = !!projection;
-  const xSpan = hasProj ? 0.8 : 1;
-  const points = series.map((p, i) => ({
-    x: series.length === 1 ? 0 : (i / (series.length - 1)) * xSpan,
-    y: span > 0 ? 1 - (Number(p.v) - min) / span : 0.5,
+  const normY = (v) => (span > 0 ? 1 - (v - min) / span : 0.5);
+  // Points sit at their time when every time parses, so a gap or a far
+  // projection keeps its true width; otherwise they are evenly spaced.
+  const times = [...series, ...plan].map((p) => Date.parse(p.t));
+  if (projection) times.push(Date.parse(projection.at));
+  const timed = times.every(Number.isFinite);
+  const t0 = timed ? Math.min(...times) : 0;
+  const tSpan = timed ? Math.max(...times) - t0 : 0;
+  const xAt = (t) => (tSpan > 0 ? (Date.parse(t) - t0) / tSpan : 0);
+  const xSpan = projection ? 0.8 : 1;
+  const point = (p, i) => ({
+    x: timed ? xAt(p.t) : series.length === 1 ? 0 : (i / (series.length - 1)) * xSpan,
+    y: normY(Number(p.v)),
     t: String(p.t ?? ''),
     v: Number(p.v),
-  }));
-  const normY = (v) => (span > 0 ? 1 - (v - min) / span : 0.5);
+  });
+  const points = series.map(point);
+  const planPoints = timed ? plan.map(point) : [];
   return {
     empty: false,
     points,
@@ -261,6 +271,7 @@ export function chartModel(data) {
     unit,
     limit,
     limitY: limit !== null ? normY(limit) : null,
-    projection: projection ? { ...projection, x: 1, y: normY(projection.to) } : null,
+    planPoints,
+    projection: projection ? { ...projection, x: timed ? xAt(projection.at) : 1, y: normY(projection.to) } : null,
   };
 }

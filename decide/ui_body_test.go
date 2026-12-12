@@ -167,6 +167,7 @@ const uiTableChart = `{"components": [
   {"id": "root", "component": "Column", "children": ["t", "c"]},
   {"id": "t", "component": "Table", "columns": ["PR", "CI", "Age"], "rows": [["#44152", "green", 2], ["#44125", "red", null], ["#44100", true, 1.5]]},
   {"id": "c", "component": "Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 41}, {"t": "2026-12-02T00:00:00Z", "v": 47.5}],
+   "plan": [{"t": "2026-12-01T00:00:00Z", "v": 40}, {"t": "2026-12-09T00:00:00Z", "v": 80}],
    "unit": "%", "limit": 80, "projection": {"to": 80, "at": "2026-12-09T00:00:00Z"}}
 ]}`
 
@@ -219,6 +220,8 @@ func TestValidateUIRejectsBadTablesAndCharts(t *testing.T) {
 		"chart missing t":      {root(`"Chart", "series": [{"v": 1}]`), []string{"series[0]", `"t"`}},
 		"chart limit string":   {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "limit": "80"`), []string{"chart"}},
 		"chart projection at":  {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "projection": {"to": 2, "at": "soon"}`), []string{"projection.at", "RFC 3339"}},
+		"chart plan missing t": {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "plan": [{"v": 1}]`), []string{"plan[0]", `"t"`}},
+		"chart plan many":      {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "plan": ` + points(MaxUIChartPoints+1)), []string{"plan", fmt.Sprint(MaxUIChartPoints)}},
 		"chart unit object":    {root(`"Chart", "series": [{"t": "2026-12-01T00:00:00Z", "v": 1}], "unit": {"x": 1}`), []string{"chart"}},
 		"unknown names both":   {root(`"Sheet"`), []string{`"Sheet"`, "Table, Chart"}},
 	}

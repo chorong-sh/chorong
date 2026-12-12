@@ -78,12 +78,14 @@ function node(c) {
       return { props: { columns: [...columns], rows: out }, kids: [] };
     }
     case 'Chart': {
-      const { series, unit, limit, projection: p } = c;
-      if (!Array.isArray(series) || !series.length || series.length > LIMITS.chartPoints) return null;
-      if (!series.every((pt) => pt && typeof pt === 'object' && str(pt.t) && pt.t.trim() && finite(pt.v))) return null;
+      const { series, plan, unit, limit, projection: p } = c;
+      const okPoints = (s) => s.length <= LIMITS.chartPoints && s.every((pt) => pt && typeof pt === 'object' && str(pt.t) && pt.t.trim() && finite(pt.v));
+      if (!Array.isArray(series) || !series.length || !okPoints(series)) return null;
+      if (plan !== undefined && !(Array.isArray(plan) && okPoints(plan))) return null;
       if ((unit !== undefined && !str(unit)) || (limit !== undefined && !finite(limit))) return null;
       if (p !== undefined && !(p && finite(p.to) && str(p.at) && !Number.isNaN(Date.parse(p.at)))) return null;
-      return { props: { data: compact({ series: series.map((pt) => ({ t: pt.t, v: pt.v })), unit, limit,
+      const pts = (s) => s.map((pt) => ({ t: pt.t, v: pt.v }));
+      return { props: { data: compact({ series: pts(series), plan: plan && pts(plan), unit, limit,
         projection: p && { to: p.to, at: p.at } }) }, kids: [] };
     }
     default:
