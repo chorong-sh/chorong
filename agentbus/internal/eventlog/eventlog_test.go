@@ -17,6 +17,7 @@ func TestReadFiltersWithoutStartingDaemon(t *testing.T) {
 	dir := t.TempDir()
 	writer := Open(dir)
 	base := time.Date(2026, 11, 9, 1, 2, 3, 0, time.UTC)
+	writer.Now = func() time.Time { return base }
 	events := []Event{
 		{Time: base, Event: EventSend, Actor: "cli", Name: "alpha", MsgID: "m1", Detail: "one"},
 		{Time: base.Add(time.Minute), Event: EventDelivered, Actor: "daemon", Name: "beta", MsgID: "m2", Detail: "two"},
@@ -115,15 +116,15 @@ func TestPruneRemovesFileOlderThanRetention(t *testing.T) {
 	oldDay := now.AddDate(0, 0, -31)
 	keptDay := now.AddDate(0, 0, -30)
 
-	lg.now = func() time.Time { return oldDay }
+	lg.Now = func() time.Time { return oldDay }
 	if err := lg.Append(Event{Event: EventExpired, Actor: "daemon", Reason: "old"}); err != nil {
 		t.Fatal(err)
 	}
-	lg.now = func() time.Time { return keptDay }
+	lg.Now = func() time.Time { return keptDay }
 	if err := lg.Append(Event{Event: EventRetry, Actor: "daemon", Detail: "kept"}); err != nil {
 		t.Fatal(err)
 	}
-	lg.now = func() time.Time { return now }
+	lg.Now = func() time.Time { return now }
 	if err := lg.Append(Event{Event: EventSend, Actor: "cli", Detail: "today"}); err != nil {
 		t.Fatal(err)
 	}

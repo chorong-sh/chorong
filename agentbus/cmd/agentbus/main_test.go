@@ -47,6 +47,7 @@ func TestLogReadsTheFileWithoutADaemon(t *testing.T) {
 	stateHome := t.TempDir()
 	lg := eventlog.Open(filepath.Join(stateHome, "agentbus"))
 	when := time.Date(2026, 11, 9, 3, 4, 5, 0, time.UTC)
+	lg.Now = func() time.Time { return when }
 	if err := lg.Append(eventlog.Event{
 		Time: when, Event: eventlog.EventSend, Actor: "cli", Name: "alpha", MsgID: "m1", Detail: "hello",
 	}); err != nil {
@@ -120,8 +121,15 @@ func TestLogSinceAcceptsADuration(t *testing.T) {
 
 	stateHome := t.TempDir()
 	lg := eventlog.Open(filepath.Join(stateHome, "agentbus"))
-	for id, when := range map[string]time.Time{"old": now.Add(-7 * time.Hour), "new": now.Add(-5 * time.Hour)} {
-		if err := lg.Append(eventlog.Event{Time: when, Event: eventlog.EventSend, Actor: "cli", Name: "alpha", MsgID: id, Detail: "hello"}); err != nil {
+	lg.Now = func() time.Time { return now }
+	for _, tc := range []struct {
+		id   string
+		when time.Time
+	}{
+		{"old", now.Add(-7 * time.Hour)},
+		{"new", now.Add(-5 * time.Hour)},
+	} {
+		if err := lg.Append(eventlog.Event{Time: tc.when, Event: eventlog.EventSend, Actor: "cli", Name: "alpha", MsgID: tc.id, Detail: "hello"}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -164,7 +164,7 @@ type Filter struct {
 type Log struct {
 	Dir           string
 	RetentionDays int
-	now           func() time.Time
+	Now           func() time.Time
 	mu            sync.Mutex
 }
 
@@ -441,8 +441,8 @@ func (l *Log) days() int {
 }
 
 func (l *Log) clock() time.Time {
-	if l.now != nil {
-		return l.now()
+	if l.Now != nil {
+		return l.Now()
 	}
 	return time.Now()
 }
