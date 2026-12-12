@@ -38,6 +38,7 @@ type Plan struct {
 	Every      string    `json:"every,omitempty"`
 	Clocks     []string  `json:"clocks,omitempty"`
 	TZ         string    `json:"tz,omitempty"`
+	Shape      *Shape    `json:"shape,omitempty"`
 	Closed     *Closure  `json:"closed,omitempty"`
 }
 
@@ -124,6 +125,9 @@ func ImplicitPlan(r Reading) (Plan, error) {
 
 // OnTrack is the plan's percent at t.
 func (p Plan) OnTrack(t time.Time) float64 {
+	if p.Shape != nil {
+		return p.shapedOnTrack(t)
+	}
 	if p.Rate != nil {
 		h := t.Sub(p.BaselineAt).Hours()
 		if h <= 0 {

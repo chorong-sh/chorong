@@ -626,3 +626,37 @@ func TestGateReopenGapHysteresis(t *testing.T) {
 		t.Fatalf("open exit = %d, want 0", got)
 	}
 }
+
+func TestShapedPlanLine(t *testing.T) {
+	// Thu 2026-11-12 15:00 UTC to Thu 2026-11-19 15:00 UTC holds 60 weekday
+	// day hours (08-20), 60 weekday night hours, and 48 weekend hours.
+	// Weights day 2, night 1, weekend 0 give a total of 180.
+	start := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
+	p := Plan{
+		Window: "7d", BaselineAt: start, ResetsAt: start.Add(7 * 24 * time.Hour),
+		Baseline: 10, Target: 100, Amber: 5, TZ: "UTC",
+		Shape: &Shape{DayStart: "08:00", DayEnd: "20:00", Day: 2, Night: 1, Weekend: 0},
+	}
+	cases := []struct {
+		name string
+		at   time.Time
+		want float64
+	}{
+		{"window start", start, 10},
+		{"Fri 08:00: 5 day + 12 night hours", time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC), 10 + 90*22.0/180},
+		{"Sat 12:00: weekend adds nothing", time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC), 10 + 90*50.0/180},
+		{"Sun 23:30: still flat", time.Date(2026, 11, 15, 23, 30, 0, 0, time.UTC), 10 + 90*50.0/180},
+		{"Mon 09:30: 1.5 day hours more", time.Date(2026, 11, 16, 9, 30, 0, 0, time.UTC), 10 + 90*61.0/180},
+		{"reset", p.ResetsAt, 100},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { near(t, "line", p.OnTrack(tc.at), tc.want) })
+	}
+
+	sched := Schedule{Window: "7d", Reset: "Thu 15:00", TZ: "UTC", Rate: 100.0 / 168, Shape: p.Shape}
+	plan, ok, err := sched.PlanAt(time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC), nil)
+	if err != nil || !ok || plan.Shape == nil {
+		t.Fatalf("PlanAt = %+v, %v, %v; want a shaped plan", plan, ok, err)
+	}
+	near(t, "schedule line", plan.OnTrack(time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)), 100*22.0/180)
+}
