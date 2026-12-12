@@ -16,11 +16,12 @@ export function svgEl(tag, attrs = {}, ...kids) {
 }
 
 // boardTable renders rows as a table that scrolls sideways when wide; the
-// first cell of each row is its header.
+// first cell of each row is its header. A cell is text or a built node.
+const cellEl = (tag, attrs, c) => (typeof c === 'string' ? el(tag, { ...attrs, text: c }) : el(tag, attrs, c));
 export const boardTable = (headers, rows, cells, rowAttrs = () => ({})) => el('div', { class: 'table-wrap' }, el('table', { class: 'board' },
   el('thead', {}, el('tr', {}, ...headers.map((h) => el('th', { scope: 'col', text: h })))),
   el('tbody', {}, ...rows.map((r) => el('tr', { class: r.stale ? 'dim' : '', tabindex: '0', ...rowAttrs(r) },
-    ...cells(r).map((c, i) => el(i === 0 ? 'th' : 'td', i === 0 ? { scope: 'row', text: c } : { text: c })))))));
+    ...cells(r).map((c, i) => cellEl(i === 0 ? 'th' : 'td', i === 0 ? { scope: 'row' } : {}, c)))))));
 
 // chartNodes renders Chart data as a sparkline and a summary line.
 export function chartNodes(data, label) {
