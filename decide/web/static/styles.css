@@ -236,6 +236,14 @@ dialog.sheet label { display: block; margin-bottom: .25rem; }
 .ui-table .board tbody th { font-weight: 500; }
 @media (max-width: 639px) { .ui-table .board :is(th, td) { padding-inline: .35rem; white-space: normal; overflow-wrap: normal; } }
 .ui-chart { margin: 0; }
+.ui-bar-chart { display: grid; grid-template-columns: fit-content(40%) minmax(4rem, 1fr) auto; gap: .375rem .75rem; align-items: center; }
+.bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.bar-label { overflow-wrap: anywhere; }
+.bar-svg { display: block; width: 100%; height: .625rem; }
+.bar-track { fill: var(--border); }
+.bar-fill { fill: var(--accent); }
+.bar-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar-note { margin-left: .5rem; color: var(--muted); }
 .ui-input { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; min-width: 0; }
 .ui-input .ui-label { font-size: .85rem; font-weight: 600; padding: 0; }
 .ui-input textarea { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--bg); resize: vertical; }
@@ -403,6 +411,14 @@ button.option .rec { font-size: .7rem; font-weight: 700; border: 1px solid curre
 .state-ok { color: var(--c-T); fill: var(--c-T); }
 .state-warn { color: var(--c-Q); fill: var(--c-Q); }
 .state-fail { color: var(--danger); fill: var(--danger); }
+.state-info { color: var(--muted); }
+.ui-pr { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; padding: .375rem .625rem; border: 1px solid var(--border); border-radius: .5rem; }
+.ui-pr-link { display: flex; gap: .375rem; min-width: 0; flex: 1 1 12rem; color: inherit; text-decoration: none; }
+.ui-pr-link:hover .ui-pr-title { text-decoration: underline; }
+.ui-pr-num { flex: none; white-space: nowrap; font-family: var(--mono); color: var(--muted); }
+.ui-pr-title { font-weight: 600; overflow-wrap: anywhere; }
+.ui-pr-note { flex-basis: 100%; color: var(--muted); font-size: .85rem; }
+.ui-badge { display: inline-block; font-size: .75rem; line-height: 1.4; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45rem; white-space: nowrap; }
 .panel-gauge { display: flex; align-items: center; gap: .75rem; }
 .gauge-svg { width: 12rem; height: .65rem; flex: none; }
 .gauge-track { fill: var(--border); }

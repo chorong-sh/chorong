@@ -97,6 +97,36 @@ test('renderUI draws a Table as a real table and a Chart as the panel sparkline 
   } finally { globalThis.document = prev; }
 });
 
+test('renderUI draws a BarChart as one row per bar: label, filled track, value/max (pct%) and note', async () => {
+  const prev = globalThis.document;
+  globalThis.document = {
+    createElement: (t) => new FakeEl(t),
+    createElementNS: (_ns, t) => new FakeEl(t),
+    createTextNode: (t) => ({ tagName: '#TEXT', textContent: String(t) }),
+  };
+  try {
+    const { renderUI } = await import('./ui_view.js');
+    const root = renderUI({ components: [{ id: 'root', component: 'BarChart', bars: [
+      { label: 'funcs', value: 4, max: 4 },
+      { label: '<b>branches</b>', value: 13, max: 15, note: '2 error paths' },
+      { label: 'mem', value: 0, max: 8, note: '' },
+    ], unit: ' GB' }] });
+    const chart = root.children[0];
+    assert.equal(chart.attrs.class, 'ui-bar-chart');
+    assert.equal(chart.attrs.role, 'list');
+    const rows = chart.children;
+    assert.deepEqual(rows.map((r) => r.attrs.role), ['listitem', 'listitem', 'listitem']);
+    const text = (r, cls) => all(r).find((n) => n.attrs?.class === cls)?.textContent;
+    assert.deepEqual(rows.map((r) => text(r, 'bar-label')), ['funcs', '<b>branches</b>', 'mem'], 'labels stay text');
+    assert.deepEqual(rows.map((r) => text(r, 'bar-num')), ['4/4 GB (100%)', '13/15 GB (87%)', '0/8 GB (0%)']);
+    assert.deepEqual(rows.map((r) => text(r, 'bar-note')), [undefined, '2 error paths', undefined]);
+    const fills = rows.map((r) => all(r).find((n) => n.attrs?.class === 'bar-fill').attrs.width);
+    assert.deepEqual(fills, ['100.0%', '86.7%', '0.0%']);
+    const svg = all(rows[1]).find((n) => n.attrs?.class === 'bar-svg');
+    assert.equal(svg.attrs['aria-label'], '<b>branches</b>: 13/15 GB (87%)');
+  } finally { globalThis.document = prev; }
+});
+
 const inputBody = { components: [
   { id: 'root', component: 'Column', children: ['prs', 'force', 'why', 'when', 'risk'] },
   { id: 'prs', component: 'ChoicePicker', label: 'PRs', variant: 'multipleSelection',
@@ -200,4 +230,30 @@ test('selectTab shows one panel and moves focus with the arrow keys', async () =
   assert.equal(tabKey('Home', 1, 3), 0);
   assert.equal(tabKey('End', 0, 3), 2);
   assert.equal(tabKey('a', 1, 3), null);
+});
+
+test('renderUI draws Badges and stated Table cells as state-colored chips, as text', async () => {
+  const root = await render({ components: [
+    { id: 'root', component: 'Column', children: ['b', 't'] },
+    { id: 'b', component: 'Badge', text: '<i>ok</i>', state: 'ok' },
+    { id: 't', component: 'Table', columns: ['PR', 'CI'], rows: [['#1', { text: 'red', state: 'fail' }], ['#2', 'plain']] },
+  ] });
+  const chips = all(root).filter((n) => (n.attrs?.class ?? '').startsWith('ui-badge'));
+  assert.deepEqual(chips.map((n) => [n.attrs.class, n.textContent]),
+    [['ui-badge state-ok', '<i>ok</i>'], ['ui-badge state-fail', 'red']]);
+  const tds = all(root).filter((n) => n.tagName === 'TD');
+  assert.equal(tds[0].children[0], chips[1], 'the stated cell holds the chip');
+  assert.equal(tds[1].textContent, 'plain');
+});
+
+test('renderUI draws a PullRequest as a linked #number and title with state chips', async () => {
+  const root = await render({ components: [{ id: 'root', component: 'PullRequest', url: 'https://github.com/o/r/pull/7',
+    title: '<b>fix</b>', state: 'merged', checks: 'pending', review: 'changes', note: 'n' }] });
+  const pr = root.children[0];
+  assert.equal(pr.attrs.class, 'ui-pr');
+  const a = pr.children[0];
+  assert.deepEqual([a.tagName, a.attrs.href, a.attrs.rel], ['A', 'https://github.com/o/r/pull/7', 'noopener noreferrer']);
+  assert.deepEqual(a.children.map((n) => n.textContent), ['#7', '<b>fix</b>']);
+  assert.deepEqual(pr.children.slice(1).map((n) => [n.attrs.class, n.textContent]), [
+    ['ui-badge state-info', 'merged'], ['ui-badge state-warn', 'CI pending'], ['ui-badge state-fail', 'changes requested'], ['ui-pr-note', 'n']]);
 });
