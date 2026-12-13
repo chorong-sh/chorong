@@ -316,19 +316,27 @@ func TestDialogWatcherRetriesFailedNotifyAndScansConcurrently(t *testing.T) {
 		})
 	}
 	screen := relayPermissionScreen("echo ok", 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
 	ad := &fake.Adapter{
 		AdapterName:     "herdr",
 		InventoryAgents: agents,
-		ReadScreenFunc: func(context.Context, string) (string, error) {
+		ReadScreenFunc: func(ctx context.Context, _ string) (string, error) {
 			cur := inFlight.Add(1)
+			defer inFlight.Add(-1)
 			for {
 				prev := maxInFlight.Load()
 				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
 					break
 				}
 			}
-			time.Sleep(30 * time.Millisecond)
-			inFlight.Add(-1)
+			if cur >= 2 {
+				releaseOnce.Do(func() { close(release) })
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
 			return screen, nil
 		},
 	}
@@ -357,6 +365,8 @@ func TestDialogWatcherRetriesFailedNotifyAndScansConcurrently(t *testing.T) {
 }
 
 func TestDialogWatcherRunsInDaemonServeAndSkipsNopNotifier(t *testing.T) {
+	fixedTick := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+
 	// notify.Nop must not even start polling.
 	var reads atomic.Int32
 	nopAd := &fake.Adapter{
@@ -368,22 +378,21 @@ func TestDialogWatcherRunsInDaemonServeAndSkipsNopNotifier(t *testing.T) {
 		},
 	}
 	nopTicks := make(chan time.Time, 1)
-	nopTicks <- time.Now()
+	nopTicks <- fixedTick
 	stopNop := startWith(t, jobsDirs(t), Config{
 		Adapters:         []adapter.Adapter{nopAd},
 		DialogNotifier:   notify.Nop{},
 		DialogRelayAfter: time.Millisecond,
 		DialogRelayTicks: nopTicks,
 	})
-	time.Sleep(50 * time.Millisecond)
 	stopNop()
-	if reads.Load() != 0 {
-		t.Fatalf("notify.Nop polled %d times, want 0", reads.Load())
+	if reads.Load() != 0 || len(nopTicks) != 1 {
+		t.Fatalf("notify.Nop polled %d times (remaining ticks=%d), want 0 and 1", reads.Load(), len(nopTicks))
 	}
 
 	// Active notifier receives event via daemon.Serve.
 	var mu sync.Mutex
-	now := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	now := fixedTick
 	ticks := make(chan time.Time)
 	ad := &fake.Adapter{
 		AdapterName:     "herdr",
@@ -405,11 +414,11 @@ func TestDialogWatcherRunsInDaemonServeAndSkipsNopNotifier(t *testing.T) {
 	defer stop()
 
 	// Send two ticks so the first completes before advancing the clock.
-	ticks <- time.Now()
-	ticks <- time.Now()
+	ticks <- fixedTick
+	ticks <- fixedTick
 	mu.Lock()
 	now = now.Add(time.Minute)
 	mu.Unlock()
-	ticks <- time.Now()
+	ticks <- fixedTick
 	waitFor(t, func() bool { return n.count() == 1 })
 }
