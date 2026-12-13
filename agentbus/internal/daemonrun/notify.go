@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chorong-sh/chorong/agentbus/internal/config"
+	"github.com/chorong-sh/chorong/agentbus/internal/daemon"
 	"github.com/chorong-sh/chorong/agentbus/internal/lease"
 	"github.com/chorong-sh/chorong/pkg/notify"
 )
@@ -83,6 +85,9 @@ func (n *agentbusDecideNotifier) Notify(ctx context.Context, ev notify.Event) er
 	defer cancel()
 
 	argv := decideArgv(n.bin, eventNoteText(ev))
+	if ev.Kind == daemon.DialogWaitingKind {
+		argv = decideDialogArgv(n.bin, ev)
+	}
 	err := runDecide(callCtx, n.runner, argv)
 	if olderDecideFlag(err, "-long-lines") {
 		argv = withoutFlag(argv, longLinesFlag, false)
@@ -92,7 +97,66 @@ func (n *agentbusDecideNotifier) Notify(ctx context.Context, ev notify.Event) er
 		argv = withoutFlag(argv, "--class", true)
 		err = runDecide(callCtx, n.runner, argv)
 	}
+	if olderDecideFlag(err, "-verbatim") {
+		argv = withoutFlag(argv, "--verbatim", true)
+		err = runDecide(callCtx, n.runner, argv)
+	}
+	if olderDecideFlag(err, "-notify-pane") {
+		argv = withoutFlag(argv, "--notify-pane", true)
+		err = runDecide(callCtx, n.runner, argv)
+	}
 	return err
+}
+
+func decideDialogArgv(decideBin string, ev notify.Event) []string {
+	owner := "agentbus"
+	if name, _ := ev.Metadata["agent_name"].(string); strings.TrimSpace(name) != "" {
+		owner = strings.TrimSpace(name)
+	}
+	argv := []string{
+		decideBin, "ask", "--class", "note", "--owner", owner, "--kind", "relay",
+		"--notify-pane", "pull",
+	}
+	if verbatim, _ := ev.Metadata["verbatim"].(string); strings.TrimSpace(verbatim) != "" {
+		argv = append(argv, "--verbatim", verbatim)
+	}
+	return append(argv, formatDialogDecideNote(ev))
+}
+
+func formatDialogDecideNote(ev notify.Event) string {
+	title := strings.TrimSpace(ev.Title)
+	var bullets []string
+	for _, line := range strings.Split(strings.ReplaceAll(ev.Body, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		bullets = append(bullets, "- "+line)
+	}
+	if len(bullets) == 0 {
+		return title
+	}
+	if title == "" {
+		return strings.Join(bullets, "\n")
+	}
+	return title + "\n\n" + strings.Join(bullets, "\n")
+}
+
+// dialogRelayConfig returns the notifier and wait duration for the dialog
+// watcher. It returns nil, 0 when dialog_relay_after is "0s" or when no
+// active notifier is configured.
+func dialogRelayConfig(cfg config.Config, notifier notify.Notifier) (notify.Notifier, time.Duration) {
+	after := daemon.DefaultDialogRelayAfter
+	if cfg.DialogRelayAfter != nil {
+		after = *cfg.DialogRelayAfter
+	}
+	if after <= 0 || notifier == nil {
+		return nil, 0
+	}
+	if _, isNop := notifier.(notify.Nop); isNop {
+		return nil, 0
+	}
+	return notifier, after
 }
 
 func runDecide(ctx context.Context, runner notify.Runner, argv []string) error {

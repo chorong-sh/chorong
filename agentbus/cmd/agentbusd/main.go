@@ -108,9 +108,9 @@ Config file ($XDG_CONFIG_HOME/agentbus/config.toml, optional):
   dialogs_read_timeout = "3s"
                           per-pane read timeout in 'agentbus dialogs' (default: 3s)
   dialog_relay_after = "2m"
-                          a Claude menu dialog open this long goes to the decide
-                          inbox. Answer in the original pane ("0s" turns it off;
-                          default: 2m)
+                          a dialog open this long emits a dialog_waiting
+                          notification via [[notify]] / decide. Answer in the
+                          original pane ("0s" turns it off; default: 2m)
   services = {"ops/bot" = {unit = "bot.service", when = "runs bot"}}
                           send-only systemd user units (Linux only); use
                           units = ["a.service", "b.service"] for multiple units

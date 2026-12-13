@@ -3,81 +3,200 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/chorong-sh/chorong/agentbus/internal/dialogrelay"
+	"github.com/chorong-sh/chorong/agentbus/internal/dialog"
+	"github.com/chorong-sh/chorong/pkg/notify"
 )
 
-// Defaults for the dialog relay.
+// Defaults and event kind for the dialog watcher.
 const (
 	// DefaultDialogRelayAfter is how long a dialog stays open on a pane
-	// before it is filed in the decide inbox.
+	// before a notification is sent.
 	DefaultDialogRelayAfter = 2 * time.Minute
-	// defaultDialogRelayInterval is how often the relay reads the panes
-	// when Config.DialogRelayTicks is nil.
+	// DialogWaitingKind is the notify.Event.Kind emitted when a dialog
+	// remains open past DialogRelayAfter.
+	DialogWaitingKind = "dialog_waiting"
+
+	// defaultDialogRelayInterval is how often the watcher scans panes when
+	// Config.DialogRelayTicks is nil.
 	defaultDialogRelayInterval = 30 * time.Second
+	// dialogGoneAfter is how many non-matching scans in a row must pass
+	// before a dialog watch is cleared, avoiding half-drawn screen glitches.
+	dialogGoneAfter = 2
 )
 
-// relayPanes gives the dialog relay the panes that op dialogs reads. List
-// remembers them for the Read calls that follow in the same tick.
-type relayPanes struct {
-	s       *server
-	targets map[string]dialogTarget
+type dialogWatch struct {
+	key      string
+	since    time.Time
+	missed   int
+	notified bool
 }
 
-func (p *relayPanes) List(ctx context.Context) ([]dialogrelay.Pane, bool, error) {
-	scanCtx, cancel := context.WithTimeout(ctx, DefaultDialogsTimeout)
-	defer cancel()
-	targets, partial, warned, err := p.s.listDialogTargets(ctx, scanCtx, "")
-	if err != nil {
-		return nil, false, err
-	}
-	p.targets = make(map[string]dialogTarget, len(targets))
-	panes := make([]dialogrelay.Pane, 0, len(targets))
-	for _, t := range targets {
-		p.targets[t.ag.Handle] = t
-		name := ""
-		if names := p.s.reg.NamesOf(t.ag.Handle); len(names) > 0 {
-			name = names[0]
-		}
-		panes = append(panes, dialogrelay.Pane{Handle: t.ag.Handle, Name: name, Kind: t.ag.Kind})
-	}
-	return panes, partial || warned, nil
+type dialogWatcher struct {
+	s        *server
+	notifier notify.Notifier
+	after    time.Duration
+	rules    []dialog.Rule
+	logf     func(format string, args ...any)
+
+	watches  map[string]*dialogWatch
+	readErrs map[string]string
 }
 
-func (p *relayPanes) Read(ctx context.Context, handle string) (string, error) {
-	t, ok := p.targets[handle]
-	if !ok {
-		return "", fmt.Errorf("pane %s is not listed", handle)
+func (s *server) newDialogWatcher(cfg Config) *dialogWatcher {
+	rules, err := dialog.CompileRules(s.dialogRules)
+	if err != nil && cfg.DialogRelayLog != nil {
+		cfg.DialogRelayLog("dialog relay: compile rules: %v", err)
 	}
-	readCtx, cancel := context.WithTimeout(ctx, cmp.Or(p.s.dialogsReadTimeout, DefaultDialogsReadTimeout))
-	defer cancel()
-	return t.sr.ReadScreen(readCtx, handle) //nolint:wrapcheck // the adapter names the failed call
-}
-
-// newDialogRelay is the router that files dialogs which stay open on an
-// agent pane in the decide inbox.
-func (s *server) newDialogRelay(cfg Config) *dialogrelay.Router {
-	return &dialogrelay.Router{
-		Panes:   &relayPanes{s: s},
-		Decider: cfg.DialogRelay,
-		After:   cmp.Or(cfg.DialogRelayAfter, DefaultDialogRelayAfter),
-		Now:     cfg.Now,
-		Log:     cfg.DialogRelayLog,
+	return &dialogWatcher{
+		s:        s,
+		notifier: cfg.DialogNotifier,
+		after:    cmp.Or(cfg.DialogRelayAfter, DefaultDialogRelayAfter),
+		rules:    rules,
+		logf:     cfg.DialogRelayLog,
+		watches:  make(map[string]*dialogWatch),
+		readErrs: make(map[string]string),
 	}
 }
 
-// watchDialogRelay runs the dialog relay on every tick until ctx ends.
-func (s *server) watchDialogRelay(ctx context.Context, ticks <-chan time.Time, r *dialogrelay.Router, logf func(string, ...any)) {
+func (w *dialogWatcher) watch(ctx context.Context, ticks <-chan time.Time) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
-			if err := r.Tick(ctx); err != nil && ctx.Err() == nil && logf != nil {
-				logf("dialog relay: %v", err)
+			if err := w.tick(ctx); err != nil && ctx.Err() == nil {
+				w.log("dialog relay: %v", err)
 			}
 		}
 	}
+}
+
+func (w *dialogWatcher) tick(ctx context.Context) error {
+	if w.notifier == nil || w.after <= 0 {
+		return nil
+	}
+	scanCtx, cancel := context.WithTimeout(ctx, DefaultDialogsTimeout)
+	defer cancel()
+
+	targets, invPartial, invWarned, err := w.s.listDialogTargets(ctx, scanCtx, "")
+	if err != nil {
+		return err
+	}
+	parallel := cmp.Or(w.s.dialogsParallel, DefaultDialogsParallel)
+	readTimeout := cmp.Or(w.s.dialogsReadTimeout, DefaultDialogsReadTimeout)
+	report, err := w.s.scanDialogTargets(ctx, scanCtx, targets, parallel, readTimeout, "", w.rules)
+	if err != nil {
+		return err
+	}
+	partial := invPartial || invWarned || report.partial
+	listed := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		listed[t.ag.Handle] = true
+	}
+	w.recordReadErrors(listed, report, partial)
+
+	now := w.s.now()
+	matched := make(map[string]bool, len(report.entries))
+	var errs []error
+	for _, entry := range report.entries {
+		matched[entry.Handle] = true
+		excerpt := report.excerpts[entry.Handle]
+		key := entry.Rule + "\x00" + excerpt
+		cur := w.watches[entry.Handle]
+		if cur == nil || cur.key != key {
+			cur = &dialogWatch{key: key, since: now}
+			w.watches[entry.Handle] = cur
+		}
+		cur.missed = 0
+		if !cur.notified && now.Sub(cur.since) >= w.after {
+			ev := dialogWaitingEvent(entry, excerpt, w.after, now)
+			if err := w.notifier.Notify(ctx, ev); err != nil {
+				errs = append(errs, fmt.Errorf("notify %s: %w", entry.Handle, err))
+			} else {
+				cur.notified = true
+				w.log("dialog relay: notified %s (%s)", entry.Handle, entry.Rule)
+			}
+		}
+	}
+	for handle, cur := range w.watches {
+		if matched[handle] {
+			continue
+		}
+		if report.readOK[handle] || (!listed[handle] && !partial) {
+			cur.missed++
+			if cur.missed >= dialogGoneAfter {
+				delete(w.watches, handle)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (w *dialogWatcher) recordReadErrors(listed map[string]bool, report dialogScanReport, partial bool) {
+	for handle, err := range report.readErrs {
+		msg := err.Error()
+		if w.readErrs[handle] != msg {
+			w.log("dialog relay: read %s: %v", handle, err)
+			w.readErrs[handle] = msg
+		}
+	}
+	for handle := range report.readOK {
+		delete(w.readErrs, handle)
+	}
+	if !partial {
+		for handle := range w.readErrs {
+			if !listed[handle] {
+				delete(w.readErrs, handle)
+			}
+		}
+	}
+}
+
+func (w *dialogWatcher) log(format string, args ...any) {
+	if w.logf != nil {
+		w.logf(format, args...)
+	}
+}
+
+func dialogWaitingEvent(entry DialogEntry, excerpt string, after time.Duration, now time.Time) notify.Event {
+	who := cmp.Or(entry.Name, entry.Pane, entry.Handle)
+	title := fmt.Sprintf("%s is waiting on a %s", oneLine(who, 40), oneLine(entry.Rule, 30))
+	body := fmt.Sprintf("pane: %s\nopen for more than %s\nanswer in the original terminal",
+		oneLine(entry.Handle, 100), formatDialogWait(after))
+	return notify.Event{
+		Version:   notify.EventVersion,
+		Source:    "agentbus",
+		Kind:      DialogWaitingKind,
+		Severity:  notify.SeverityWarn,
+		Title:     title,
+		Body:      body,
+		Subject:   who,
+		Timestamp: now.UTC(),
+		Metadata: map[string]any{
+			"handle":     entry.Handle,
+			"pane":       entry.Pane,
+			"machine":    entry.Machine,
+			"agent_name": entry.Name,
+			"rule":       entry.Rule,
+			"text":       entry.Text,
+			"verbatim":   excerpt,
+		},
+	}
+}
+
+func formatDialogWait(d time.Duration) string {
+	return strings.Replace(d.String(), "m0s", "m", 1)
+}
+
+func oneLine(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxRunes {
+		return string(r[:maxRunes-1]) + "…"
+	}
+	return s
 }

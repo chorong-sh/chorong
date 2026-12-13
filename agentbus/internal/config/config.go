@@ -36,7 +36,7 @@
 //	dialog_rules = {"oauth" = 'Paste code'}  # extra dialog regex rules
 //	dialogs_parallel = 8            # concurrent pane reads in dialogs
 //	dialogs_read_timeout = "3s"     # per-pane read timeout in dialogs
-//	dialog_relay_after = "2m"       # a dialog open this long goes to the decide inbox; "0s" turns it off
+//	dialog_relay_after = "2m"       # a dialog open this long emits a dialog_waiting notification; "0s" turns it off
 //	expect_reply_senders = ["ops/reviewer"]  # senders whose messages expect a reply
 //	services = {"ops/bot" = {unit = "bot.service", when = "runs bot"}}
 package config
@@ -152,9 +152,9 @@ type Config struct {
 	// HoldNoticeAfter is how long a hold waits before one notice to the
 	// sender. Nil means 10 minutes. A pointer to zero disables notices.
 	HoldNoticeAfter *time.Duration
-	// DialogRelayAfter is how long a dialog stays open on a pane before it
-	// is filed in the decide inbox. Nil means 2 minutes. A pointer to zero
-	// turns the relay off.
+	// DialogRelayAfter is how long a dialog stays open on a pane before a
+	// dialog_waiting notification is sent. Nil means 2 minutes. A pointer
+	// to zero turns dialog notifications off.
 	DialogRelayAfter *time.Duration
 	// GoneAfter is how long a message to a raw pane handle waits after
 	// its pane is gone before it expires. Nil means one hour. A pointer

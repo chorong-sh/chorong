@@ -154,40 +154,36 @@ func (s *server) dialogs(req Request) Response {
 	scanCtx, cancel := context.WithTimeout(baseCtx, opts.overallTimeout)
 	defer cancel()
 
-	targets, invPartial, err := s.collectDialogTargets(baseCtx, scanCtx, req.Machine)
+	targets, invPartial, _, err := s.listDialogTargets(baseCtx, scanCtx, req.Machine)
 	if err != nil {
 		return Response{Error: err.Error()}
 	}
-	entries, unread, agentsRead, scanPartial, err := s.scanDialogTargets(
+	report, err := s.scanDialogTargets(
 		baseCtx, scanCtx, targets, opts.parallel, opts.readTimeout, req.Machine, rules,
 	)
 	if err != nil {
 		return Response{Error: err.Error()}
 	}
-	slices.SortFunc(entries, func(a, b DialogEntry) int {
+	slices.SortFunc(report.entries, func(a, b DialogEntry) int {
 		return cmp.Or(cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Pane, b.Pane), cmp.Compare(a.Handle, b.Handle))
 	})
-	slices.Sort(unread)
+	slices.Sort(report.unread)
 	return Response{
 		OK:      true,
-		Dialogs: entries,
+		Dialogs: report.entries,
 		DialogsResult: &DialogsResult{
-			Unread:     unread,
-			Partial:    invPartial || scanPartial,
-			AgentsRead: agentsRead,
+			Unread:     report.unread,
+			Partial:    invPartial || report.partial,
+			AgentsRead: report.agentsRead,
 			ScanMS:     time.Since(start).Milliseconds(),
 		},
 	}
 }
 
-func (s *server) collectDialogTargets(baseCtx, scanCtx context.Context, machineFilter string) ([]dialogTarget, bool, error) {
-	targets, partial, _, err := s.listDialogTargets(baseCtx, scanCtx, machineFilter)
-	return targets, partial, err
-}
-
-// listDialogTargets is collectDialogTargets that also reports whether an
-// adapter listed only some of its machines. A pane missing from such a list
-// may be there.
+// listDialogTargets lists scannable agent panes across adapters and reports
+// whether scanning timed out (partial) or an adapter listed only some of its
+// machines (warned). A pane missing from a partial or warned list may still
+// exist.
 func (s *server) listDialogTargets(baseCtx, scanCtx context.Context, machineFilter string) (targets []dialogTarget, partial, warned bool, err error) {
 	ads, err := s.reg.Usable(scanCtx)
 	if err != nil {
@@ -268,11 +264,23 @@ func (s *server) inventoryForDialogs(ctx context.Context, ad adapter.Adapter, ma
 
 type dialogProbeOutcome struct {
 	entry          DialogEntry
+	excerpt        string
 	matched        bool
 	readOK         bool
 	readTimedOut   bool
+	readErr        error
 	overallExpired bool
 	fatalErr       error
+}
+
+type dialogScanReport struct {
+	entries    []DialogEntry
+	excerpts   map[string]string
+	readOK     map[string]bool
+	readErrs   map[string]error
+	unread     []string
+	agentsRead int
+	partial    bool
 }
 
 func (s *server) scanDialogTargets(
@@ -282,22 +290,23 @@ func (s *server) scanDialogTargets(
 	readTimeout time.Duration,
 	machineFilter string,
 	rules []dialog.Rule,
-) ([]DialogEntry, []string, int, bool, error) {
+) (dialogScanReport, error) {
 	if len(targets) == 0 {
-		return nil, nil, 0, false, nil
+		return dialogScanReport{}, nil
 	}
 	workers := min(max(parallel, 1), len(targets))
 	workerCtx, cancelWorkers := context.WithCancel(scanCtx)
 	defer cancelWorkers()
 
 	var (
-		mu         sync.Mutex
-		nextIdx    int
-		fatalErr   error
-		partial    bool
-		agentsRead int
-		entries    []DialogEntry
-		unread     []string
+		mu       sync.Mutex
+		nextIdx  int
+		fatalErr error
+		report   = dialogScanReport{
+			excerpts: make(map[string]string),
+			readOK:   make(map[string]bool, len(targets)),
+			readErrs: make(map[string]error),
+		}
 	)
 
 	var wg sync.WaitGroup
@@ -313,7 +322,7 @@ func (s *server) scanDialogTargets(
 				}
 				if workerCtx.Err() != nil {
 					if scanCtx.Err() != nil && baseCtx.Err() == nil {
-						partial = true
+						report.partial = true
 					}
 					mu.Unlock()
 					return
@@ -332,13 +341,18 @@ func (s *server) scanDialogTargets(
 						cancelWorkers()
 					}
 				case out.overallExpired:
-					partial = true
+					report.partial = true
 				case out.readTimedOut:
-					unread = append(unread, t.ag.Handle)
+					report.unread = append(report.unread, t.ag.Handle)
+					report.readErrs[t.ag.Handle] = out.readErr
+				case out.readErr != nil:
+					report.readErrs[t.ag.Handle] = out.readErr
 				case out.readOK:
-					agentsRead++
+					report.agentsRead++
+					report.readOK[t.ag.Handle] = true
 					if out.matched {
-						entries = append(entries, out.entry)
+						report.entries = append(report.entries, out.entry)
+						report.excerpts[t.ag.Handle] = out.excerpt
 					}
 				}
 				mu.Unlock()
@@ -346,7 +360,7 @@ func (s *server) scanDialogTargets(
 		}()
 	}
 	wg.Wait()
-	return entries, unread, agentsRead, partial, fatalErr
+	return report, fatalErr
 }
 
 func (s *server) scanOneDialog(
@@ -368,12 +382,12 @@ func (s *server) scanOneDialog(
 			return dialogProbeOutcome{overallExpired: true}
 		}
 		if readCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-			return dialogProbeOutcome{readTimedOut: true}
+			return dialogProbeOutcome{readTimedOut: true, readErr: err}
 		}
 		if remotecall.AsUnreachable(err) != nil && machineFilter != "" {
 			return dialogProbeOutcome{fatalErr: fmt.Errorf("read screen: %w", err)}
 		}
-		return dialogProbeOutcome{}
+		return dialogProbeOutcome{readErr: err}
 	}
 	match, matched := dialog.Detect(t.ag.Kind, screen, rules)
 	if !matched {
@@ -386,6 +400,7 @@ func (s *server) scanOneDialog(
 	return dialogProbeOutcome{
 		readOK:  true,
 		matched: true,
+		excerpt: dialog.Excerpt(screen),
 		entry: DialogEntry{
 			Pane:    t.pane,
 			Name:    name,

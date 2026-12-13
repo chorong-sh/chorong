@@ -20,7 +20,6 @@ import (
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 	"github.com/chorong-sh/chorong/agentbus/internal/config"
-	"github.com/chorong-sh/chorong/agentbus/internal/dialogrelay"
 	"github.com/chorong-sh/chorong/agentbus/internal/eventlog"
 	"github.com/chorong-sh/chorong/agentbus/internal/hibernate"
 	"github.com/chorong-sh/chorong/agentbus/internal/jobs"
@@ -30,6 +29,7 @@ import (
 	"github.com/chorong-sh/chorong/agentbus/internal/mailbox"
 	"github.com/chorong-sh/chorong/agentbus/internal/paths"
 	"github.com/chorong-sh/chorong/agentbus/internal/registry"
+	"github.com/chorong-sh/chorong/pkg/notify"
 	"github.com/chorong-sh/chorong/pkg/procinfo"
 	"github.com/chorong-sh/chorong/pkg/version"
 )
@@ -159,17 +159,17 @@ type Config struct {
 	DialogsParallel int
 	// DialogsReadTimeout bounds each screen read in op dialogs. Zero uses 3s.
 	DialogsReadTimeout time.Duration
-	// DialogRelay files a dialog that stays open on a Claude Code pane in
-	// the user's decide inbox and types the user's answer back. Nil turns
-	// the relay off.
-	DialogRelay dialogrelay.Decider
-	// DialogRelayAfter is how long a dialog stays open before it is
-	// filed. Zero uses DefaultDialogRelayAfter.
+	// DialogNotifier receives a dialog_waiting event when a dialog stays
+	// open on an agent pane for DialogRelayAfter. Nil or notify.Nop turns
+	// the dialog watcher off.
+	DialogNotifier notify.Notifier
+	// DialogRelayAfter is how long a dialog stays open before a
+	// notification is sent. Zero uses DefaultDialogRelayAfter.
 	DialogRelayAfter time.Duration
-	// DialogRelayTicks, when not nil, drives the relay instead of a ticker
-	// every 30 seconds.
+	// DialogRelayTicks, when not nil, drives the dialog watcher instead of
+	// a ticker every 30 seconds.
 	DialogRelayTicks <-chan time.Time
-	// DialogRelayLog receives the relay's log lines. Nil logs nothing.
+	// DialogRelayLog receives the dialog watcher's log lines. Nil logs nothing.
 	DialogRelayLog func(format string, args ...any)
 	// ExpectReplySenders are sender names, handles, or globs whose
 	// delivered messages expect a reply unless already replied to.
@@ -499,15 +499,17 @@ func startWatchers(ctx context.Context, watching *sync.WaitGroup, srv *server, c
 		defer watching.Done()
 		srv.watchJobs(ctx, jobTicks, cfg.JobHook, cfg.JobDecider, statusPublisher(cfg))
 	}()
-	if cfg.DialogRelay != nil {
-		relay := srv.newDialogRelay(cfg)
-		relayTicks, stopRelay := tickerOr(cfg.DialogRelayTicks, defaultDialogRelayInterval)
-		watching.Add(1)
-		go func() {
-			defer stopRelay()
-			defer watching.Done()
-			srv.watchDialogRelay(ctx, relayTicks, relay, cfg.DialogRelayLog)
-		}()
+	if cfg.DialogNotifier != nil {
+		if _, isNop := cfg.DialogNotifier.(notify.Nop); !isNop {
+			watcher := srv.newDialogWatcher(cfg)
+			relayTicks, stopRelay := tickerOr(cfg.DialogRelayTicks, defaultDialogRelayInterval)
+			watching.Add(1)
+			go func() {
+				defer stopRelay()
+				defer watching.Done()
+				watcher.watch(ctx, relayTicks)
+			}()
+		}
 	}
 	if cfg.HibernatePolicy == nil {
 		return

@@ -120,6 +120,50 @@ func TestDetectTruncatesLongLines(t *testing.T) {
 	}
 }
 
+const (
+	captureGrey   = "\x1b[0m\x1b[38;2;153;153;153m"
+	captureBlue   = "\x1b[38;2;177;185;249m"
+	captureDashed = "\x1b[0m\x1b[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\x1b[0m"
+)
+
+// claudePermissionPrompt is the bottom of a Claude Code v2.1.339 screen
+// captured while a Bash command waited for permission.
+var claudePermissionPrompt = strings.Join([]string{
+	captureGrey + "●\x1b[0m \x1b[0m\x1b[1mBash\x1b[0m(echo hi > ./probe.txt)",
+	captureGrey + "  ⎿  Waiting…\x1b[0m",
+	"",
+	"\x1b[0m" + captureBlue + testRule + "\x1b[0m",
+	" \x1b[0m\x1b[1m" + captureBlue + "Bash command\x1b[0m",
+	" " + captureGrey + "Write \"hi\" to ./probe.txt\x1b[0m",
+	"",
+	captureDashed,
+	" echo hi > ./probe.txt",
+	captureDashed,
+	"",
+	" Do you want to proceed?",
+	" \x1b[0m" + captureBlue + "❯ \x1b[0m" + captureGrey + "1. \x1b[0m" + captureBlue + "Yes\x1b[0m",
+	"   " + captureGrey + "2. \x1b[0mYes, and always allow access to \x1b[0m\x1b[1m/work/project \x1b[0mfrom this project",
+	"   " + captureGrey + "3. \x1b[0mYes, and switch to auto mode\x1b[0m" + captureGrey + " · auto mode handles these prompts for you\x1b[0m",
+	"   " + captureGrey + "4. \x1b[0mNo",
+	"",
+	" " + captureGrey + "Tab to amend · ctrl+x r to report unwanted prompt · Esc to cancel\x1b[0m",
+}, "\r\n")
+
+// claudeQuestionPrompt is a captured AskUserQuestion screen.
+var claudeQuestionPrompt = strings.Join([]string{
+	testRule,
+	"  \x1b[0m\x1b[1mAsk\x1b[0m" + captureGrey + " · \x1b[0mChoice",
+	"  ",
+	"  Which option do you pick?",
+	"  \x1b[0m" + captureBlue + "❯ \x1b[0m" + captureGrey + "1. \x1b[0m" + captureBlue + "Alpha\x1b[0m",
+	"       " + captureGrey + "Choose Alpha.\x1b[0m",
+	"    " + captureGrey + "2.\x1b[0m Beta",
+	"       " + captureGrey + "Choose Beta.\x1b[0m",
+	"    " + captureGrey + "3. Type something else\x1b[0m",
+	"",
+	"  " + captureGrey + "↑/↓ to navigate · Enter to select · Esc to cancel\x1b[0m",
+}, "\r\n")
+
 func TestDetectNamesClaudePermissionPromptWithEscFooter(t *testing.T) {
 	permission := "⏺ Bash(rm -rf build)\n" + testRule + "\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n\n Esc to cancel · Tab to amend\n"
 	// A question whose own text says "Do you want to" is still a question:
@@ -143,6 +187,45 @@ func TestDetectNamesClaudePermissionPromptWithEscFooter(t *testing.T) {
 				t.Fatalf("Detect = %+v, %v; want rule %q text %q", m, ok, tt.wantRule, tt.wantText)
 			}
 		})
+	}
+}
+
+func TestExcerptExtractsDialogAndIgnoresCursor(t *testing.T) {
+	perm := Excerpt(claudePermissionPrompt)
+	for _, want := range []string{"Bash command", "echo hi > ./probe.txt", "Do you want to proceed?", "1. Yes", "4. No", "Esc to cancel"} {
+		if !strings.Contains(perm, want) {
+			t.Fatalf("permission excerpt = %q, want %q", perm, want)
+		}
+	}
+	if strings.Contains(perm, "●") || strings.Contains(perm, PromptMarker) {
+		t.Fatalf("permission excerpt = %q, want scrollback above rule and cursor removed", perm)
+	}
+
+	// Moving the selection cursor produces the exact same excerpt for both Claude and agy.
+	claudeSel1 := "⏺ Bash(rm -rf build)\n" + testRule + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+	claudeSel2 := "⏺ Bash(rm -rf build)\n" + testRule + "\n Do you want to proceed?\n   1. Yes\n ❯ 2. No\n"
+	if got1, got2 := Excerpt(claudeSel1), Excerpt(claudeSel2); got1 != got2 || got1 == "" {
+		t.Fatalf("claude cursor moved changed excerpt:\n1: %q\n2: %q", got1, got2)
+	}
+	agySel1 := "Command\n" + testRule + "\nRun this command?\n> 1. Yes\n  2. No\n"
+	agySel2 := "Command\n" + testRule + "\nRun this command?\n  1. Yes\n> 2. No\n"
+	if got1, got2 := Excerpt(agySel1), Excerpt(agySel2); got1 != got2 || got1 == "" {
+		t.Fatalf("agy cursor moved changed excerpt:\n1: %q\n2: %q", got1, got2)
+	}
+
+	// A tall prompt whose opening rule scrolled off screen still returns trailing dialog lines.
+	var scrolled []string
+	for range 30 {
+		scrolled = append(scrolled, "   echo step")
+	}
+	scrolled = append(scrolled, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel")
+	gotScrolled := Excerpt(strings.Join(scrolled, "\n"))
+	if !strings.Contains(gotScrolled, "Do you want to proceed?") || !strings.Contains(gotScrolled, "2. No") {
+		t.Fatalf("scrolled excerpt = %q, want trailing prompt lines", gotScrolled)
+	}
+
+	if got := Excerpt("  \n\n "); got != "" {
+		t.Fatalf("blank excerpt = %q, want empty", got)
 	}
 }
 

@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/config"
+	"github.com/chorong-sh/chorong/agentbus/internal/daemon"
 	"github.com/chorong-sh/chorong/agentbus/internal/lease"
+	"github.com/chorong-sh/chorong/decide"
 	"github.com/chorong-sh/chorong/pkg/notify"
 )
 
@@ -281,5 +284,74 @@ argv = ["my-hook", "--notify"]
 	// command sink receives all 3 events.
 	if len(cmdPayloads) != 3 {
 		t.Fatalf("command sink calls = %d, want 3", len(cmdPayloads))
+	}
+}
+
+func TestDialogRelayConfig(t *testing.T) {
+	zero, five := time.Duration(0), 5*time.Minute
+	active := &agentbusDecideNotifier{bin: "decide"}
+	tests := []struct {
+		name      string
+		cfg       config.Config
+		notifier  notify.Notifier
+		wantOn    bool
+		wantAfter time.Duration
+	}{
+		{"on by default with active notifier", config.Config{}, active, true, daemon.DefaultDialogRelayAfter},
+		{"custom wait duration", config.Config{DialogRelayAfter: &five}, active, true, five},
+		{"0s turns it off", config.Config{DialogRelayAfter: &zero}, active, false, 0},
+		{"nop notifier turns it off", config.Config{}, notify.Nop{}, false, 0},
+		{"nil notifier turns it off", config.Config{}, nil, false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, after := dialogRelayConfig(tt.cfg, tt.notifier)
+			if (got != nil) != tt.wantOn || after != tt.wantAfter {
+				t.Fatalf("dialogRelayConfig = %v, %v; want on=%v after=%v", got != nil, after, tt.wantOn, tt.wantAfter)
+			}
+		})
+	}
+}
+
+func TestAgentbusDecideNotifierDialogWaitingUsesNoteAndVerbatim(t *testing.T) {
+	runner := &fakeNotifyRunner{
+		bins: map[string]string{"decide": "/bin/decide"},
+	}
+	n, err := buildDaemonNotifier(nil, notify.BuildOptions{Runner: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := notify.Event{
+		Version:  notify.EventVersion,
+		Source:   "agentbus",
+		Kind:     daemon.DialogWaitingKind,
+		Severity: notify.SeverityWarn,
+		Title:    "dev/one is waiting on a permission prompt",
+		Body:     "pane: herdr:local/s1/w1:p1\nopen for more than 2m\nanswer in the original terminal",
+		Subject:  "dev/one",
+		Metadata: map[string]any{
+			"agent_name": "dev/one",
+			"verbatim":   "Do you want to proceed?\n  1. Yes\n  2. No",
+		},
+	}
+	if err := n.Notify(context.Background(), ev); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(runner.calls))
+	}
+	wantQuestion := "dev/one is waiting on a permission prompt\n\n- pane: herdr:local/s1/w1:p1\n- open for more than 2m\n- answer in the original terminal"
+	want := []string{
+		"/bin/decide", "ask", "--class", "note", "--owner", "dev/one", "--kind", "relay",
+		"--notify-pane", "pull", "--verbatim", "Do you want to proceed?\n  1. Yes\n  2. No",
+		wantQuestion,
+	}
+	if !slices.Equal(runner.calls[0], want) {
+		t.Fatalf("argv = %q\nwant   %q", runner.calls[0], want)
+	}
+	// The formatted note must satisfy decide's inbox shape checks without --long-lines.
+	shape := decide.ShapeLimits{MaxLineLength: 160, MaxFirstLineLength: 100, MaxParagraphLines: 3, MaxMessageChars: 1200}
+	if err := decide.CheckShape(wantQuestion, shape); err != nil {
+		t.Fatalf("CheckShape failed: %v", err)
 	}
 }
