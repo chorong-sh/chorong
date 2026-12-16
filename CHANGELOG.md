@@ -1,5 +1,68 @@
 # Changelog
 
+## [0.3.0](https://github.com/chorong-sh/chorong/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* **agentbus:** add daemon/service subcommands and singleton check ([696029f](https://github.com/chorong-sh/chorong/commit/696029f9cd866a49c311fa68c8c2eee234b5635f))
+* **agentbus:** add Paseo transport plugin (agentbus-paseo-plugin) ([c843a76](https://github.com/chorong-sh/chorong/commit/c843a7600fcf313ea5de8095d48695c50a38ac5f))
+* **agentbus:** add v1 stdio transport plugin adapter and [transports] ([0552749](https://github.com/chorong-sh/chorong/commit/055274914176c956d3aa2056e07371746f805883))
+* **agentbus:** decouple handle routing and identification from herdr ([41f704a](https://github.com/chorong-sh/chorong/commit/41f704a2697c860dacecc186dbee7411d2d00a04))
+* **agentbus:** include agy in default lease_ignore_procs ([ad6d0bc](https://github.com/chorong-sh/chorong/commit/ad6d0bc53427c4605d3fa493f6978b581c3dff5c))
+* **agentbus:** release agentbus-paseo-plugin and update READMEs ([dfdfcc5](https://github.com/chorong-sh/chorong/commit/dfdfcc5b866abd47d9d9e8ac1feabde68513c776))
+* **agentbus:** scan dialogs concurrently with read and scan timeouts ([9c2a79f](https://github.com/chorong-sh/chorong/commit/9c2a79f2c9b405ca525881a5327b92dc66e32100))
+* **agentbus:** support agy composer parsing and dialog detection ([151a24e](https://github.com/chorong-sh/chorong/commit/151a24e5d1b346aa618baecdd855c79ad7194342))
+* **agentbus:** support agy hooks (install-hooks, prompt-hook, lease) ([94d2114](https://github.com/chorong-sh/chorong/commit/94d21147806dfc44cb8a7a34a86c0f6895c0ba04))
+* **agentbus:** support agy in hibernate, wake, and restart ([1f1ac86](https://github.com/chorong-sh/chorong/commit/1f1ac861841a7394da79a9c56606ff375738b33c))
+* **agentbus:** support agy transcripts for last-turn & verification ([1786462](https://github.com/chorong-sh/chorong/commit/17864628f4a71a43b353b6159e955f844a90b4ae))
+* **agentbus:** support send-only systemd service callers ([58f23f3](https://github.com/chorong-sh/chorong/commit/58f23f396f22c80d30ac8a0933b21bb402cc10e9))
+* **decide:** A2UI Badge and state-colored Table cells ([#149](https://github.com/chorong-sh/chorong/issues/149)) ([eb1c6b2](https://github.com/chorong-sh/chorong/commit/eb1c6b260db2440ae3f35f7d6117951327d9e58e))
+* **decide:** A2UI BarChart in rich bodies ([#146](https://github.com/chorong-sh/chorong/issues/146)) ([439bc2a](https://github.com/chorong-sh/chorong/commit/439bc2af4a807ac4b002f1278a81b75d7637b86b))
+* **decide:** A2UI Code block with a diff variant ([#151](https://github.com/chorong-sh/chorong/issues/151)) ([cdca5d1](https://github.com/chorong-sh/chorong/commit/cdca5d11e794efd3fee08cd60f97d0f4a4613b68))
+* **decide:** A2UI Details to fold long evidence ([#152](https://github.com/chorong-sh/chorong/issues/152)) ([cc9a335](https://github.com/chorong-sh/chorong/commit/cc9a3355aed1b4850036d042e8ff6938f7fc7ee5))
+* **decide:** A2UI PullRequest chip in rich bodies ([#150](https://github.com/chorong-sh/chorong/issues/150)) ([8269142](https://github.com/chorong-sh/chorong/commit/8269142ca7f2184803069ecab25b45e973e8a872))
+* **decide:** accept A2UI bodies written as a tree ([#153](https://github.com/chorong-sh/chorong/issues/153)) ([264c918](https://github.com/chorong-sh/chorong/commit/264c9183de947412f500fc326934297310de9434))
+* **decide:** place Chart points by time and draw a plan line ([#154](https://github.com/chorong-sh/chorong/issues/154)) ([652e2e8](https://github.com/chorong-sh/chorong/commit/652e2e8145b2abe293ac237768299a8cffab43fd))
+* **decide:** verify closed answers and human messages by cite ([9cb986f](https://github.com/chorong-sh/chorong/commit/9cb986fe046aaf00ad9b72ac6ce4cfc2a392ef14))
+* **factory:** add --fix-pass and cap PR exclusion for max_in_flight ([be98030](https://github.com/chorong-sh/chorong/commit/be98030e981b60ff715ce57459fdc53b7d6a1bf2))
+* **factory:** skip open-children check on start --fix-pass ([41b1ad6](https://github.com/chorong-sh/chorong/commit/41b1ad6820a3614eed194eda50886dc79f9b0c6c))
+* **gh-nudge:** only remind PRs created before a configured time ([86dc1d8](https://github.com/chorong-sh/chorong/commit/86dc1d8787d5f416039b416882e97f18c38a9065))
+* **gh-throttle:** smooth search-kind bursts within per-minute budget ([a151a44](https://github.com/chorong-sh/chorong/commit/a151a443a795a6c0e4f30781ad6a60edd3135ba5))
+* **lint:** add nogo analyzers for time.Sleep and time.Now in tests ([7f91942](https://github.com/chorong-sh/chorong/commit/7f91942cb576e292c4f96f271447d6a307369f56))
+* **prsync:** add dispatch_catchup_retry for conflicting catch-ups ([b5911e8](https://github.com/chorong-sh/chorong/commit/b5911e85586829167faf915ef93b97a485faf614))
+* **prsync:** add dispatch_catchup_when = "conflicts" ([fbb815a](https://github.com/chorong-sh/chorong/commit/fbb815a13c55848b9315f206496f9daafc731e0e))
+* **prsync:** add per-PR hold file and hold labels for loop dispatch ([b20e008](https://github.com/chorong-sh/chorong/commit/b20e00804a2e990a6403e19c4a7dfb6f0b87cb89))
+* **prsync:** dispatch PR-level review bodies and top-level comments ([63301cd](https://github.com/chorong-sh/chorong/commit/63301cd43131bf80521c49ef79ccc0752c5e2f69))
+* **prsync:** re-fetch PRs with UNKNOWN merge state ([931bfce](https://github.com/chorong-sh/chorong/commit/931bfce9ef5654185e8e5637f36680cae6724fde))
+* **quotapace:** add Braille sub-pixel dashboard chart with colors ([b89b01a](https://github.com/chorong-sh/chorong/commit/b89b01ae71c756420421fa3fd4a0c7578b1c7726))
+* **quotapace:** bend plan set lines with --split day/night/weekend shares ([#143](https://github.com/chorong-sh/chorong/issues/143)) ([8e05a7d](https://github.com/chorong-sh/chorong/commit/8e05a7d25b2be4ba496bf90c9822ceaf63b4900d))
+* **quotapace:** migrate quotapace from jaeyeom/experimental ([#128](https://github.com/chorong-sh/chorong/issues/128)) ([f815799](https://github.com/chorong-sh/chorong/commit/f81579976d8daea4d7448fa4ec6da024657857cc))
+* **service:** standardize service subcommands and singleton locking ([2498d44](https://github.com/chorong-sh/chorong/commit/2498d441da42c98b09b703dbff67bcfb8f8c19a2))
+* **test:** forbid live host supervisors and daemons in tests ([1fb017d](https://github.com/chorong-sh/chorong/commit/1fb017d4b4b79b582e95f9d97cb484f9e550991d)), closes [#169](https://github.com/chorong-sh/chorong/issues/169)
+
+
+### Bug Fixes
+
+* **agentbus:** resolve configured service callers in whoami ([9bff9d2](https://github.com/chorong-sh/chorong/commit/9bff9d2c659f7b2bcc36f2ac2593c76f5180ebb2))
+* **agentbus:** treat Claude's queued-message hint as an empty composer ([#137](https://github.com/chorong-sh/chorong/issues/137)) ([e449349](https://github.com/chorong-sh/chorong/commit/e4493493726a3d2613fa73a1ca21ab6e91a01fad))
+* **agentbus:** treat post-error resend placeholder as empty and resend ([9ed947d](https://github.com/chorong-sh/chorong/commit/9ed947deb281aff436a258248282156ce9321602))
+* **agentbus:** validate lease --path and print checkout key ([a755735](https://github.com/chorong-sh/chorong/commit/a7557359200a2dfb4f1a65a23551fe2c657bd6be))
+* **decide:** draw the caret on the cursor rune over wide characters ([#127](https://github.com/chorong-sh/chorong/issues/127)) ([fe4f8e6](https://github.com/chorong-sh/chorong/commit/fe4f8e6c2e9339d75de8944f3475653db48f0ffd))
+* **decide:** parse legacy record fields and skip superseded in digest ([1e81394](https://github.com/chorong-sh/chorong/commit/1e81394202830bb0ba2b29af83d8012bfd9776bc))
+* **decide:** select an adjacent row when an inbox item disappears ([#157](https://github.com/chorong-sh/chorong/issues/157)) ([7960b30](https://github.com/chorong-sh/chorong/commit/7960b3098b39aca948eeb8250bea820be7b9ce52))
+* **factory:** rank GitHub native Priority=Low after unset priority ([656f072](https://github.com/chorong-sh/chorong/commit/656f072e6acd02acff02409f4bbbe8f2a494d441))
+* **factory:** retry Jira 429/503 with default backoff ([dbfd524](https://github.com/chorong-sh/chorong/commit/dbfd52483c41e2db433f4d3a2f5910a54e31834b))
+* **factory:** scope min_start_interval per source ([07325e1](https://github.com/chorong-sh/chorong/commit/07325e198deec659abd8a9d2de11448c7cd40ab8))
+* **gh-ask:** handle /changes split view left-side ask ([aa3bc55](https://github.com/chorong-sh/chorong/commit/aa3bc55f921bee65415eafe2f835bf875536e8a0))
+* **prsync:** populate and cache PR.DefaultBranch during scan ([02b7f1e](https://github.com/chorong-sh/chorong/commit/02b7f1e4db3e56c42177eee50803abe566fbd430))
+* **prsync:** rank team-cover without load on rate limit or call cap ([b84c34e](https://github.com/chorong-sh/chorong/commit/b84c34e59aebbf0adcdf7c24f6f255fb8642a66a))
+
+
+### Documentation
+
+* **factory:** document blocking links and priority management in skill ([5fcdaa0](https://github.com/chorong-sh/chorong/commit/5fcdaa035c4e55656f7cba088eeafb1da3ef1e1f))
+
 ## [0.2.0](https://github.com/chorong-sh/chorong/compare/v0.1.1...v0.2.0) (2026-12-05)
 
 
