@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/chorong-sh/chorong/compare/v0.3.0...v0.4.0) (2026-12-16)
+
+
+### Features
+
+* **agentbus:** log tunnel and outbox stderr with rotation ([248bac5](https://github.com/chorong-sh/chorong/commit/248bac5a4c2f5947fa654de4ef5d7788b7671d24))
+* **prsync:** add team-request dispatch kind for reviewer teams ([3309abb](https://github.com/chorong-sh/chorong/commit/3309abb81b45026b30bcc4954a849052a92f35af))
+
+
+### Bug Fixes
+
+* **agentbus:** improve stale-lease recovery and agent UX ([f6aad36](https://github.com/chorong-sh/chorong/commit/f6aad36fe4c71715230972fd512e812914b87b65))
+* **agentbus:** refuse sandboxed agentbusd and keep sockets on EPERM ([816b928](https://github.com/chorong-sh/chorong/commit/816b92828ce047fe8dc6d0937aadb3651f74a711))
+* **agentbus:** unblock stuck needs-adopt lease holders ([d01f1a5](https://github.com/chorong-sh/chorong/commit/d01f1a5a90559dc16833008436cc76caf7139025))
+
+
+### Documentation
+
+* **agents:** instruct agents to use Bazel instead of go test ([1900dc3](https://github.com/chorong-sh/chorong/commit/1900dc3de47ced62d28547c0fe454322b9b4d05b))
+
 ## [0.3.0](https://github.com/chorong-sh/chorong/compare/v0.2.0...v0.3.0) (2026-12-16)
 
 
