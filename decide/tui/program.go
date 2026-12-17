@@ -153,7 +153,10 @@ func (m *Model) updateResult(msg tea.Msg) tea.Cmd {
 	case locationMsg:
 		m.setLocation(msg)
 	case focusMsg:
-		m.status = string(msg)
+		m.status = msg.status
+		if msg.location != nil {
+			m.setLocation(*msg.location)
+		}
 	case openedMsg:
 		m.finishOpen(msg)
 	case busListMsg:

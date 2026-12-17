@@ -231,6 +231,16 @@ func (b *LocalBackend) busRunner() BusRunner {
 	return decide.ExecAgentbus
 }
 
+func (b *LocalBackend) listBusAgents(ctx context.Context, now time.Time) ([]decide.BusAgent, error) {
+	timeout := b.BusListTimeout
+	if timeout <= 0 {
+		timeout = decide.DefaultBusListTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return decide.ListBusAgents(ctx, b.busRunner(), now) //nolint:wrapcheck // ListBusAgents names the operation
+}
+
 // with opens the ledger and runs fn on it.
 func (b *LocalBackend) with(fn func(*decide.Ledger) (decide.Item, error)) (decide.Item, error) {
 	led, err := b.ledger()
@@ -568,15 +578,7 @@ func (b *LocalBackend) Status() (StatusBoard, error) {
 	now := b.now()
 	var bus []decide.BusAgent
 	if b.Agentbus {
-		timeout := b.BusListTimeout
-		if timeout <= 0 {
-			timeout = decide.DefaultBusListTimeout
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		if list, berr := decide.ListBusAgents(ctx, b.busRunner(), now); berr == nil {
-			bus = list
-		}
-		cancel()
+		bus, _ = b.listBusAgents(context.Background(), now)
 	}
 	if len(agents) > 0 || len(bus) > 0 {
 		var items []decide.Item
@@ -680,7 +682,18 @@ func (b *LocalBackend) OwnerPane(it *decide.Item) decide.OwnerLocation {
 
 // Locate implements Backend.
 func (b *LocalBackend) Locate(ctx context.Context, it *decide.Item) decide.OwnerLocation {
-	return decide.LocationResolver{Run: b.Herdr}.Resolve(ctx, []decide.OwnerLocation{b.OwnerPane(it)})[0]
+	stored := b.OwnerPane(it)
+	resolver := decide.LocationResolver{Run: b.Herdr}
+	target := decide.ParseTarget(it.NotifyPane, it.NotifyMachine)
+	if target.Scheme == decide.SchemeAgentbus {
+		pane := b.localBusOwnerPane(ctx, target.Address)
+		loc := resolver.Resolve(ctx, []decide.OwnerLocation{{Pane: pane}})[0]
+		if loc.State == decide.LocationLive && loc.WorkspaceID != "" && loc.TabID != "" {
+			return loc
+		}
+		return stored
+	}
+	return resolver.Resolve(ctx, []decide.OwnerLocation{stored})[0]
 }
 
 // Focus implements Backend.

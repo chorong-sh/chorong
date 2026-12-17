@@ -54,6 +54,7 @@ go_library(
     deps = [
         "//decide:go_default_library",
         "//decide/tui/avatar:go_default_library",
+        "//pkg/hubcall:go_default_library",
         "//pkg/version:go_default_library",
         "@com_github_charmbracelet_bubbles//key:go_default_library",
         "@com_github_charmbracelet_bubbles//textarea:go_default_library",
