@@ -405,7 +405,7 @@ func (m *Model) runAction(action string) (bool, error) {
 		"detail.compose":       func() (bool, error) { m.focusCompose(); return false, nil },
 		"detail.forward":       func() (bool, error) { m.forwardItem(); return false, nil },
 		"detail.outcome":       func() (bool, error) { m.beginOutcome(); return false, nil },
-		"detail.reply":         func() (bool, error) { m.focusReply(); return false, nil },
+		"detail.reply":         m.runDetailReply,
 		"detail.flag":          func() (bool, error) { m.beginFlag(); return false, nil },
 		"detail.good":          func() (bool, error) { m.beginGood(); return false, nil },
 		"detail.handoff":       func() (bool, error) { m.beginHandoff(); return false, nil },
@@ -455,6 +455,14 @@ func (m *Model) runGoToTop() (bool, error) {
 	case modeDetail:
 		return m.runDetailTop()
 	}
+	return false, nil
+}
+
+func (m *Model) runDetailReply() (bool, error) {
+	if m.detail != nil && decide.ParseTarget(m.detail.NotifyPane, m.detail.NotifyMachine).Scheme == decide.SchemePull {
+		return false, nil
+	}
+	m.focusReply()
 	return false, nil
 }
 

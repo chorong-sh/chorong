@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -80,6 +81,54 @@ func TestReplyButtonFocusesReplyBox(t *testing.T) {
 			t.Fatalf("remapped reply missing [Reply (R)]:\n%s", got)
 		}
 	})
+}
+
+func TestReplyKeyRespectsNotifyTarget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, pane, machine string
+		wantReply           bool
+	}{
+		{name: "pull", pane: "pull"},
+		{name: "named pull", pane: "pull:desktop"},
+		{name: "remote herdr", pane: "w1:p2", machine: "remote", wantReply: true},
+		{name: "agentbus", pane: "agentbus:test", wantReply: true},
+		{name: "legacy empty target", wantReply: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			led := openLedger(t, dir)
+			item := mustCreate(t, led, &decide.Item{
+				Owner: "test", Kind: decide.KindRelay, Question: "Check?", FreeText: true,
+				NotifyPane: tc.pane, NotifyMachine: tc.machine,
+			})
+			m := New(dir)
+			if err := m.Reload(); err != nil {
+				t.Fatal(err)
+			}
+			press(t, m, "o")
+			before, err := led.Get(item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeView := m.View()
+
+			press(t, m, "0")
+			if m.replyFocus != tc.wantReply || m.answerFocus {
+				t.Fatalf("reply focus = %v, answer focus = %v", m.replyFocus, m.answerFocus)
+			}
+			if !tc.wantReply && m.View() != beforeView {
+				t.Fatal("0 changed the pull item's detail view")
+			}
+			after, err := led.Get(item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatal("0 changed the stored item")
+			}
+		})
+	}
 }
 
 func TestActiveButtonHintsAreNotFaint(t *testing.T) {
