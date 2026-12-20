@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	executor "github.com/jaeyeom/go-cmdexec"
@@ -188,7 +191,7 @@ func runEngine(ctx context.Context, cmd *cobra.Command, apply, singleton bool, s
 		return err
 	}
 	if singleton {
-		lock, skipped, lerr := acquireFactoryLock(cmd)
+		lock, skipped, lerr := acquireFactoryLock(cmd, only)
 		if lerr != nil {
 			return lerr
 		}
@@ -220,6 +223,31 @@ func runEngine(ctx context.Context, cmd *cobra.Command, apply, singleton bool, s
 	return fn(ctx, eng)
 }
 
+type factoryLock struct {
+	source *pkgservice.InstanceLock
+	global *pkgservice.InstanceLock
+}
+
+func (l *factoryLock) Close() error {
+	if l == nil {
+		return nil
+	}
+	var err error
+	if l.source != nil {
+		if cerr := l.source.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		l.source = nil
+	}
+	if l.global != nil {
+		if cerr := l.global.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		l.global = nil
+	}
+	return err
+}
+
 func factoryLockPath(dbPath string) string {
 	if dbPath == "" || dbPath == ":memory:" {
 		return ""
@@ -227,16 +255,58 @@ func factoryLockPath(dbPath string) string {
 	return filepath.Join(filepath.Dir(dbPath), "factory.lock")
 }
 
-func acquireFactoryLock(cmd *cobra.Command) (*pkgservice.InstanceLock, bool, error) {
+func factorySourceLockPath(dbPath, sourceKey string) string {
+	if dbPath == "" || dbPath == ":memory:" {
+		return ""
+	}
+	if sourceKey == "" {
+		return factoryLockPath(dbPath)
+	}
+	var b strings.Builder
+	for _, r := range sourceKey {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	sum := sha256.Sum256([]byte(sourceKey))
+	return filepath.Join(
+		filepath.Dir(dbPath),
+		fmt.Sprintf("factory.%s-%s.lock", b.String(), hex.EncodeToString(sum[:4])),
+	)
+}
+
+// acquireFactoryLock takes the singleton lock for tick/run.
+//
+// An unscoped (--all) run takes an exclusive lock on factory.lock so it never
+// overlaps with another --all run or any single-source run. A single-source run
+// takes a shared lock on factory.lock plus an exclusive per-source lock so
+// distinct sources can run concurrently while still serializing overlapping
+// runs for the same source and blocking against --all.
+func acquireFactoryLock(cmd *cobra.Command, only string) (*factoryLock, bool, error) {
 	dbPath, err := databasePath(cmd)
 	if err != nil {
 		return nil, false, err
 	}
-	lockPath := factoryLockPath(dbPath)
-	if lockPath == "" {
+	globalPath := factoryLockPath(dbPath)
+	if globalPath == "" {
 		return nil, false, nil
 	}
-	lock, err := pkgservice.AcquireLock(lockPath)
+	if only == "" {
+		globalLock, err := pkgservice.AcquireLock(globalPath)
+		if err != nil {
+			if errors.Is(err, pkgservice.ErrAlreadyRunning) {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "factory %s: %v\n", cmd.Name(), err)
+				return nil, true, nil
+			}
+			return nil, false, fmt.Errorf("acquire lock: %w", err)
+		}
+		return &factoryLock{global: globalLock}, false, nil
+	}
+
+	globalLock, err := pkgservice.AcquireSharedLock(globalPath)
 	if err != nil {
 		if errors.Is(err, pkgservice.ErrAlreadyRunning) {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "factory %s: %v\n", cmd.Name(), err)
@@ -244,7 +314,17 @@ func acquireFactoryLock(cmd *cobra.Command) (*pkgservice.InstanceLock, bool, err
 		}
 		return nil, false, fmt.Errorf("acquire lock: %w", err)
 	}
-	return lock, false, nil
+	sourcePath := factorySourceLockPath(dbPath, only)
+	sourceLock, err := pkgservice.AcquireLock(sourcePath)
+	if err != nil {
+		_ = globalLock.Close()
+		if errors.Is(err, pkgservice.ErrAlreadyRunning) {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "factory %s: %v\n", cmd.Name(), err)
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("acquire lock: %w", err)
+	}
+	return &factoryLock{source: sourceLock, global: globalLock}, false, nil
 }
 
 // laneMachine returns the herdr surface on a remote lane machine:

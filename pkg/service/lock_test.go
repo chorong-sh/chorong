@@ -21,7 +21,16 @@ func TestMain(m *testing.M) {
 }
 
 func holdTestLockChild() {
-	lock, err := AcquireLock(os.Getenv("CHORONG_SERVICE_TEST_LOCK_PATH"))
+	path := os.Getenv("CHORONG_SERVICE_TEST_LOCK_PATH")
+	var (
+		lock *InstanceLock
+		err  error
+	)
+	if os.Getenv("CHORONG_SERVICE_TEST_LOCK_SHARED") == "1" {
+		lock, err = AcquireSharedLock(path)
+	} else {
+		lock, err = AcquireLock(path)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -36,11 +45,20 @@ func holdTestLockChild() {
 
 func startLockChild(t *testing.T, lockPath string) (int, func()) {
 	t.Helper()
+	return startLockChildMode(t, lockPath, false)
+}
+
+func startLockChildMode(t *testing.T, lockPath string, shared bool) (int, func()) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec // G204: re-exec test binary
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"CHORONG_SERVICE_TEST_LOCK=1",
 		"CHORONG_SERVICE_TEST_LOCK_PATH="+lockPath,
 	)
+	if shared {
+		env = append(env, "CHORONG_SERVICE_TEST_LOCK_SHARED=1")
+	}
+	cmd.Env = env
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +183,147 @@ func TestAcquireLockEmptyPath(t *testing.T) {
 	if _, err := AcquireLock(""); err == nil {
 		t.Fatal("AcquireLock(\"\") succeeded, want error")
 	}
+	if _, err := AcquireSharedLock(""); err == nil {
+		t.Fatal("AcquireSharedLock(\"\") succeeded, want error")
+	}
 	if _, _, err := InspectLock("  "); err == nil {
 		t.Fatal("InspectLock(\"  \") succeeded, want error")
+	}
+}
+
+func TestAcquireSharedLockInProcess(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "nested", "shared.lock")
+
+	// A previous cleanly closed exclusive lock must not leave a stale PID.
+	prev, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatalf("initial AcquireLock() = %v", err)
+	}
+	if err := prev.Close(); err != nil {
+		t.Fatalf("initial Close() = %v", err)
+	}
+
+	s1, err := AcquireSharedLock(lockPath)
+	if err != nil {
+		t.Fatalf("first AcquireSharedLock() = %v", err)
+	}
+	s2, err := AcquireSharedLock(lockPath)
+	if err != nil {
+		_ = s1.Close()
+		t.Fatalf("second AcquireSharedLock() = %v", err)
+	}
+
+	// Exclusive lock is blocked while shared locks are held, with no stale PID.
+	_, err = AcquireLock(lockPath)
+	if !errors.Is(err, ErrAlreadyRunning) {
+		_ = s2.Close()
+		_ = s1.Close()
+		t.Fatalf("AcquireLock(while shared held) = %v, want ErrAlreadyRunning", err)
+	}
+	var runningErr *AlreadyRunningError
+	if !errors.As(err, &runningErr) || runningErr.PID != 0 || runningErr.Path != lockPath {
+		_ = s2.Close()
+		_ = s1.Close()
+		t.Fatalf("AlreadyRunningError = %+v, want PID=0 Path=%q", runningErr, lockPath)
+	}
+
+	// InspectLock reports held while shared locks remain.
+	pid, held, err := InspectLock(lockPath)
+	if err != nil || !held || pid != 0 {
+		_ = s2.Close()
+		_ = s1.Close()
+		t.Fatalf("InspectLock(shared) = (%d, %v, %v), want (0, true, nil)", pid, held, err)
+	}
+
+	// Closing only one shared lock still blocks exclusive acquisition.
+	if err := s1.Close(); err != nil {
+		_ = s2.Close()
+		t.Fatalf("s1.Close() = %v", err)
+	}
+	if _, err := AcquireLock(lockPath); !errors.Is(err, ErrAlreadyRunning) {
+		_ = s2.Close()
+		t.Fatalf("AcquireLock(after one shared close) = %v, want ErrAlreadyRunning", err)
+	}
+
+	// Closing the last shared lock frees exclusive acquisition.
+	if err := s2.Close(); err != nil {
+		t.Fatalf("s2.Close() = %v", err)
+	}
+	ex, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatalf("AcquireLock(after all shared closed) = %v", err)
+	}
+	// Shared lock is blocked while exclusive lock is held, reporting holder PID.
+	_, err = AcquireSharedLock(lockPath)
+	if !errors.Is(err, ErrAlreadyRunning) {
+		_ = ex.Close()
+		t.Fatalf("AcquireSharedLock(while exclusive held) = %v, want ErrAlreadyRunning", err)
+	}
+	if !errors.As(err, &runningErr) || runningErr.PID != os.Getpid() || runningErr.Path != lockPath {
+		_ = ex.Close()
+		t.Fatalf("AlreadyRunningError = %+v, want PID=%d Path=%q", runningErr, os.Getpid(), lockPath)
+	}
+	if err := ex.Close(); err != nil {
+		t.Fatalf("ex.Close() = %v", err)
+	}
+}
+
+func TestAcquireSharedLockAcrossProcesses(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "shared.lock")
+
+	// Cleanly released exclusive lock leaves no stale PID for later shared holders.
+	prev, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatalf("AcquireLock() = %v", err)
+	}
+	if err := prev.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+
+	_, stopShared := startLockChildMode(t, lockPath, true)
+
+	// Another shared lock succeeds across processes.
+	s, err := AcquireSharedLock(lockPath)
+	if err != nil {
+		stopShared()
+		t.Fatalf("AcquireSharedLock(while child holds shared) = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		stopShared()
+		t.Fatalf("s.Close() = %v", err)
+	}
+
+	// Exclusive lock is blocked across processes while child holds shared lock.
+	_, err = AcquireLock(lockPath)
+	if !errors.Is(err, ErrAlreadyRunning) {
+		stopShared()
+		t.Fatalf("AcquireLock(while child holds shared) = %v, want ErrAlreadyRunning", err)
+	}
+	var runningErr *AlreadyRunningError
+	if !errors.As(err, &runningErr) || runningErr.PID != 0 || runningErr.Path != lockPath {
+		stopShared()
+		t.Fatalf("AlreadyRunningError = %+v, want PID=0 Path=%q", runningErr, lockPath)
+	}
+	stopShared()
+
+	// Exclusive child blocks AcquireSharedLock and reports child PID.
+	childPID, stopEx := startLockChild(t, lockPath)
+	_, err = AcquireSharedLock(lockPath)
+	if !errors.Is(err, ErrAlreadyRunning) {
+		stopEx()
+		t.Fatalf("AcquireSharedLock(while child holds exclusive) = %v, want ErrAlreadyRunning", err)
+	}
+	if !errors.As(err, &runningErr) || runningErr.PID != childPID || runningErr.Path != lockPath {
+		stopEx()
+		t.Fatalf("AlreadyRunningError = %+v, want PID=%d Path=%q", runningErr, childPID, lockPath)
+	}
+	stopEx()
+
+	s2, err := AcquireSharedLock(lockPath)
+	if err != nil {
+		t.Fatalf("AcquireSharedLock(after child exit) = %v", err)
+	}
+	if err := s2.Close(); err != nil {
+		t.Fatalf("s2.Close() = %v", err)
 	}
 }

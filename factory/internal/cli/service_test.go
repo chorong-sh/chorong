@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chorong-sh/chorong/factory/internal/source"
 	"github.com/chorong-sh/chorong/factory/internal/source/fake"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 	"github.com/chorong-sh/chorong/pkg/notify"
@@ -511,6 +513,134 @@ func TestFactoryTickAndRunSingletonLock(t *testing.T) {
 	}
 	if err := mock.AssertExpectationsMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFactoryTickAndRunPerSourceLocking(t *testing.T) {
+	dir := t.TempDir()
+	cwdAlpha := t.TempDir()
+	cwdAcme := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgBody := fmt.Sprintf(`[lease]
+gate = "off"
+
+[[source]]
+name = "alpha"
+kind = "jira"
+site = "https://example.atlassian.net"
+email = "dev@example.com"
+token_file = %q
+jql = "project = ALP"
+claim_status = "In Progress"
+cwd = %q
+base = "main"
+start_prompt = "Implement {id} {title}"
+
+[[source]]
+name = "acme"
+kind = "jira"
+site = "https://example.atlassian.net"
+email = "dev@example.com"
+token_file = %q
+jql = "project = PRJ"
+claim_status = "In Progress"
+cwd = %q
+base = "main"
+start_prompt = "Implement {id} {title}"
+`, token, cwdAlpha, token, cwdAcme)
+	cfgPath := filepath.Join(dir, "factory.toml")
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+
+	alphaSrc := &fake.Source{
+		SourceName: "jira:alpha",
+		Account:    "ada",
+		Items: map[string]source.Item{
+			"ALP-1": {Source: "jira:alpha", ID: "ALP-1", Title: "Fix alpha", State: "To Do"},
+		},
+	}
+	acmeSrc := startFake()
+	useSources(t, map[string]*fake.Source{"alpha": alphaSrc, "acme": acmeSrc})
+
+	// Simulate an active runner scoped to jira:alpha (shared global lock + exclusive source lock).
+	globalPath := factoryLockPath(dbPath)
+	alphaLockPath := factorySourceLockPath(dbPath, "jira:alpha")
+	globalShared, err := pkgservice.AcquireSharedLock(globalPath)
+	if err != nil {
+		t.Fatalf("AcquireSharedLock(%s): %v", globalPath, err)
+	}
+	defer func() { _ = globalShared.Close() }()
+	alphaLock, err := pkgservice.AcquireLock(alphaLockPath)
+	if err != nil {
+		t.Fatalf("AcquireLock(%s): %v", alphaLockPath, err)
+	}
+	defer func() { _ = alphaLock.Close() }()
+
+	// Overlapping tick/run for the SAME source (jira:alpha) is skipped.
+	stdout, stderr, code := runCmd(t, "tick", "--apply", "--source", "jira:alpha", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK {
+		t.Fatalf("same-source tick code=%d, stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "already running") || !strings.Contains(stderr, alphaLockPath) {
+		t.Fatalf("same-source tick stderr = %q, want already running + %s", stderr, alphaLockPath)
+	}
+
+	stdout, stderr, code = runCmd(t, "run", "--interval", "1m", "--apply", "--source", "jira:alpha", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK {
+		t.Fatalf("same-source run code=%d, stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "already running") || !strings.Contains(stderr, alphaLockPath) {
+		t.Fatalf("same-source run stderr = %q, want already running + %s", stderr, alphaLockPath)
+	}
+
+	// An unscoped (--all) tick/run is blocked while any single-source runner is active.
+	stdout, stderr, code = runCmd(t, "tick", "--apply", "--all", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK {
+		t.Fatalf("all tick while single-source locked code=%d, stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "already running") || !strings.Contains(stderr, globalPath) {
+		t.Fatalf("all tick stderr = %q, want already running + %s", stderr, globalPath)
+	}
+
+	stdout, stderr, code = runCmd(t, "run", "--interval", "1m", "--apply", "--all", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK {
+		t.Fatalf("all run while single-source locked code=%d, stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "already running") || !strings.Contains(stderr, globalPath) {
+		t.Fatalf("all run stderr = %q, want already running + %s", stderr, globalPath)
+	}
+
+	// A DIFFERENT source (jira:acme) runs simultaneously without being blocked by jira:alpha.
+	mock := tickMock(t, emptyTabs, true, cwdAcme)
+	stdout, stderr, code = runCmd(t, "tick", "--apply", "--source", "jira:acme", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || !strings.Contains(stdout, "started PRJ-1 in factory/PRJ-1\n") {
+		t.Fatalf("other-source tick code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFactorySourceLockPathDistinct(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	p1 := factorySourceLockPath(dbPath, "github:foo.bar")
+	p2 := factorySourceLockPath(dbPath, "github:foo/bar")
+	if p1 == p2 {
+		t.Fatalf("expected distinct lock paths, both = %q", p1)
+	}
+	if !strings.Contains(filepath.Base(p1), "github_foo_bar") {
+		t.Fatalf("lock path %q missing readable source slug", p1)
+	}
+	if got := factorySourceLockPath(dbPath, ""); got != factoryLockPath(dbPath) {
+		t.Fatalf("empty source key lock path = %q, want %q", got, factoryLockPath(dbPath))
+	}
+	if got := factorySourceLockPath(":memory:", "github:chorong"); got != "" {
+		t.Fatalf(":memory: lock path = %q, want empty", got)
 	}
 }
 

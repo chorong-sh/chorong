@@ -14,8 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ErrAlreadyRunning is returned by AcquireLock when another instance already
-// holds the advisory lock file.
+// ErrAlreadyRunning is returned by AcquireLock and AcquireSharedLock when
+// another instance holds a conflicting advisory lock on the lock file.
 var ErrAlreadyRunning = errors.New("already running")
 
 // AlreadyRunningError reports that an instance lock is already held, carrying
@@ -38,19 +38,26 @@ func (e *AlreadyRunningError) Error() string {
 // Unwrap returns ErrAlreadyRunning so errors.Is(err, ErrAlreadyRunning) is true.
 func (*AlreadyRunningError) Unwrap() error { return ErrAlreadyRunning }
 
-// heldLocks guards against duplicate lock acquisitions within the same process
-// even on filesystems where advisory flock semantics are per-process.
+type heldLockState struct {
+	exclusivePID int
+	sharedCount  int
+}
+
+// heldLocks guards against conflicting lock acquisitions within the same
+// process even on filesystems where advisory flock semantics are per-process.
 var (
 	heldLocksMu sync.Mutex
-	heldLocks   = map[string]int{}
+	heldLocks   = map[string]heldLockState{}
 )
 
-// InstanceLock holds an exclusive non-blocking advisory flock on a lock file.
+// InstanceLock holds a non-blocking advisory flock (exclusive or shared) on a
+// lock file.
 type InstanceLock struct {
-	mu   sync.Mutex
-	path string
-	key  string
-	file *os.File
+	mu     sync.Mutex
+	path   string
+	key    string
+	shared bool
+	file   *os.File
 }
 
 // Path returns the lock file path.
@@ -63,10 +70,24 @@ func (l *InstanceLock) Path() string {
 
 // AcquireLock takes a non-blocking exclusive advisory flock on path, creating
 // parent directories as needed, and writes the current PID into the file.
-// When another instance already holds the lock, it returns an
-// *AlreadyRunningError wrapping ErrAlreadyRunning with the holder PID (when
+// When another instance already holds an exclusive or shared lock, it returns
+// an *AlreadyRunningError wrapping ErrAlreadyRunning with the holder PID (when
 // readable) and lock path.
 func AcquireLock(path string) (*InstanceLock, error) {
+	return acquireLock(path, false)
+}
+
+// AcquireSharedLock takes a non-blocking shared advisory flock on path,
+// creating parent directories as needed. Multiple shared holders may hold the
+// lock concurrently, while an exclusive holder conflicts with both shared and
+// exclusive acquisitions. When an exclusive holder holds the lock, it returns
+// an *AlreadyRunningError wrapping ErrAlreadyRunning with the holder PID (when
+// readable) and lock path.
+func AcquireSharedLock(path string) (*InstanceLock, error) {
+	return acquireLock(path, true)
+}
+
+func acquireLock(path string, shared bool) (*InstanceLock, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("lock path must not be empty")
 	}
@@ -76,16 +97,38 @@ func AcquireLock(path string) (*InstanceLock, error) {
 	key := canonicalLockKey(path)
 
 	heldLocksMu.Lock()
-	if holderPID, ok := heldLocks[key]; ok {
-		heldLocksMu.Unlock()
-		return nil, &AlreadyRunningError{Path: path, PID: holderPID}
+	st := heldLocks[key]
+	if shared {
+		if st.exclusivePID > 0 {
+			heldLocksMu.Unlock()
+			return nil, &AlreadyRunningError{Path: path, PID: st.exclusivePID}
+		}
+		st.sharedCount++
+	} else {
+		if st.exclusivePID > 0 || st.sharedCount > 0 {
+			heldLocksMu.Unlock()
+			return nil, &AlreadyRunningError{Path: path, PID: st.exclusivePID}
+		}
+		st.exclusivePID = os.Getpid()
 	}
-	heldLocks[key] = os.Getpid()
+	heldLocks[key] = st
 	heldLocksMu.Unlock()
 
 	releaseInProc := func() {
 		heldLocksMu.Lock()
-		delete(heldLocks, key)
+		cur := heldLocks[key]
+		if shared {
+			if cur.sharedCount > 0 {
+				cur.sharedCount--
+			}
+		} else {
+			cur.exclusivePID = 0
+		}
+		if cur.exclusivePID == 0 && cur.sharedCount == 0 {
+			delete(heldLocks, key)
+		} else {
+			heldLocks[key] = cur
+		}
 		heldLocksMu.Unlock()
 	}
 
@@ -94,7 +137,11 @@ func AcquireLock(path string) (*InstanceLock, error) {
 		releaseInProc()
 		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
-	got, err := tryFlock(f)
+	how := unix.LOCK_EX
+	if shared {
+		how = unix.LOCK_SH
+	}
+	got, err := tryFlock(f, how)
 	if err != nil {
 		_ = f.Close()
 		releaseInProc()
@@ -106,16 +153,19 @@ func AcquireLock(path string) (*InstanceLock, error) {
 		releaseInProc()
 		return nil, &AlreadyRunningError{Path: path, PID: pid}
 	}
-	if err := writeLockPID(f, os.Getpid()); err != nil {
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN) //nolint:gosec // G115: file descriptor fits in int
-		_ = f.Close()
-		releaseInProc()
-		return nil, err
+	if !shared {
+		if err := writeLockPID(f, os.Getpid()); err != nil {
+			_ = unix.Flock(int(f.Fd()), unix.LOCK_UN) //nolint:gosec // G115: file descriptor fits in int
+			_ = f.Close()
+			releaseInProc()
+			return nil, err
+		}
 	}
 	return &InstanceLock{
-		path: path,
-		key:  key,
-		file: f,
+		path:   path,
+		key:    key,
+		shared: shared,
+		file:   f,
 	}, nil
 }
 
@@ -129,15 +179,31 @@ func (l *InstanceLock) Close() error {
 	f := l.file
 	key := l.key
 	path := l.path
+	shared := l.shared
 	l.file = nil
 	l.mu.Unlock()
 	if f == nil {
 		return nil
 	}
+	if !shared {
+		_ = f.Truncate(0)
+	}
 	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN) //nolint:gosec // G115: file descriptor fits in int
 	err := f.Close()
 	heldLocksMu.Lock()
-	delete(heldLocks, key)
+	cur := heldLocks[key]
+	if shared {
+		if cur.sharedCount > 0 {
+			cur.sharedCount--
+		}
+	} else {
+		cur.exclusivePID = 0
+	}
+	if cur.exclusivePID == 0 && cur.sharedCount == 0 {
+		delete(heldLocks, key)
+	} else {
+		heldLocks[key] = cur
+	}
 	heldLocksMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("close lock %s: %w", path, err)
@@ -146,7 +212,7 @@ func (l *InstanceLock) Close() error {
 }
 
 // InspectLock reports whether path is currently locked by an active holder and
-// the PID recorded in the lock file (0 when missing, empty, or unreadable).
+// the PID recorded in the lock file (0 when missing, empty, shared, or unreadable).
 // A missing lock file reports (0, false, nil).
 func InspectLock(path string) (pid int, held bool, err error) {
 	if strings.TrimSpace(path) == "" {
@@ -154,9 +220,15 @@ func InspectLock(path string) (pid int, held bool, err error) {
 	}
 	key := canonicalLockKey(path)
 	heldLocksMu.Lock()
-	if holderPID, ok := heldLocks[key]; ok {
-		heldLocksMu.Unlock()
-		return holderPID, true, nil
+	if st, ok := heldLocks[key]; ok {
+		if st.exclusivePID > 0 {
+			heldLocksMu.Unlock()
+			return st.exclusivePID, true, nil
+		}
+		if st.sharedCount > 0 {
+			heldLocksMu.Unlock()
+			return 0, true, nil
+		}
 	}
 	heldLocksMu.Unlock()
 
@@ -169,7 +241,7 @@ func InspectLock(path string) (pid int, held bool, err error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	got, err := tryFlock(f)
+	got, err := tryFlock(f, unix.LOCK_EX)
 	if err != nil {
 		return 0, false, err
 	}
@@ -180,9 +252,9 @@ func InspectLock(path string) (pid int, held bool, err error) {
 	return readLockPIDFromFile(f), true, nil
 }
 
-func tryFlock(f *os.File) (bool, error) {
+func tryFlock(f *os.File, how int) (bool, error) {
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) //nolint:gosec // G115: file descriptor fits in int
+		err := unix.Flock(int(f.Fd()), how|unix.LOCK_NB) //nolint:gosec // G115: file descriptor fits in int
 		switch {
 		case err == nil:
 			return true, nil
