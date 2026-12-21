@@ -37,19 +37,22 @@ type fakeQueue struct {
 	downCalls    int
 	evidence     github.FailureEvidence
 	// evidenceBySHA, when set, answers FailureEvidence by merge-group commit.
-	evidenceBySHA map[string]github.FailureEvidence
-	comments      []string
-	commentCalls  int
-	commentRef    string
-	edited        map[int64]string
-	dequeueCalls  int
-	dequeued      []string
-	landed        github.StackPR
-	landedOK      bool
-	mergedAsync   []string
-	loads         int
-	snapshots     []github.QueuePullRequest
-	loadErrs      []error
+	evidenceBySHA   map[string]github.FailureEvidence
+	comments        []string
+	commentCalls    int
+	commentRef      string
+	edited          map[int64]string
+	dequeueCalls    int
+	dequeued        []string
+	landed          github.StackPR
+	landedOK        bool
+	mergedAsync     []string
+	loads           int
+	snapshots       []github.QueuePullRequest
+	loadErrs        []error
+	branchChecks    map[string][]string
+	branchChecksErr error
+	branchRuleCalls int
 }
 
 func (f *fakeQueue) LoadPullRequest(ref string) (github.QueuePullRequest, error) {
@@ -170,6 +173,22 @@ func (f *fakeQueue) LandedFirst(_, _, _ string, _ int) (github.StackPR, bool, er
 func (f *fakeQueue) MergeAsync(owner, repo string, number int, sha string) error {
 	f.mergedAsync = append(f.mergedAsync, fmt.Sprintf("%s/%s#%d@%s", owner, repo, number, sha))
 	return nil
+}
+
+func (f *fakeQueue) BranchRequiredChecks(_, _, branch string) ([]string, error) {
+	f.branchRuleCalls++
+	if f.branchChecksErr != nil {
+		return nil, f.branchChecksErr
+	}
+	if f.branchChecks != nil {
+		if checks, ok := f.branchChecks[branch]; ok {
+			return checks, nil
+		}
+		if checks, ok := f.branchChecks["*"]; ok {
+			return checks, nil
+		}
+	}
+	return nil, errors.New("branch rules unavailable")
 }
 
 func readyPR() github.QueuePullRequest {
@@ -4946,6 +4965,485 @@ func TestFlakeHintsMatchFailingOutputOnce(t *testing.T) {
 	}
 	if got, wantText := hints[0].text(), `Flake hint: pattern "connection reset" matched "connection reset" (not a verdict)`; got != wantText {
 		t.Fatalf("text() = %q, want %q", got, wantText)
+	}
+}
+
+type fakeQueueGHExec struct {
+	calls []string
+	route map[string]string
+	fail  map[string]error
+}
+
+func (e *fakeQueueGHExec) Execute(cmd string, args ...string) (string, error) {
+	joined := cmd + " " + strings.Join(args, " ")
+	e.calls = append(e.calls, joined)
+	bestFail := ""
+	for key := range e.fail {
+		if strings.Contains(joined, key) && len(key) > len(bestFail) {
+			bestFail = key
+		}
+	}
+	if bestFail != "" {
+		return "", e.fail[bestFail]
+	}
+	bestRoute := ""
+	for key := range e.route {
+		if strings.Contains(joined, key) && len(key) > len(bestRoute) {
+			bestRoute = key
+		}
+	}
+	if bestRoute != "" {
+		return e.route[bestRoute], nil
+	}
+	return "", errors.New("unexpected call: " + joined)
+}
+
+func (e *fakeQueueGHExec) ExecuteWithStdin(_ string, cmd string, args ...string) (string, error) {
+	return e.Execute(cmd, args...)
+}
+
+func queueGraphQLPRResponse(baseBranch string, checks ...string) string {
+	nodes := make([]string, 0, len(checks))
+	for _, name := range checks {
+		nodes = append(nodes, fmt.Sprintf(`{"name": %q, "conclusion": "SUCCESS", "status": "COMPLETED"}`, name))
+	}
+	return fmt.Sprintf(`{
+		"data": {"repository": {
+			"defaultBranchRef": {"name": %q},
+			"pullRequest": {
+				"id": "PR_NODE",
+				"isDraft": false,
+				"reviewDecision": "APPROVED",
+				"mergeable": "MERGEABLE",
+				"state": "OPEN",
+				"merged": false,
+				"isInMergeQueue": false,
+				"headRefOid": "abc123",
+				"baseRefName": %q,
+				"headRefName": "feature",
+				"url": "https://github.com/acme/widgets/pull/12",
+				"labels": {"nodes": []},
+				"reviewThreads": {"nodes": []},
+				"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [%s]}}}}]},
+				"comments": {"nodes": []},
+				"timelineItems": {"nodes": []},
+				"forcePushes": {"nodes": []}
+			}
+		}}
+	}`, baseBranch, baseBranch, strings.Join(nodes, ","))
+}
+
+func newFakePreflightExec(baseBranch string, prChecks []string, rulesetResp string, rulesetErr error, protResp string, protErr error) *fakeQueueGHExec {
+	exec := &fakeQueueGHExec{
+		route: map[string]string{
+			"REMOVED_FROM_MERGE_QUEUE_EVENT":     queueGraphQLPRResponse(baseBranch, prChecks...),
+			"repos/acme/widgets/stacks":          `[]`,
+			"repos/acme/widgets/pulls?base=":     `[]`,
+			"repos/acme/widgets/pulls?head=":     `[]`,
+			"repos/acme/widgets/pulls?per_page=": `[]`,
+		},
+		fail: map[string]error{},
+	}
+	rulesetKey := fmt.Sprintf("repos/acme/widgets/rules/branches/%s?per_page=100", baseBranch)
+	protKey := fmt.Sprintf("repos/acme/widgets/branches/%s/protection/required_status_checks", baseBranch)
+	if rulesetErr != nil {
+		exec.fail[rulesetKey] = rulesetErr
+	} else {
+		exec.route[rulesetKey] = rulesetResp
+	}
+	if protErr != nil {
+		exec.fail[protKey] = protErr
+	} else {
+		exec.route[protKey] = protResp
+	}
+	return exec
+}
+
+func TestQueuePreflightRefusesMissingCheckFromLiveRuleset(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	exec := newFakePreflightExec(
+		"main",
+		[]string{"ci"},
+		`[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"},{"context":"new-live-check"}]}}]`,
+		nil,
+		"",
+		errors.New("gh: Branch not protected (HTTP 404)"),
+	)
+	client := github.NewClientWithExecutor(exec)
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, "acme/widgets#12", false)
+	})
+	if runErr == nil {
+		t.Fatalf("queuePullRequest() error = nil, want refusal\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	if strings.Contains(stdout, "Would enqueue") {
+		t.Errorf("PR missing live-required check was reported ready to enqueue:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, `required check "new-live-check" is missing`) {
+		t.Errorf("stdout missing live check refusal:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "missing from config: new-live-check") {
+		t.Errorf("stderr missing drift warning:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightAllowsPRWithLiveRulesetAndEmptyConfig(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	exec := newFakePreflightExec(
+		"main",
+		[]string{"ci", "lint"},
+		`[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"},{"context":"lint"}]}}]`,
+		nil,
+		"",
+		errors.New("gh: Branch not protected (HTTP 404)"),
+	)
+	client := github.NewClientWithExecutor(exec)
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = nil
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, "acme/widgets#12", false)
+	})
+	if runErr != nil {
+		t.Fatalf("queuePullRequest() error = %v\nstdout:\n%s\nstderr:\n%s", runErr, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Would enqueue acme/widgets#12.") {
+		t.Errorf("stdout missing dry-run enqueue:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "required_checks: ci, lint") {
+		t.Errorf("stdout missing effective required_checks:\n%s", stdout)
+	}
+	if strings.Contains(stderr, "Warning:") {
+		t.Errorf("unexpected warning when config required_checks is empty:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightReadsClassicBranchProtection(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	exec := newFakePreflightExec(
+		"main",
+		[]string{"ci"},
+		`[]`,
+		nil,
+		`{"contexts":["ci","classic-check"]}`,
+		nil,
+	)
+	client := github.NewClientWithExecutor(exec)
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = nil
+
+	var runErr error
+	stdout, _ := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, "acme/widgets#12", false)
+	})
+	if runErr == nil {
+		t.Fatalf("queuePullRequest() error = nil, want refusal\nstdout:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, `required check "classic-check" is missing`) {
+		t.Errorf("stdout missing classic branch protection refusal:\n%s", stdout)
+	}
+}
+
+func TestQueuePreflightCachesLiveBranchRule(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	exec := newFakePreflightExec(
+		"main",
+		[]string{"ci"},
+		`[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"}]}}]`,
+		nil,
+		"",
+		errors.New("HTTP 404"),
+	)
+	client := github.NewClientWithExecutor(exec)
+	client.SetClock(func() time.Time { return now })
+	client.SetBranchRulesCacheTTL(5 * time.Minute)
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	countRuleCalls := func() int {
+		n := 0
+		for _, call := range exec.calls {
+			if strings.Contains(call, "rules/branches/") {
+				n++
+			}
+		}
+		return n
+	}
+
+	_, _ = captureOutputs(t, func() {
+		if err := queuePullRequest(client, cfg, "acme/widgets#12", false); err != nil {
+			t.Fatalf("first queuePullRequest() error = %v", err)
+		}
+	})
+	if got := countRuleCalls(); got != 1 {
+		t.Fatalf("rule calls after first run = %d, want 1", got)
+	}
+
+	now = now.Add(2 * time.Minute)
+	_, _ = captureOutputs(t, func() {
+		if err := queuePullRequest(client, cfg, "acme/widgets#12", false); err != nil {
+			t.Fatalf("second queuePullRequest() error = %v", err)
+		}
+	})
+	if got := countRuleCalls(); got != 1 {
+		t.Fatalf("rule calls within TTL = %d, want 1 (cached)", got)
+	}
+
+	now = now.Add(4 * time.Minute)
+	_, _ = captureOutputs(t, func() {
+		if err := queuePullRequest(client, cfg, "acme/widgets#12", false); err != nil {
+			t.Fatalf("third queuePullRequest() error = %v", err)
+		}
+	})
+	if got := countRuleCalls(); got != 2 {
+		t.Fatalf("rule calls after TTL expiry = %d, want 2", got)
+	}
+}
+
+func TestQueuePreflightFallsBackToConfigWhenLiveRuleUnreadable(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	exec := newFakePreflightExec(
+		"main",
+		[]string{"ci"},
+		"",
+		errors.New("HTTP 403"),
+		"",
+		errors.New("HTTP 403"),
+	)
+	client := github.NewClientWithExecutor(exec)
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, "acme/widgets#12", false)
+	})
+	if runErr != nil {
+		t.Fatalf("queuePullRequest() error = %v\nstdout:\n%s\nstderr:\n%s", runErr, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Would enqueue acme/widgets#12.") {
+		t.Errorf("stdout missing fallback dry-run enqueue:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "falling back to configured required_checks") {
+		t.Errorf("stderr missing fallback warning:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightWarnsOnConfigLiveRuleDrift(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	pr := readyPR()
+	pr.BaseRefName = "main"
+	pr.DefaultBranch = "main"
+	pr.Checks = []github.QueueCheck{
+		{Name: "ci", Green: true, Conclusion: "SUCCESS"},
+		{Name: "live-only", Green: true, Conclusion: "SUCCESS"},
+		{Name: "config-only", Green: true, Conclusion: "SUCCESS"},
+	}
+	client := &fakeQueue{
+		pr:           pr,
+		branchChecks: map[string][]string{"main": {"ci", "live-only"}},
+	}
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci", "config-only"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, pr.Ref.Raw, false)
+	})
+	if runErr != nil {
+		t.Fatalf("queuePullRequest() error = %v\nstdout:\n%s\nstderr:\n%s", runErr, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "missing from config: live-only") {
+		t.Errorf("stderr missing missing-check name:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, "extra in config: config-only") {
+		t.Errorf("stderr missing extra-check name:\n%s", stderr)
+	}
+	if !strings.Contains(stdout, "required_checks: ci, live-only, config-only") {
+		t.Errorf("stdout missing union required_checks:\n%s", stdout)
+	}
+}
+
+func TestQueuePreflightJSONKeepsStdoutCleanWithDriftWarning(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	jsonOutput = true
+	t.Cleanup(func() { jsonOutput = false })
+
+	pr := readyPR()
+	pr.BaseRefName = "main"
+	pr.DefaultBranch = "main"
+	pr.Checks = []github.QueueCheck{{Name: "ci", Green: true, Conclusion: "SUCCESS"}}
+	client := &fakeQueue{
+		pr:           pr,
+		branchChecks: map[string][]string{"main": {"ci", "live-check"}},
+	}
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, pr.Ref.Raw, false)
+	})
+	if runErr == nil {
+		t.Fatalf("queuePullRequest() error = nil, want refusal\nstdout:\n%s", stdout)
+	}
+	var got queueJSONResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout is not valid JSON: %v\n%s", err, stdout)
+	}
+	if got.Result != "refused" {
+		t.Errorf("result = %q, want refused", got.Result)
+	}
+	if !slices.Equal(got.RequiredChecks, []string{"ci", "live-check"}) {
+		t.Errorf("requiredChecks = %v, want [ci live-check]", got.RequiredChecks)
+	}
+	if !strings.Contains(stderr, "missing from config: live-check") {
+		t.Errorf("stderr missing drift warning:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightNoDriftWarningWhenConfigMatchesLiveRule(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	pr := readyPR()
+	pr.BaseRefName = "main"
+	pr.DefaultBranch = "main"
+	pr.Checks = []github.QueueCheck{
+		{Name: "ci", Green: true, Conclusion: "SUCCESS"},
+		{Name: "lint", Green: true, Conclusion: "SUCCESS"},
+	}
+	client := &fakeQueue{
+		pr:           pr,
+		branchChecks: map[string][]string{"main": {"ci", "lint"}},
+	}
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"lint", "ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, pr.Ref.Raw, false)
+	})
+	if runErr != nil {
+		t.Fatalf("queuePullRequest() error = %v\nstdout:\n%s\nstderr:\n%s", runErr, stdout, stderr)
+	}
+	if strings.Contains(stderr, "Warning:") {
+		t.Errorf("unexpected warning when config matches live rule in different order:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightReadsRuleForPRBaseBranchNotDefaultBranch(t *testing.T) {
+	withMergeFlags(t, true, false, false)
+	pr := readyPR()
+	pr.BaseRefName = "release/v1"
+	pr.DefaultBranch = "main"
+	pr.Checks = []github.QueueCheck{{Name: "ci", Green: true, Conclusion: "SUCCESS"}}
+	client := &fakeQueue{
+		pr:     pr,
+		native: true,
+		branchChecks: map[string][]string{
+			"main":       {"ci"},
+			"release/v1": {"ci", "release-check"},
+		},
+	}
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, pr.Ref.Raw, false)
+	})
+	if runErr == nil {
+		t.Fatalf("queuePullRequest() error = nil, want refusal for missing release-check\nstdout:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, `required check "release-check" is missing`) {
+		t.Errorf("stdout missing release/v1 check refusal:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "(release/v1)") {
+		t.Errorf("stderr missing base branch name:\n%s", stderr)
+	}
+}
+
+func TestQueuePreflightWhenGreenWaitsForLiveRequiredCheck(t *testing.T) {
+	withMergeFlags(t, false, false, false)
+	prevWhenGreen := whenGreen
+	whenGreen = true
+	t.Cleanup(func() { whenGreen = prevWhenGreen })
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	prevNow, prevSleep := whenGreenNow, whenGreenSleep
+	whenGreenNow = func() time.Time { return now }
+	whenGreenSleep = func(d time.Duration) { now = now.Add(d) }
+	t.Cleanup(func() {
+		whenGreenNow = prevNow
+		whenGreenSleep = prevSleep
+	})
+
+	pendingPR := readyPR()
+	pendingPR.BaseRefName = "main"
+	pendingPR.DefaultBranch = "main"
+	pendingPR.Mergeable = "MERGEABLE"
+	pendingPR.Checks = []github.QueueCheck{
+		{Name: "ci", Green: true, Conclusion: "SUCCESS"},
+		{Name: "live-lint", Green: false, Conclusion: "IN_PROGRESS"},
+	}
+	greenPR := pendingPR
+	greenPR.Checks = []github.QueueCheck{
+		{Name: "ci", Green: true, Conclusion: "SUCCESS"},
+		{Name: "live-lint", Green: true, Conclusion: "SUCCESS"},
+	}
+
+	client := &fakeQueue{
+		snapshots:    []github.QueuePullRequest{pendingPR, greenPR},
+		branchChecks: map[string][]string{"main": {"ci", "live-lint"}},
+	}
+	cfg := queueConfig()
+	cfg.Settings.RequiredChecks = []string{"ci"}
+
+	var runErr error
+	stdout, stderr := captureOutputs(t, func() {
+		runErr = queuePullRequest(client, cfg, pendingPR.Ref.Raw, false)
+	})
+	if runErr != nil {
+		t.Fatalf("queuePullRequest() error = %v\nstdout:\n%s\nstderr:\n%s", runErr, stdout, stderr)
+	}
+	if len(client.enqueued) != 1 || client.enqueued[0] != "PR_NODE" {
+		t.Errorf("enqueued = %v, want [PR_NODE]", client.enqueued)
+	}
+	if !strings.Contains(stdout, `required check "live-lint" is green`) {
+		t.Errorf("stdout missing live-lint green line:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "missing from config: live-lint") {
+		t.Errorf("stderr missing drift warning:\n%s", stderr)
+	}
+}
+
+func TestDefaultBranchRulesCacheDir(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	got, err := defaultBranchRulesCacheDir()
+	if err != nil {
+		t.Fatalf("defaultBranchRulesCacheDir() error = %v", err)
+	}
+	want := filepath.Join(xdg, "gh-merge", "branch-rules")
+	if got != want {
+		t.Errorf("defaultBranchRulesCacheDir() = %q, want %q", got, want)
+	}
+
+	home := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", home)
+	got, err = defaultBranchRulesCacheDir()
+	if err != nil {
+		t.Fatalf("defaultBranchRulesCacheDir() fallback error = %v", err)
+	}
+	want = filepath.Join(home, ".cache", "gh-merge", "branch-rules")
+	if got != want {
+		t.Errorf("defaultBranchRulesCacheDir() fallback = %q, want %q", got, want)
 	}
 }
 

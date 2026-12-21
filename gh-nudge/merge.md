@@ -118,8 +118,15 @@ the timeline for up to 30s until the removal appears, then prints
 `Dequeued`. If the removal does not appear, it also warns that `queue`
 checks may be stale, and still exits 0.
 Queue does not classify the failure or write the RCA
-comment. `required_checks`, `flake_signatures`, `rca_marker`, and
-`max_requeues` come from config. Empty `required_checks` makes `queue` refuse
+comment. Preflight reads required status checks from the live rule for the
+pull request's base branch (repository rulesets and/or classic branch
+protection) and caches the result briefly (5 minutes, in memory and under
+`$XDG_CACHE_HOME/gh-merge/branch-rules/`). `required_checks` in config stays
+as optional extra checks or as a fallback when the live rule cannot be read.
+When configured `required_checks` and the live rule differ, preflight prints
+a warning to stderr naming the missing and extra checks. `flake_signatures`,
+`rca_marker`, and `max_requeues` come from config. Empty effective
+`required_checks` (from both the live rule and config) makes `queue` refuse
 unless `--allow-no-required-checks` is set. That flag does not skip a draft,
 approval, a block label, unresolved threads, or the RCA gate. `queue` also
 refuses when `owner/name` is not `github.owner` plus a name in `github.repos`.

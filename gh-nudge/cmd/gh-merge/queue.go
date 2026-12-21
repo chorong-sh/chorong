@@ -33,6 +33,7 @@ type queueAPI interface {
 	FailureEvidence(owner, repo, sha string) (github.FailureEvidence, error)
 	LandedFirst(owner, repo, sha string, self int) (github.StackPR, bool, error)
 	MergeAsync(owner, repo string, number int, sha string) error
+	BranchRequiredChecks(owner, repo, branch string) ([]string, error)
 }
 
 type watchAPI interface {
@@ -177,19 +178,23 @@ func queuePullRequest(client queueAPI, cfg *config.Config, ref string, includeDo
 // queueLoaded runs queue on a pull request that is already loaded. It prints
 // the removal evidence only when evidence is true.
 func queueLoaded(client queueAPI, cfg *config.Config, pr github.QueuePullRequest, includeDownstack, evidence bool) error {
-	cfg, above, baseProblem, err := prepareQueue(client, cfg, pr, evidence)
+	baseCfg := cfg.ForRepository(pr.Ref.Owner, pr.Ref.Repo)
+	effectiveCfg, above, baseProblem, err := prepareQueue(client, baseCfg, pr, evidence)
 	if err != nil {
 		return err
 	}
-	problems := queueProblems(pr, cfg, baseProblem)
-	if whenGreen && pendingOnly(pr.Checks, cfg.Settings.RequiredChecks, problems) {
-		return waitForPendingChecks(client, pr, cfg, above, problems, includeDownstack)
+	problems := queueProblems(pr, effectiveCfg, baseProblem)
+	if whenGreen && pendingOnly(pr.Checks, effectiveCfg.Settings.RequiredChecks, problems) {
+		return waitForPendingChecks(client, pr, baseCfg, effectiveCfg, above, problems, includeDownstack)
 	}
-	return finishQueue(client, pr, cfg, above, problems, includeDownstack)
+	return finishQueue(client, pr, baseCfg, effectiveCfg, above, problems, includeDownstack)
 }
 
-func prepareQueue(client queueAPI, cfg *config.Config, pr github.QueuePullRequest, evidence bool) (*config.Config, []int, string, error) {
-	cfg = cfg.ForRepository(pr.Ref.Owner, pr.Ref.Repo)
+func prepareQueue(client queueAPI, baseCfg *config.Config, pr github.QueuePullRequest, evidence bool) (*config.Config, []int, string, error) {
+	cfg, warnings := resolveLiveRequiredChecks(client, baseCfg, pr)
+	for _, warn := range warnings {
+		fmt.Fprintln(os.Stderr, warn)
+	}
 	above, baseProblem, err := reportStackedAbove(client, pr)
 	if err != nil {
 		return nil, nil, "", err
@@ -203,6 +208,114 @@ func prepareQueue(client queueAPI, cfg *config.Config, pr github.QueuePullReques
 		}
 	}
 	return cfg, above, baseProblem, nil
+}
+
+// resolveLiveRequiredChecks reads the required status checks from the live
+// branch rule for pr's base branch (falling back to defaultBranch when base is
+// empty). Configured required_checks stay as optional extras when the live rule
+// is readable, or as a fallback when it cannot be read.
+func resolveLiveRequiredChecks(client queueAPI, baseCfg *config.Config, pr github.QueuePullRequest) (*config.Config, []string) {
+	branch := pr.BaseRefName
+	if branch == "" {
+		branch = pr.DefaultBranch
+	}
+	if branch == "" || pr.Ref.Owner == "" || pr.Ref.Repo == "" {
+		return baseCfg, nil
+	}
+	liveChecks, err := client.BranchRequiredChecks(pr.Ref.Owner, pr.Ref.Repo, branch)
+	if err != nil {
+		warn := fmt.Sprintf("Warning: could not read live branch rule for %s/%s (%s); falling back to configured required_checks: %v",
+			pr.Ref.Owner, pr.Ref.Repo, branch, err)
+		return baseCfg, []string{warn}
+	}
+	configChecks := baseCfg.Settings.RequiredChecks
+	effective := mergeUniqueChecks(liveChecks, configChecks)
+
+	next := *baseCfg
+	next.Settings.RequiredChecks = effective
+
+	var warnings []string
+	if warn := requiredChecksDriftWarning(pr.Ref.Owner, pr.Ref.Repo, branch, configChecks, liveChecks); warn != "" {
+		warnings = append(warnings, warn)
+	}
+	return &next, warnings
+}
+
+func requiredChecksDriftWarning(owner, repo, branch string, configChecks, liveChecks []string) string {
+	if len(configChecks) == 0 {
+		return ""
+	}
+	missing, extra := diffRequiredChecks(configChecks, liveChecks)
+	if len(missing) == 0 && len(extra) == 0 {
+		return ""
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "missing from config: "+strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		parts = append(parts, "extra in config: "+strings.Join(extra, ", "))
+	}
+	return fmt.Sprintf("Warning: required_checks for %s/%s (%s) differs from live branch rule (%s)",
+		owner, repo, branch, strings.Join(parts, "; "))
+}
+
+func diffRequiredChecks(configChecks, liveChecks []string) (missing, extra []string) {
+	configSet := make(map[string]struct{}, len(configChecks))
+	for _, name := range configChecks {
+		if name != "" {
+			configSet[name] = struct{}{}
+		}
+	}
+	liveSet := make(map[string]struct{}, len(liveChecks))
+	for _, name := range liveChecks {
+		if name != "" {
+			liveSet[name] = struct{}{}
+		}
+	}
+	seenMissing := make(map[string]struct{})
+	for _, name := range liveChecks {
+		if name == "" {
+			continue
+		}
+		if _, ok := configSet[name]; !ok {
+			if _, dup := seenMissing[name]; !dup {
+				seenMissing[name] = struct{}{}
+				missing = append(missing, name)
+			}
+		}
+	}
+	seenExtra := make(map[string]struct{})
+	for _, name := range configChecks {
+		if name == "" {
+			continue
+		}
+		if _, ok := liveSet[name]; !ok {
+			if _, dup := seenExtra[name]; !dup {
+				seenExtra[name] = struct{}{}
+				extra = append(extra, name)
+			}
+		}
+	}
+	return missing, extra
+}
+
+func mergeUniqueChecks(groups ...[]string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for _, group := range groups {
+		for _, item := range group {
+			if item == "" {
+				continue
+			}
+			if _, ok := seen[item]; ok {
+				continue
+			}
+			seen[item] = struct{}{}
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // queuePreflight runs every gate that queue and queue -dry-run share, on the
@@ -267,13 +380,13 @@ func queueMergeable(client queueAPI, pr github.QueuePullRequest, wait bool) (str
 	return resolveMergeable(pr.Mergeable, pr.Ref.Raw, refresh, queueMergeablePoll())
 }
 
-func finishQueue(client queueAPI, pr github.QueuePullRequest, cfg *config.Config, above []int, problems []string, includeDownstack bool) error {
+func finishQueue(client queueAPI, pr github.QueuePullRequest, baseCfg, cfg *config.Config, above []int, problems []string, includeDownstack bool) error {
 	pending, requeue, err := queuePreflight(client, pr, cfg, above, problems)
 	if err != nil {
 		return err
 	}
 	if pending {
-		return waitUntilGreen(client, pr, cfg, above, []string{"mergeable state is UNKNOWN"}, includeDownstack, requeue)
+		return waitUntilGreen(client, pr, baseCfg, cfg, above, []string{"mergeable state is UNKNOWN"}, includeDownstack, requeue)
 	}
 	lines := readyLines(pr, cfg.Settings)
 	if dryRun {
@@ -290,22 +403,22 @@ func finishQueue(client queueAPI, pr github.QueuePullRequest, cfg *config.Config
 	return writeQueueResultWith(pr, cfg, lines, above, "enqueued", text, requeue)
 }
 
-func waitForPendingChecks(client queueAPI, pr github.QueuePullRequest, cfg *config.Config, above []int, problems []string, includeDownstack bool) error {
+func waitForPendingChecks(client queueAPI, pr github.QueuePullRequest, baseCfg, cfg *config.Config, above []int, problems []string, includeDownstack bool) error {
 	// problems are only pending required checks here; the wait handles them.
 	_, requeue, err := queuePreflight(client, pr, cfg, above, nil)
 	if err != nil {
 		return err
 	}
-	return waitUntilGreen(client, pr, cfg, above, problems, includeDownstack, requeue)
+	return waitUntilGreen(client, pr, baseCfg, cfg, above, problems, includeDownstack, requeue)
 }
 
 // waitUntilGreen polls until the pending problems clear, or reports that a
 // dry run would wait.
-func waitUntilGreen(client queueAPI, pr github.QueuePullRequest, cfg *config.Config, above []int, problems []string, includeDownstack bool, requeue *requeueDecision) error {
+func waitUntilGreen(client queueAPI, pr github.QueuePullRequest, baseCfg, cfg *config.Config, above []int, problems []string, includeDownstack bool, requeue *requeueDecision) error {
 	if dryRun {
 		return writeQueueResultWith(pr, cfg, problems, above, "would-wait", fmt.Sprintf("Would wait for %s.\n", pr.Ref.Raw), requeue)
 	}
-	return pollUntilGreen(client, pr, cfg, above, includeDownstack)
+	return pollUntilGreen(client, pr, baseCfg, cfg, above, includeDownstack)
 }
 
 const (
@@ -314,7 +427,7 @@ const (
 	waitAbort
 )
 
-func pollUntilGreen(client queueAPI, pr github.QueuePullRequest, cfg *config.Config, above []int, includeDownstack bool) error {
+func pollUntilGreen(client queueAPI, pr github.QueuePullRequest, baseCfg, cfg *config.Config, above []int, includeDownstack bool) error {
 	head := pr.HeadSHA
 	deadline := whenGreenNow().Add(queueWaitTimeout())
 	delay := whenGreenInitialDelay
@@ -331,7 +444,8 @@ func pollUntilGreen(client queueAPI, pr github.QueuePullRequest, cfg *config.Con
 			}
 			return fmt.Errorf("load pull request %s: %w", pr.Ref.Raw, err)
 		}
-		action, reason, freshAbove, err := classifyReload(client, cfg, next, head)
+		reloadedCfg, _ := resolveLiveRequiredChecks(client, baseCfg, next)
+		action, reason, freshAbove, err := classifyReload(client, reloadedCfg, next, head)
 		if err != nil {
 			return err
 		}
@@ -340,10 +454,11 @@ func pollUntilGreen(client queueAPI, pr github.QueuePullRequest, cfg *config.Con
 		}
 		switch action {
 		case waitEnqueue:
-			return finishQueue(client, next, cfg, above, nil, includeDownstack)
+			return finishQueue(client, next, baseCfg, reloadedCfg, above, nil, includeDownstack)
 		case waitAbort:
-			return abortQueue(next, cfg, above, reason)
+			return abortQueue(next, reloadedCfg, above, reason)
 		}
+		cfg = reloadedCfg
 		pr = next
 	}
 }

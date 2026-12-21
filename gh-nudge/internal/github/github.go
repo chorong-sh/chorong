@@ -77,10 +77,15 @@ type Client struct {
 	sleep func(time.Duration)
 	warn  func(msg string, args ...any)
 
-	// mu guards the per-run detail caches, keyed by pull request URL.
-	mu     sync.Mutex
-	checks map[string][]models.StatusCheck
-	files  map[string][]models.File
+	// mu guards the per-run detail caches, keyed by pull request URL, and
+	// the branch-rule required-checks cache.
+	mu                  sync.Mutex
+	checks              map[string][]models.StatusCheck
+	files               map[string][]models.File
+	branchRules         map[string]branchRuleCacheEntry
+	branchRulesCacheDir string
+	branchRulesTTL      time.Duration
+	now                 func() time.Time
 
 	graphqlCalls atomic.Int64
 }

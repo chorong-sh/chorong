@@ -709,6 +709,17 @@ func configFileExists(path string) bool {
 	return err == nil
 }
 
+func defaultBranchRulesCacheDir() (string, error) {
+	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
+		return filepath.Join(xdg, "gh-merge", "branch-rules"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get user home directory: %w", err)
+	}
+	return filepath.Join(home, ".cache", "gh-merge", "branch-rules"), nil
+}
+
 // exitOnUsage prints usage and exits 1 when err is the usage error.
 func exitOnUsage(err, usageErr error, usage string) {
 	if errors.Is(err, usageErr) {
@@ -767,6 +778,9 @@ func runMain() int {
 	ctx := context.Background()
 	exec := github.GHExecutor(executor.NewBasicExecutor())
 	githubClient := github.NewClient(ctx, exec)
+	if cacheDir, err := defaultBranchRulesCacheDir(); err == nil {
+		githubClient.SetBranchRulesCacheDir(cacheDir)
+	}
 
 	if err := dispatchCommand(ctx, command, args, listOpts, githubClient, cfg); err != nil {
 		slog.Error("Command failed", "command", command, "error", err)
