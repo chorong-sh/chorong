@@ -49,15 +49,15 @@ func (s *Starter) launch(ctx context.Context, a launchArgs) (Outcome, error) {
 		Machine:   s.Hostname,
 		State:     store.Claimed,
 	}
-	worktreeDir, err := s.prepareWorktree(ctx, id)
+	worktreeDir, worktreeBranch, err := s.prepareWorktree(ctx, id)
 	if err != nil {
 		ferr := s.failExistingOrMark(ctx, row, a.existing, 3, err)
 		return claimKeptOutcome(id, ferr), ferr
 	}
 	if worktreeDir != "" {
 		if err := s.Store.UpdateClaimWorktree(ctx, row.Source, row.ID, row.ClaimedAt, worktreeDir); err != nil {
-			if cerr := s.cleanupWorktree(ctx, worktreeDir); cerr != nil {
-				slog.Warn("cleanup worktree after claim update failure", "dir", worktreeDir, "err", cerr)
+			if cerr := s.cleanupWorktree(ctx, worktreeDir, worktreeBranch); cerr != nil {
+				slog.Warn("cleanup worktree after claim update failure", "dir", worktreeDir, "branch", worktreeBranch, "err", cerr)
 			}
 			ferr := s.failExistingOrMark(ctx, row, a.existing, 3, err)
 			return claimKeptOutcome(id, ferr), ferr
@@ -71,10 +71,10 @@ func (s *Starter) launch(ctx context.Context, a launchArgs) (Outcome, error) {
 	if spawner == config.SpawnerSubagent {
 		return s.launchSubagent(ctx, row, a, cwd, worktreeDir)
 	}
-	return s.launchHerdr(ctx, row, a, spawner, cwd, worktreeDir)
+	return s.launchHerdr(ctx, row, a, spawner, cwd, worktreeDir, worktreeBranch)
 }
 
-func (s *Starter) launchHerdr(ctx context.Context, row store.Claim, a launchArgs, spawner, cwd, worktreeDir string) (Outcome, error) {
+func (s *Starter) launchHerdr(ctx context.Context, row store.Claim, a launchArgs, spawner, cwd, worktreeDir, worktreeBranch string) (Outcome, error) {
 	opened, step, err := s.place(ctx, a.ws, a.tab, cwd)
 	if err != nil {
 		ferr := s.failExistingOrMark(ctx, row, a.existing, step, err)
@@ -82,8 +82,8 @@ func (s *Starter) launchHerdr(ctx context.Context, row store.Claim, a launchArgs
 	}
 	pane := opened.pane.ID
 	if err := s.startAgent(ctx, a.agent, pane, a.agentArgs); err != nil {
-		if cerr := s.cleanupWorktree(ctx, worktreeDir); cerr != nil {
-			slog.Warn("cleanup worktree after failed agent start", "dir", worktreeDir, "err", cerr)
+		if cerr := s.cleanupWorktree(ctx, worktreeDir, worktreeBranch); cerr != nil {
+			slog.Warn("cleanup worktree after failed agent start", "dir", worktreeDir, "branch", worktreeBranch, "err", cerr)
 		}
 		return s.abandon(ctx, row, a.existing, opened, 5, err, a.changedTracker)
 	}

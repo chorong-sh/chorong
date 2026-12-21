@@ -48,14 +48,20 @@ func TestTickMaxWorkersStartsMultiple(t *testing.T) {
 func TestSettleRemovesWorktree(t *testing.T) {
 	env := newTickEnv(t, []source.Item{readyItem("PRJ-123", "Ship it")}, true, true)
 	env.eng.Config.Sources[0].Worker.Worktree = true
-	wantDir, _ := start.WorktreeSpec(env.eng.Config.Sources[0].Cwd, "PRJ-123")
-	var statusDir, removed string
+	repoDir := env.eng.Config.Sources[0].Cwd
+	wantDir, wantBranch := start.WorktreeSpec(repoDir, "PRJ-123")
+	var statusDir string
+	var events []string
 	env.eng.Git = func(_ context.Context, dir string) (string, error) {
 		statusDir = dir
 		return "", nil
 	}
-	env.eng.WorktreeRemove = func(_ context.Context, _ string, worktreeDir string) error {
-		removed = worktreeDir
+	env.eng.WorktreeRemove = func(_ context.Context, cwd, worktreeDir string) error {
+		events = append(events, "remove:"+cwd+":"+worktreeDir)
+		return nil
+	}
+	env.eng.BranchDelete = func(_ context.Context, cwd, branch string) error {
+		events = append(events, "branch:"+cwd+":"+branch)
 		return nil
 	}
 	env.herd.tabs = []herdr.Tab{{
@@ -83,8 +89,9 @@ func TestSettleRemovesWorktree(t *testing.T) {
 	if statusDir != wantDir {
 		t.Fatalf("Git status dir = %q, want %q", statusDir, wantDir)
 	}
-	if removed != wantDir {
-		t.Fatalf("WorktreeRemove = %q, want %q", removed, wantDir)
+	wantEvents := []string{"remove:" + repoDir + ":" + wantDir, "branch:" + repoDir + ":" + wantBranch}
+	if strings.Join(events, ",") != strings.Join(wantEvents, ",") {
+		t.Fatalf("cleanup events = %v, want %v", events, wantEvents)
 	}
 }
 
@@ -100,6 +107,11 @@ func TestSettlePreservesDirtyWorktree(t *testing.T) {
 	removed := false
 	env.eng.WorktreeRemove = func(_ context.Context, _ string, _ string) error {
 		removed = true
+		return nil
+	}
+	branchDeleted := false
+	env.eng.BranchDelete = func(_ context.Context, _, _ string) error {
+		branchDeleted = true
 		return nil
 	}
 	env.herd.tabs = []herdr.Tab{{
@@ -128,9 +140,95 @@ func TestSettlePreservesDirtyWorktree(t *testing.T) {
 	if removed {
 		t.Fatal("WorktreeRemove called on dirty worktree; want preserved")
 	}
+	if branchDeleted {
+		t.Fatal("BranchDelete called on dirty worktree; want preserved")
+	}
 	out := env.out.String()
 	if !strings.Contains(out, wantDir) || !strings.Contains(out, "uncommitted") {
 		t.Fatalf("output missing dirty worktree warning naming %q:\n%s", wantDir, out)
+	}
+}
+
+func TestSettlePreservesUnmergedWorktreeBranch(t *testing.T) {
+	env := newTickEnv(t, []source.Item{readyItem("PRJ-123", "Ship it")}, true, true)
+	wantDir, wantBranch := start.WorktreeSpec(env.eng.Config.Sources[0].Cwd, "PRJ-123")
+	env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+	removed := ""
+	env.eng.WorktreeRemove = func(_ context.Context, _, worktreeDir string) error {
+		removed = worktreeDir
+		return nil
+	}
+	env.eng.BranchDelete = func(_ context.Context, _, branch string) error {
+		if branch != wantBranch {
+			t.Fatalf("BranchDelete branch = %q, want %q", branch, wantBranch)
+		}
+		return errors.New("git branch -d: error: The branch 'factory/PRJ-123' is not fully merged.")
+	}
+	env.herd.tabs = []herdr.Tab{{
+		ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-123",
+		AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+	}}
+	env.pulls.merged = ghPR("[PRJ-123] ship")
+	if err := env.st.InsertClaim(context.Background(), store.Claim{
+		Source:      "jira:acme",
+		ID:          "PRJ-123",
+		ClaimedAt:   env.now,
+		Machine:     "host",
+		State:       store.Started,
+		UpdatedAt:   env.now,
+		TabID:       "w1:t1",
+		WorkspaceID: "w1",
+		Worktree:    wantDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.eng.Settle(context.Background(), nil); err != nil {
+		t.Fatalf("Settle() error = %v", err)
+	}
+	if removed != wantDir {
+		t.Fatalf("WorktreeRemove = %q, want %q", removed, wantDir)
+	}
+	out := env.out.String()
+	if !strings.Contains(out, wantBranch) || !strings.Contains(out, "not fully merged") {
+		t.Fatalf("output missing preserved branch warning naming %q:\n%s", wantBranch, out)
+	}
+}
+
+func TestSettleReleaseDoneClaimRemovesWorktreeAndBranch(t *testing.T) {
+	done := readyItem("PRJ-123", "Already done")
+	done.Done = true
+	env := newTickEnv(t, []source.Item{done}, true, true)
+	repoDir := env.eng.Config.Sources[0].Cwd
+	wantDir, wantBranch := start.WorktreeSpec(repoDir, "PRJ-123")
+	var events []string
+	env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+	env.eng.WorktreeRemove = func(_ context.Context, cwd, worktreeDir string) error {
+		events = append(events, "remove:"+cwd+":"+worktreeDir)
+		return nil
+	}
+	env.eng.BranchDelete = func(_ context.Context, cwd, branch string) error {
+		events = append(events, "branch:"+cwd+":"+branch)
+		return nil
+	}
+	if err := env.st.InsertClaim(context.Background(), store.Claim{
+		Source:    "jira:acme",
+		ID:        "PRJ-123",
+		ClaimedAt: env.now,
+		Machine:   "host",
+		State:     store.Started,
+		UpdatedAt: env.now,
+		Worktree:  wantDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.eng.Settle(context.Background(), nil); err != nil {
+		t.Fatalf("Settle() error = %v", err)
+	}
+	wantEvents := []string{"remove:" + repoDir + ":" + wantDir, "branch:" + repoDir + ":" + wantBranch}
+	if strings.Join(events, ",") != strings.Join(wantEvents, ",") {
+		t.Fatalf("cleanup events = %v, want %v", events, wantEvents)
 	}
 }
 

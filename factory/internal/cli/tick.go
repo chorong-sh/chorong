@@ -399,6 +399,7 @@ func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st
 		Sleep:          startSleep,
 		WorktreeAdd:    gate.GitWorktreeAdd(deps.Exec),
 		WorktreeRemove: gate.GitWorktreeRemove(deps.Exec),
+		BranchDelete:   gate.GitBranchDelete(deps.Exec),
 	}, nil
 }
 

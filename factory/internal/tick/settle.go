@@ -15,6 +15,7 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/prlog"
 	"github.com/chorong-sh/chorong/factory/internal/ready"
 	"github.com/chorong-sh/chorong/factory/internal/source"
+	"github.com/chorong-sh/chorong/factory/internal/start"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 	"github.com/chorong-sh/chorong/factory/internal/syncer"
 	"github.com/chorong-sh/chorong/factory/internal/verify"
@@ -558,6 +559,17 @@ func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
 		slog.Warn("remove worktree after settle failed", "id", id, "dir", dir, "err", err)
 		if werr := e.writeLine(msg); werr != nil {
 			slog.Warn("write worktree warning failed", "err", werr)
+		}
+		return
+	}
+	if e.BranchDelete != nil {
+		branch := start.WorktreeBranch(id)
+		if err := e.BranchDelete(ctx, cwd, branch); err != nil {
+			msg := fmt.Sprintf("warning: left branch %s: %v", branch, err)
+			slog.Warn("delete worktree branch after settle failed", "id", id, "branch", branch, "err", err)
+			if werr := e.writeLine(msg); werr != nil {
+				slog.Warn("write branch warning failed", "err", werr)
+			}
 		}
 	}
 }

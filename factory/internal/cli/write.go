@@ -16,6 +16,7 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/gate"
 	"github.com/chorong-sh/chorong/factory/internal/gh"
 	"github.com/chorong-sh/chorong/factory/internal/source"
+	"github.com/chorong-sh/chorong/factory/internal/start"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 	"github.com/chorong-sh/chorong/factory/internal/syncer"
 )
@@ -457,6 +458,11 @@ func (w *writeSession) releaseWorktree(claim store.Claim) {
 	}
 	if err := gate.GitWorktreeRemove(exec)(w.ctx, repoDir, claim.Worktree); err != nil {
 		w.warnWorktree("warning: remove worktree %s failed: %v\n", claim.Worktree, err)
+		return
+	}
+	branch := start.WorktreeBranch(claim.ID)
+	if err := gate.GitBranchDelete(exec)(w.ctx, repoDir, branch); err != nil {
+		w.warnWorktree("warning: left branch %s: %v\n", branch, err)
 	}
 }
 

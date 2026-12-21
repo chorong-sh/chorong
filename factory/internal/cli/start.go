@@ -201,6 +201,7 @@ func startLocal(ctx context.Context, cmd *cobra.Command, in laneStartInput, opts
 		Sleep:          startSleep,
 		WorktreeAdd:    gate.GitWorktreeAdd(exec),
 		WorktreeRemove: gate.GitWorktreeRemove(exec),
+		BranchDelete:   gate.GitBranchDelete(exec),
 	}
 	return starter.Start(ctx, id, snap, gateRes, opts) //nolint:wrapcheck // propagate context cancellation
 }

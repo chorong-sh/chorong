@@ -108,11 +108,13 @@ type Engine struct {
 	WorktreeAdd func(ctx context.Context, repoDir, worktreeDir, branch, base string) error
 	// WorktreeRemove removes a per-worker git worktree on launch failure or settle.
 	WorktreeRemove func(ctx context.Context, repoDir, worktreeDir string) error
-	Now            func() time.Time // Clock for the merge window, the gate, and the run row.
-	Hostname       string           // Stored on a claim as the machine.
-	Out            io.Writer        // Summary lines, and the start plan.
-	Apply          bool             // Apply claims the item and starts the agent.
-	Caller         string           // Substituted for {caller}. Empty expands to empty.
+	// BranchDelete deletes a per-worker git branch safely (`git branch -d`) after removing a worktree.
+	BranchDelete func(ctx context.Context, repoDir, branch string) error
+	Now          func() time.Time // Clock for the merge window, the gate, and the run row.
+	Hostname     string           // Stored on a claim as the machine.
+	Out          io.Writer        // Summary lines, and the start plan.
+	Apply        bool             // Apply claims the item and starts the agent.
+	Caller       string           // Substituted for {caller}. Empty expands to empty.
 	// CallerBus is the caller's agentbus name or handle, for {caller_bus}
 	// and {report_back}. Empty when agentbus is not available.
 	CallerBus string

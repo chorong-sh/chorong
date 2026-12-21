@@ -48,6 +48,11 @@ func (s *Starter) effectiveOutputMode() string {
 	return s.effectiveOutput().Mode
 }
 
+// WorktreeBranch returns the issue-specific branch name for id.
+func WorktreeBranch(id string) string {
+	return "factory/" + sanitizeWorktreeName(id)
+}
+
 // WorktreeSpec returns the default worktree directory (slot-1) and branch name for id.
 func WorktreeSpec(cwd, id string) (dir, branch string) {
 	return WorktreeSlotSpec(cwd, id, 1)
@@ -60,9 +65,8 @@ func WorktreeSlotSpec(cwd, id string, slot int) (dir, branch string) {
 		slot = 1
 	}
 	clean := filepath.Clean(cwd)
-	slug := sanitizeWorktreeName(id)
 	dir = filepath.Join(filepath.Dir(clean), "."+filepath.Base(clean)+"-worktrees", fmt.Sprintf("slot-%d", slot))
-	branch = "factory/" + slug
+	branch = WorktreeBranch(id)
 	return dir, branch
 }
 
@@ -112,26 +116,32 @@ func sanitizeWorktreeName(id string) string {
 	return out
 }
 
-func (s *Starter) prepareWorktree(ctx context.Context, id string) (string, error) {
+func (s *Starter) prepareWorktree(ctx context.Context, id string) (dir, branch string, err error) {
 	if !s.effectiveWorktree() || s.Machine != "" {
-		return "", nil
+		return "", "", nil
 	}
 	if s.WorktreeAdd == nil {
-		return "", errors.New("start: expected a git worktree add function, found nil")
+		return "", "", errors.New("start: expected a git worktree add function, found nil")
 	}
-	dir, branch, err := s.allocateWorktree(ctx, id)
+	dir, branch, err = s.allocateWorktree(ctx, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := s.WorktreeAdd(ctx, s.Cfg.Cwd, dir, branch, s.Cfg.Base); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return dir, nil
+	return dir, branch, nil
 }
 
-func (s *Starter) cleanupWorktree(ctx context.Context, dir string) error {
+func (s *Starter) cleanupWorktree(ctx context.Context, dir, branch string) error {
 	if dir == "" || s.WorktreeRemove == nil {
 		return nil
 	}
-	return s.WorktreeRemove(ctx, s.Cfg.Cwd, dir)
+	if err := s.WorktreeRemove(ctx, s.Cfg.Cwd, dir); err != nil {
+		return err
+	}
+	if branch != "" && s.BranchDelete != nil {
+		return s.BranchDelete(ctx, s.Cfg.Cwd, branch)
+	}
+	return nil
 }

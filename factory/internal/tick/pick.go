@@ -211,6 +211,7 @@ func (e *Engine) startOne(ctx context.Context, cand candidate, res gate.Result) 
 		Sleep:          e.Sleep,
 		WorktreeAdd:    e.WorktreeAdd,
 		WorktreeRemove: e.WorktreeRemove,
+		BranchDelete:   e.BranchDelete,
 	}
 	return starter.Start(ctx, cand.item.ID, cand.snap, res, start.Options{Apply: e.Apply}) //nolint:wrapcheck // propagate context cancellation
 }

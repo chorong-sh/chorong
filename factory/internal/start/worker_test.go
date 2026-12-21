@@ -394,28 +394,118 @@ func TestWorktreeIsolation(t *testing.T) {
 
 func TestWorktreeCleanedUpOnFailedAgentStart(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	h.starter.Cfg.Worker = config.Worker{
-		Spawner:    config.SpawnerAgentbus,
-		Agent:      "claude",
-		MaxWorkers: 1,
-		Worktree:   true,
-	}
-	h.starter.WorktreeAdd = func(context.Context, string, string, string, string) error { return nil }
-	var removed string
-	h.starter.WorktreeRemove = func(_ context.Context, _ string, worktreeDir string) error {
-		removed = worktreeDir
-		return nil
-	}
-	h.herdr.startErr = errors.New("boom")
-	err := h.starter.Start(context.Background(), "PRJ-123", h.snap, okGate, applyOpt)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	wantDir, _ := WorktreeSpec("~/src/monorepo", "PRJ-123")
-	if removed != wantDir {
-		t.Fatalf("WorktreeRemove = %q, want %q", removed, wantDir)
-	}
+
+	t.Run("removes_worktree_and_deletes_branch_in_order", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.starter.Cfg.Worker = config.Worker{
+			Spawner:    config.SpawnerAgentbus,
+			Agent:      "claude",
+			MaxWorkers: 1,
+			Worktree:   true,
+		}
+		h.starter.WorktreeAdd = func(context.Context, string, string, string, string) error { return nil }
+		var events []string
+		h.starter.WorktreeRemove = func(_ context.Context, repoDir, worktreeDir string) error {
+			events = append(events, "remove:"+repoDir+":"+worktreeDir)
+			return nil
+		}
+		h.starter.BranchDelete = func(_ context.Context, repoDir, branch string) error {
+			events = append(events, "branch:"+repoDir+":"+branch)
+			return nil
+		}
+		h.herdr.startErr = errors.New("boom")
+		err := h.starter.Start(context.Background(), "PRJ-123", h.snap, okGate, applyOpt)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		wantDir, wantBranch := WorktreeSpec("~/src/monorepo", "PRJ-123")
+		want := []string{
+			"remove:~/src/monorepo:" + wantDir,
+			"branch:~/src/monorepo:" + wantBranch,
+		}
+		if strings.Join(events, ",") != strings.Join(want, ",") {
+			t.Fatalf("cleanup events = %v, want %v", events, want)
+		}
+	})
+
+	t.Run("skips_branch_delete_when_worktree_remove_fails", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.starter.Cfg.Worker = config.Worker{
+			Spawner:    config.SpawnerAgentbus,
+			Agent:      "claude",
+			MaxWorkers: 1,
+			Worktree:   true,
+		}
+		h.starter.WorktreeAdd = func(context.Context, string, string, string, string) error { return nil }
+		h.starter.WorktreeRemove = func(context.Context, string, string) error {
+			return errors.New("worktree busy")
+		}
+		branchDeleted := false
+		h.starter.BranchDelete = func(context.Context, string, string) error {
+			branchDeleted = true
+			return nil
+		}
+		h.herdr.startErr = errors.New("boom")
+		if err := h.starter.Start(context.Background(), "PRJ-123", h.snap, okGate, applyOpt); err == nil {
+			t.Fatal("expected error")
+		}
+		if branchDeleted {
+			t.Fatal("BranchDelete called after WorktreeRemove failed")
+		}
+	})
+
+	t.Run("immediate_retry_succeeds_after_step5_rollback", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		repoDir := filepath.Join(t.TempDir(), "monorepo")
+		h.starter.Cfg.Cwd = repoDir
+		h.starter.Cfg.Worker = config.Worker{
+			Spawner:    config.SpawnerAgentbus,
+			Agent:      "claude",
+			MaxWorkers: 1,
+			Worktree:   true,
+		}
+		branches := map[string]bool{}
+		h.starter.WorktreeAdd = func(_ context.Context, _, worktreeDir, branch, _ string) error {
+			if branches[branch] {
+				return errors.New("fatal: a branch named '" + branch + "' already exists")
+			}
+			branches[branch] = true
+			return os.MkdirAll(worktreeDir, 0o755)
+		}
+		h.starter.WorktreeRemove = func(_ context.Context, _, worktreeDir string) error {
+			return os.RemoveAll(worktreeDir)
+		}
+		h.starter.BranchDelete = func(_ context.Context, _, branch string) error {
+			delete(branches, branch)
+			return nil
+		}
+
+		// First attempt fails at step 5 (agent start), releasing the claim and cleaning up.
+		h.herdr.startErr = errors.New("agent_not_ready: blocked during startup")
+		if err := h.starter.Start(context.Background(), "PRJ-123", h.snap, okGate, applyOpt); err == nil {
+			t.Fatal("expected step-5 error on first attempt")
+		}
+		wantDir, wantBranch := WorktreeSpec(repoDir, "PRJ-123")
+		if _, err := os.Lstat(wantDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("worktree still exists after step-5 rollback: %v", err)
+		}
+		if branches[wantBranch] {
+			t.Fatalf("orphaned branch %q still exists after step-5 rollback", wantBranch)
+		}
+
+		// Immediate retry succeeds cleanly with the same slot and branch.
+		h.herdr.startErr = nil
+		h.starter.Now = func() time.Time { return fixedNow.Add(time.Minute) }
+		if err := h.starter.Start(context.Background(), "PRJ-123", h.snap, okGate, applyOpt); err != nil {
+			t.Fatalf("retry Start() error = %v", err)
+		}
+		if !branches[wantBranch] {
+			t.Fatalf("expected branch %q to exist after successful retry", wantBranch)
+		}
+	})
 }
 
 func TestWorktreeSlotAllocation(t *testing.T) {

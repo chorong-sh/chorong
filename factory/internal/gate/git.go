@@ -86,7 +86,10 @@ func GitStashCount(exec executor.Executor) func(context.Context, string) (int, e
 // GitWorktreeAdd creates a git worktree at worktreeDir on a new branch from
 // origin/<base> when base is non-empty (fetching origin <base> first and
 // falling back to local base when origin/<base> does not exist), or from HEAD
-// when base is empty.
+// when base is empty. If branch already exists with zero commits ahead of the
+// start point and is not checked out in another worktree, it resets branch with
+// -B; if branch has unmerged commits, it preserves the branch and returns an
+// error with a recovery hint.
 func GitWorktreeAdd(exec executor.Executor) func(ctx context.Context, repoDir, worktreeDir, branch, base string) error {
 	return func(ctx context.Context, repoDir, worktreeDir, branch, base string) error {
 		if exec == nil {
@@ -102,16 +105,71 @@ func GitWorktreeAdd(exec executor.Executor) func(ctx context.Context, repoDir, w
 			return errors.New("git worktree add: expected a branch name, found empty")
 		}
 		args := []string{"worktree", "add", "-b", branch, worktreeDir}
+		startPoint := ""
 		if base != "" {
-			startPoint, err := worktreeStartPoint(ctx, exec, repoDir, base)
+			var err error
+			startPoint, err = worktreeStartPoint(ctx, exec, repoDir, base)
 			if err != nil {
 				return err
 			}
 			args = append(args, startPoint)
 		}
-		_, err := gitOutput(ctx, exec, "git worktree add", repoDir, args...)
+		result, err := gitExecute(ctx, exec, "git worktree add", repoDir, args...)
+		if err != nil {
+			return err
+		}
+		if result.ExitCode == 0 {
+			return nil
+		}
+		addErr := gitFailure("git worktree add", result)
+		return recoverExistingWorktreeBranch(ctx, exec, repoDir, worktreeDir, branch, startPoint, addErr)
+	}
+}
+
+func recoverExistingWorktreeBranch(ctx context.Context, exec executor.Executor, repoDir, worktreeDir, branch, startPoint string, addErr error) error {
+	exists, err := gitRefExists(ctx, exec, repoDir, "refs/heads/"+branch)
+	if err != nil {
 		return err
 	}
+	if !exists {
+		return addErr
+	}
+	baseRef := startPoint
+	if baseRef == "" {
+		baseRef = "HEAD"
+	}
+	ahead, ok, err := gitBranchAhead(ctx, exec, repoDir, baseRef, branch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return addErr
+	}
+	if ahead > 0 {
+		return fmt.Errorf("%w (existing branch %s has %d commit(s) ahead of %s; inspect or remove it with git branch -d %s)", addErr, branch, ahead, baseRef, branch)
+	}
+	retryArgs := []string{"worktree", "add", "-B", branch, worktreeDir}
+	if startPoint != "" {
+		retryArgs = append(retryArgs, startPoint)
+	}
+	_, err = gitOutput(ctx, exec, "git worktree add", repoDir, retryArgs...)
+	return err
+}
+
+func gitBranchAhead(ctx context.Context, exec executor.Executor, dir, baseRef, branch string) (int, bool, error) {
+	rev := baseRef + "..refs/heads/" + branch
+	result, err := gitExecute(ctx, exec, "git rev-list", dir, "rev-list", "--count", rev)
+	if err != nil {
+		return 0, false, err
+	}
+	if result.ExitCode != 0 {
+		return 0, false, nil
+	}
+	n, convErr := strconv.Atoi(strings.TrimSpace(result.Output))
+	if convErr != nil || n < 0 {
+		return 0, false, nil
+	}
+	return n, true, nil
 }
 
 // GitFastForward fetches origin/<base> (best-effort) and fast-forwards the
@@ -183,6 +241,32 @@ func GitWorktreeRemove(exec executor.Executor) func(ctx context.Context, repoDir
 			return errors.New("git worktree remove: expected a worktree directory, found empty")
 		}
 		_, err := gitOutput(ctx, exec, "git worktree remove", repoDir, "worktree", "remove", worktreeDir)
+		return err
+	}
+}
+
+// GitBranchDelete deletes branch in repoDir using safe `git branch -d`.
+// If refs/heads/<branch> does not exist, it returns nil.
+// If branch has unmerged commits, `git branch -d` refuses and its error is returned.
+func GitBranchDelete(exec executor.Executor) func(ctx context.Context, repoDir, branch string) error {
+	return func(ctx context.Context, repoDir, branch string) error {
+		if exec == nil {
+			return errors.New("git branch -d: expected an executor, found nil")
+		}
+		if repoDir == "" {
+			return errors.New("git branch -d: expected a directory, found empty")
+		}
+		if branch == "" {
+			return errors.New("git branch -d: expected a branch name, found empty")
+		}
+		exists, err := gitRefExists(ctx, exec, repoDir, "refs/heads/"+branch)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		_, err = gitOutput(ctx, exec, "git branch -d", repoDir, "branch", "-d", branch)
 		return err
 	}
 }

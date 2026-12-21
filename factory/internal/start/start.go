@@ -83,6 +83,8 @@ type Starter struct {
 	WorktreeAdd func(ctx context.Context, repoDir, worktreeDir, branch, base string) error
 	// WorktreeRemove removes a per-worker git worktree on launch failure or settle.
 	WorktreeRemove func(ctx context.Context, repoDir, worktreeDir string) error
+	// BranchDelete deletes a per-worker git branch safely (`git branch -d`) after removing a worktree.
+	BranchDelete func(ctx context.Context, repoDir, branch string) error
 }
 
 // Options selects a dry run and whether the gate and ready checks are skipped.

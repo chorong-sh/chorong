@@ -107,6 +107,7 @@ func runLaneStart(ctx context.Context, cmd *cobra.Command, in laneStartInput, op
 		starter.LeaseStatus = gate.LeaseReader(agentbus.NewClient(exec, "agentbus"))
 		starter.WorktreeAdd = gate.GitWorktreeAdd(exec)
 		starter.WorktreeRemove = gate.GitWorktreeRemove(exec)
+		starter.BranchDelete = gate.GitBranchDelete(exec)
 	}
 	agent, err := start.NewHerdr(choice.view.client)
 	if err != nil {

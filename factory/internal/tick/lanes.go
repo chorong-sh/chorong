@@ -327,6 +327,7 @@ func (e *Engine) startLaneOne(ctx context.Context, view laneCheck, cand candidat
 		starter.LeaseStatus = e.Lease
 		starter.WorktreeAdd = e.WorktreeAdd
 		starter.WorktreeRemove = e.WorktreeRemove
+		starter.BranchDelete = e.BranchDelete
 	}
 	return starter.Start(ctx, cand.item.ID, snap, global, start.Options{Apply: e.Apply}) //nolint:wrapcheck // propagate context cancellation
 }

@@ -515,12 +515,54 @@ func TestReleaseWorktreeCleanAndDirty(t *testing.T) {
 		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
 		mock.ExpectCommandWithArgs("git", "-C", wtDir, "status", "--porcelain").WillSucceed("", 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "worktree", "remove", wtDir).WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "rev-parse", "--verify", "--quiet", "refs/heads/factory/PRJ-1").WillSucceed("abc1234\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "branch", "-d", "factory/PRJ-1").WillSucceed("Deleted branch factory/PRJ-1.\n", 0).Once().Build()
 		useExec(t, mock)
 
 		stdout, stderr, code := runWriteCmd(t, cfg, db, "release", "PRJ-1")
 		assertExit(t, code, stdout, stderr, ExitOK)
 		if stdout != "" || stderr != "" {
 			t.Fatalf("stdout = %q, stderr = %q", stdout, stderr)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("unmerged_branch_preserved_with_warning", func(t *testing.T) {
+		cfg := writeSources(t, srcSpec{kind: "jira", name: "acme"})
+		db := filepath.Join(t.TempDir(), "factory.db")
+		src := fakeWith(bearKey, "PRJ-1")
+		if err := src.Claim(context.Background(), "PRJ-1"); err != nil {
+			t.Fatal(err)
+		}
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedItems(t, db, fakeItems(src)...)
+		wtDir := filepath.Join(t.TempDir(), "wt-PRJ-1")
+		seedClaim(t, db, store.Claim{
+			Source: bearKey, ID: "PRJ-1", ClaimedAt: day1, State: store.Started,
+			Machine: "host", UpdatedAt: day1, Worktree: wtDir,
+		})
+
+		loadedCfg, err := config.Load(cfg, config.OSEnv())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommandWithArgs("git", "-C", wtDir, "status", "--porcelain").WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "worktree", "remove", wtDir).WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "rev-parse", "--verify", "--quiet", "refs/heads/factory/PRJ-1").WillSucceed("def5678\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", loadedCfg.Sources[0].Cwd, "branch", "-d", "factory/PRJ-1").WillFail("error: The branch 'factory/PRJ-1' is not fully merged.\n", 1).Once().Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runWriteCmd(t, cfg, db, "release", "PRJ-1")
+		assertExit(t, code, stdout, stderr, ExitOK)
+		if stdout != "" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		if !strings.Contains(stderr, "factory/PRJ-1") || !strings.Contains(stderr, "not fully merged") {
+			t.Fatalf("stderr missing unmerged branch warning: %q", stderr)
 		}
 		if err := mock.AssertExpectationsMet(); err != nil {
 			t.Fatal(err)

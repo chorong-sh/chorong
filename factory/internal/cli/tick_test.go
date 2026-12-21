@@ -705,6 +705,8 @@ func TestSettleFastForwardsCleanMainCheckoutCLI(t *testing.T) {
 		mock.ExpectCommandWithArgs("herdr", "tab", "close", "w1:t1").WillSucceed(`{"id":"cli:tab:close","result":{"type":"tab_closed","tab_id":"w1:t1","workspace_id":"w1"}}`, 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", wtDir, "status", "--porcelain").WillSucceed("", 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", cwd, "worktree", "remove", wtDir).WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "rev-parse", "--verify", "--quiet", "refs/heads/factory/PRJ-1").WillSucceed("abc1234\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "branch", "-d", "factory/PRJ-1").WillSucceed("Deleted branch factory/PRJ-1.\n", 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", cwd, "status", "--porcelain").WillSucceed("", 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD").WillSucceed("main\n", 0).Once().Build()
 		mock.ExpectCommandWithArgs("git", "-C", cwd, "fetch", "origin", "main").WillSucceed("", 0).Once().Build()
