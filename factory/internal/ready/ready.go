@@ -35,6 +35,9 @@ type Snapshot struct {
 	// MirrorStates optionally holds the local mirror's status for an item when
 	// evaluating against a freshly fetched live item.
 	MirrorStates map[string]string
+	// Finished holds finished-item history rows for this source so parent items
+	// whose done children were pruned from Items are still recognized as parents.
+	Finished []store.Finished
 	// Now is the clock for the not-before rule. Zero uses time.Now.
 	Now time.Time
 }
@@ -61,7 +64,8 @@ const (
 	RuleBlockers Rule = "blockers"
 	// RuleParent is the "parent" rule.
 	RuleParent Rule = "parent"
-	// RuleChildren is the "children" rule: an item with open children waits for them.
+	// RuleChildren is the "children" rule: an item with open children waits for
+	// them, and a parent whose children are all done needs closing, not work.
 	RuleChildren Rule = "children"
 	// RuleClaimed is the "claimed" rule.
 	RuleClaimed Rule = "claimed"
@@ -469,19 +473,47 @@ func checkParent(it source.Item, snap Snapshot, cfg config.Source) Check {
 	return Check{Rule: RuleParent, Pass: false, Detail: strings.Join(parts, "; ")}
 }
 
-// CheckChildren fails while any other mirrored item with Parent == it.ID is not done.
+const allChildrenDoneDetail = "all children done, needs closing, not work"
+
+// CheckChildren fails while any known child (from the mirror or finished
+// history) is still open, and also fails when the item has children and all of
+// them are done (it only needs closing, not work). An item with no known
+// children passes.
 func CheckChildren(it source.Item, snap Snapshot) Check {
 	if it.ID == "" {
 		return Check{Rule: RuleChildren, Pass: true}
 	}
-	var open []string
+	children := make(map[string]bool)
+	for i := range snap.Finished {
+		fin := snap.Finished[i]
+		if fin.ID == "" || fin.ID == it.ID || fin.Parent != it.ID {
+			continue
+		}
+		if it.Source != "" && fin.Source != "" && fin.Source != it.Source {
+			continue
+		}
+		children[fin.ID] = true
+	}
 	for _, child := range snap.Items {
-		if child.ID != it.ID && child.Parent == it.ID && !child.Done {
-			open = append(open, child.ID)
+		if child.ID == "" || child.ID == it.ID || child.Parent != it.ID {
+			continue
+		}
+		if it.Source != "" && child.Source != "" && child.Source != it.Source {
+			continue
+		}
+		children[child.ID] = child.Done
+	}
+	if len(children) == 0 {
+		return Check{Rule: RuleChildren, Pass: true}
+	}
+	var open []string
+	for id, done := range children {
+		if !done {
+			open = append(open, id)
 		}
 	}
 	if len(open) == 0 {
-		return Check{Rule: RuleChildren, Pass: true}
+		return Check{Rule: RuleChildren, Pass: false, Detail: allChildrenDoneDetail}
 	}
 	slices.Sort(open)
 	parts := make([]string, len(open))
@@ -572,8 +604,10 @@ func Classify(res Result) (open, blocked, notEligible int) {
 }
 
 // BlockedOnly reports whether res is not ready solely because of failing
-// blockers and/or children checks. If res is already ready, has no failing
-// checks, or fails any other rule, it returns nil and false.
+// blockers and/or open-children checks. A parent whose children are all done
+// needs closing rather than waiting on blockers, so it is not blocked-only.
+// If res is already ready, has no failing checks, or fails any other rule, it
+// returns nil and false.
 func BlockedOnly(res Result) ([]Check, bool) {
 	if res.Ready {
 		return nil, false
@@ -583,10 +617,17 @@ func BlockedOnly(res Result) ([]Check, bool) {
 		if check.Pass {
 			continue
 		}
-		if check.Rule != RuleBlockers && check.Rule != RuleChildren {
+		switch check.Rule {
+		case RuleBlockers:
+			unmet = append(unmet, check)
+		case RuleChildren:
+			if check.Detail == allChildrenDoneDetail {
+				return nil, false
+			}
+			unmet = append(unmet, check)
+		default:
 			return nil, false
 		}
-		unmet = append(unmet, check)
 	}
 	if len(unmet) == 0 {
 		return nil, false

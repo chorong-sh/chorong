@@ -107,6 +107,16 @@ func Load(ctx context.Context, st *store.Store, cfg config.Source) (View, error)
 	if err != nil {
 		return View{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	finishedAll, err := st.FinishedItems(ctx)
+	if err != nil {
+		return View{}, err //nolint:wrapcheck // propagate context cancellation
+	}
+	var finished []store.Finished
+	for i := range finishedAll {
+		if finishedAll[i].Source == key {
+			finished = append(finished, finishedAll[i])
+		}
+	}
 	byID := make(map[string]source.Item, len(items))
 	for _, it := range items {
 		byID[it.ID] = it
@@ -114,7 +124,7 @@ func Load(ctx context.Context, st *store.Store, cfg config.Source) (View, error)
 	return View{
 		Key:    key,
 		Cfg:    cfg,
-		Snap:   ready.Snapshot{Items: byID, Claims: claims, Me: me, External: external, Workflows: workflows},
+		Snap:   ready.Snapshot{Items: byID, Claims: claims, Me: me, External: external, Workflows: workflows, Finished: finished},
 		OpenPR: open,
 	}, nil
 }

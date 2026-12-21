@@ -276,6 +276,10 @@ func (e *Engine) ready(ctx context.Context, open []gh.PR, tabs []herdr.Tab, work
 	if err != nil {
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
+	finished, err := e.Store.FinishedItems(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // propagate context cancellation
+	}
 	rows := make([]candidate, 0)
 	for i := range e.Config.Sources {
 		if e.Only != "" {
@@ -287,7 +291,7 @@ func (e *Engine) ready(ctx context.Context, open []gh.PR, tabs []herdr.Tab, work
 				continue
 			}
 		}
-		part, err := e.readySource(ctx, e.Config.Sources[i], claims, open, tabs, workspaces, closed)
+		part, err := e.readySource(ctx, e.Config.Sources[i], claims, finished, open, tabs, workspaces, closed)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +315,7 @@ func candidateOrders(rows []candidate) []rank.NamedOrder {
 	return out
 }
 
-func (e *Engine) readySource(ctx context.Context, cfg config.Source, claims []store.Claim, open []gh.PR, tabs []herdr.Tab, workspaces []herdr.Workspace, closed map[string]struct{}) ([]candidate, error) {
+func (e *Engine) readySource(ctx context.Context, cfg config.Source, claims []store.Claim, allFinished []store.Finished, open []gh.PR, tabs []herdr.Tab, workspaces []herdr.Workspace, closed map[string]struct{}) ([]candidate, error) {
 	key, err := sourceKey(cfg.Kind, cfg.Name)
 	if err != nil {
 		return nil, err
@@ -346,9 +350,16 @@ func (e *Engine) readySource(ctx context.Context, cfg config.Source, claims []st
 	if err != nil {
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
+	var finished []store.Finished
+	for i := range allFinished {
+		if allFinished[i].Source == key {
+			finished = append(finished, allFinished[i])
+		}
+	}
 	snap := ready.Snapshot{
 		External:   external,
 		Workflows:  workflows,
+		Finished:   finished,
 		Items:      byID,
 		Claims:     states,
 		Tabs:       tabs,

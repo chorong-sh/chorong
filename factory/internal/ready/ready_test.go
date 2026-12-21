@@ -847,15 +847,19 @@ func TestRuleChildren(t *testing.T) {
 		}
 	})
 
-	t.Run("jira task becomes ready once all sub-tasks are done", func(t *testing.T) {
+	t.Run("jira task with all sub-tasks done is not ready", func(t *testing.T) {
 		t.Parallel()
 		it, snap, cfg := jiraFixture()
 		snap.Items["PRJ-2"] = source.Item{ID: "PRJ-2", Type: "Sub-task", Parent: it.ID, Done: true}
 		snap.Items["PRJ-3"] = source.Item{ID: "PRJ-3", Type: "Sub-task", Parent: it.ID, Done: true}
 		got := eval(t, it, snap, cfg, "jira")
-		assertRule(t, got, RuleChildren, true, "")
-		if !got.Ready {
-			t.Fatalf("Ready = false, checks = %+v", got.Checks)
+		assertRule(t, got, RuleChildren, false, "all children done, needs closing, not work")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+		open, blocked, notEligible := Classify(got)
+		if open != 1 || blocked != 0 || notEligible != 1 {
+			t.Fatalf("Classify = (%d, %d, %d), want (1, 0, 1)", open, blocked, notEligible)
 		}
 	})
 
@@ -874,7 +878,7 @@ func TestRuleChildren(t *testing.T) {
 		}
 	})
 
-	t.Run("github issue becomes ready once all sub-issues are done", func(t *testing.T) {
+	t.Run("github issue with all sub-issues done is not ready", func(t *testing.T) {
 		t.Parallel()
 		it, snap, cfg := githubFixture()
 		it.Type = "Issue"
@@ -883,6 +887,61 @@ func TestRuleChildren(t *testing.T) {
 			"jaeyeom/experimental#58": {ID: "jaeyeom/experimental#58", Type: "Issue", Parent: it.ID, Done: true},
 		}
 		got := eval(t, it, snap, cfg, "github")
+		assertRule(t, got, RuleChildren, false, "all children done, needs closing, not work")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+	})
+
+	t.Run("item with configured skip label stays skipped", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		it.Labels = []string{"agent-ready", "needs-human"}
+		got := eval(t, it, snap, cfg, "jira")
+		assertRule(t, got, RuleLabels, false, "excluded needs-human")
+		assertRule(t, got, RuleChildren, true, "")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+	})
+
+	t.Run("all children done via finished history is not ready", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		it.Source = "jira:acme"
+		snap.Finished = []store.Finished{
+			{Source: "jira:acme", ID: "PRJ-2", Parent: it.ID},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		assertRule(t, got, RuleChildren, false, "all children done, needs closing, not work")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+	})
+
+	t.Run("reopened child in mirror overrides finished history", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		it.Source = "jira:acme"
+		snap.Finished = []store.Finished{
+			{Source: "jira:acme", ID: "PRJ-2", Parent: it.ID},
+		}
+		snap.Items["PRJ-2"] = source.Item{Source: "jira:acme", ID: "PRJ-2", Parent: it.ID, Done: false}
+		got := eval(t, it, snap, cfg, "jira")
+		assertRule(t, got, RuleChildren, false, "has open child PRJ-2")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+	})
+
+	t.Run("finished child from another source does not fail children", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		it.Source = "jira:acme"
+		snap.Finished = []store.Finished{
+			{Source: "jira:other", ID: "PRJ-2", Parent: it.ID},
+		}
+		got := eval(t, it, snap, cfg, "jira")
 		assertRule(t, got, RuleChildren, true, "")
 		if !got.Ready {
 			t.Fatalf("Ready = false, checks = %+v", got.Checks)
@@ -1276,6 +1335,19 @@ func TestBlockedOnly(t *testing.T) {
 		}
 		if len(checks) != 1 || checks[0].Rule != RuleChildren || checks[0].Detail != "has open child PRJ-200" {
 			t.Fatalf("checks = %+v", checks)
+		}
+	})
+
+	t.Run("all children done is not blocked-only", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		snap.Items["PRJ-200"] = source.Item{ID: "PRJ-200", Parent: it.ID, Done: true}
+		res := eval(t, it, snap, cfg, "jira")
+		if res.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+		if checks, ok := BlockedOnly(res); ok || len(checks) != 0 {
+			t.Fatalf("BlockedOnly(all children done) = (%+v, %t), want (nil, false)", checks, ok)
 		}
 	})
 

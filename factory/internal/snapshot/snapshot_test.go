@@ -108,6 +108,33 @@ func TestBuildLoadsMirrorClaimsTabsAndPRs(t *testing.T) {
 	if err := st.SetApproval(ctx, wantApproval); err != nil {
 		t.Fatalf("SetApproval: %v", err)
 	}
+	doneChild := source.Item{
+		Source: "jira:acme", ID: "PRJ-2", Title: "Done child", Parent: "PRJ-1",
+		Type: "Sub-task", State: "To Do", Created: updated, Updated: updated,
+	}
+	if err := st.UpsertItems(ctx, "jira:acme", []source.Item{doneChild}); err != nil {
+		t.Fatalf("UpsertItems child: %v", err)
+	}
+	doneChild.State = "Done"
+	doneChild.Done = true
+	if err := st.UpsertItems(ctx, "jira:acme", []source.Item{doneChild}); err != nil {
+		t.Fatalf("UpsertItems child done: %v", err)
+	}
+	if _, err := st.DeleteItemsNotIn(ctx, "jira:acme", map[string]bool{"PRJ-1": true}); err != nil {
+		t.Fatalf("DeleteItemsNotIn: %v", err)
+	}
+	otherDone := source.Item{
+		Source: "jira:cub", ID: "CUB-2", Title: "Other done child", Parent: "CUB-1",
+		Type: "Sub-task", State: "To Do", Created: updated, Updated: updated,
+	}
+	if err := st.UpsertItems(ctx, "jira:cub", []source.Item{otherDone}); err != nil {
+		t.Fatalf("UpsertItems other child: %v", err)
+	}
+	otherDone.State = "Done"
+	otherDone.Done = true
+	if err := st.UpsertItems(ctx, "jira:cub", []source.Item{otherDone}); err != nil {
+		t.Fatalf("UpsertItems other child done: %v", err)
+	}
 
 	got, err := snapshot.Build(ctx, st, herdr.NewClient(scriptOK(t), testHerdr), gh.NewClient(scriptOK(t), testGH), "jira:acme", "alice")
 	if err != nil {
@@ -136,6 +163,9 @@ func TestBuildLoadsMirrorClaimsTabsAndPRs(t *testing.T) {
 	}
 	if len(got.Approvals) != 1 || got.Approvals["PRJ-1"].ContentHash != wantApproval.ContentHash {
 		t.Fatalf("approvals = %+v, want %+v", got.Approvals, wantApproval)
+	}
+	if len(got.Finished) != 1 || got.Finished[0].ID != "PRJ-2" || got.Finished[0].Parent != "PRJ-1" {
+		t.Fatalf("finished = %+v, want [PRJ-2 with parent PRJ-1]", got.Finished)
 	}
 }
 

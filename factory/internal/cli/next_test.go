@@ -279,12 +279,172 @@ func TestNextExplainOpenChildren(t *testing.T) {
 	})
 
 	useHerdrGH(t, rankWorkspaces, rankTabs, rankPRs)
+	stdout, stderr, code = runCmd(t, "next", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("next after done exit = %d, stderr = %s", code, stderr)
+	}
+	for _, line := range dataLines(stdout) {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[1] == "PRJ-30" {
+			t.Fatalf("parent whose children are all done should be skipped by next:\n%s", stdout)
+		}
+	}
+
+	useHerdrGH(t, rankWorkspaces, rankTabs, rankPRs)
 	stdout, stderr, code = runCmd(t, "next", "--explain", "PRJ-30", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("explain after done exit = %d, stderr = %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "PASS children\n") {
-		t.Fatalf("explain should pass children once all children are done:\n%s", stdout)
+	if !strings.Contains(stdout, "FAIL children  all children done, needs closing, not work\n") {
+		t.Fatalf("explain should fail children once all children are done:\n%s", stdout)
+	}
+}
+
+func TestNextAndStartAllChildrenDone(t *testing.T) {
+	cfgPath, cwd := writeStartConfig(t, "", "")
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	readyLabels := []string{"agent-ready"}
+
+	parentDone := rankItem("jira:acme", "PRJ-40", "Parent all children done", "Task", "To Do", "EPIC-A", "alice", 0, false, day1, readyLabels)
+	childDone := rankItem("jira:acme", "PRJ-41", "Done sub-task", "Sub-task", "Done", "PRJ-40", "alice", 1, true, day1, readyLabels)
+	parentPruned := rankItem("jira:acme", "PRJ-42", "Parent with pruned done child", "Task", "To Do", "EPIC-A", "alice", 0, false, day1, readyLabels)
+	childPruned := rankItem("jira:acme", "PRJ-43", "Pruned sub-task", "Sub-task", "To Do", "PRJ-42", "alice", 1, false, day1, readyLabels)
+	parentOpen := rankItem("jira:acme", "PRJ-44", "Parent with open child", "Task", "To Do", "EPIC-A", "alice", 1, false, day1, readyLabels)
+	childOpen := rankItem("jira:acme", "PRJ-45", "Open sub-task", "Sub-task", "To Do", "PRJ-44", "alice", 2, false, day1, readyLabels)
+	leaf := rankItem("jira:acme", "PRJ-46", "Leaf task", "Task", "To Do", "EPIC-A", "alice", 2, false, day1, readyLabels)
+	skippedLabel := rankItem("jira:acme", "PRJ-47", "Skipped by label", "Task", "To Do", "EPIC-A", "alice", 0, false, day1, []string{"agent-ready", "needs-human"})
+
+	src := &fake.Source{
+		SourceName: "jira:acme",
+		Account:    "alice",
+		Items: map[string]source.Item{
+			"PRJ-40": parentDone,
+			"PRJ-41": childDone,
+			"PRJ-42": parentPruned,
+			"PRJ-44": parentOpen,
+			"PRJ-45": childOpen,
+			"PRJ-46": leaf,
+			"PRJ-47": skippedLabel,
+		},
+	}
+	useSources(t, map[string]*fake.Source{"acme": src})
+
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		initial := []source.Item{parentDone, childDone, parentPruned, childPruned, parentOpen, childOpen, leaf, skippedLabel}
+		if err := st.UpsertItems(ctx, "jira:acme", initial); err != nil {
+			t.Fatal(err)
+		}
+		// Mark PRJ-43 done to record finished history, then prune it from items.
+		childPruned.State = "Done"
+		childPruned.Done = true
+		if err := st.UpsertItems(ctx, "jira:acme", []source.Item{childPruned}); err != nil {
+			t.Fatal(err)
+		}
+		keep := map[string]bool{
+			"PRJ-40": true, "PRJ-41": true, "PRJ-42": true,
+			"PRJ-44": true, "PRJ-45": true, "PRJ-46": true, "PRJ-47": true,
+		}
+		if _, err := st.DeleteItemsNotIn(ctx, "jira:acme", keep); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncState(ctx, "jira:acme", day1, day1); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMe(ctx, "jira:acme", "alice"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// 1. factory next lists only leaf items (PRJ-45 open child, PRJ-46 no children);
+	// skips all-done parents (PRJ-40, PRJ-42), open-child parent (PRJ-44), and skip-label item (PRJ-47).
+	useHerdrGH(t, emptyWorkspaces, emptyTabs, emptyPRs)
+	stdout, stderr, code := runCmd(t, "next", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("next exit = %d, stderr = %s", code, stderr)
+	}
+	rows := dataLines(stdout)
+	var gotIDs []string
+	for _, line := range rows {
+		if fields := strings.Fields(line); len(fields) >= 2 {
+			gotIDs = append(gotIDs, fields[1])
+		}
+	}
+	if !slices.Equal(gotIDs, []string{"PRJ-45", "PRJ-46"}) {
+		t.Fatalf("next ids = %v, want [PRJ-45 PRJ-46]\n%s", gotIDs, stdout)
+	}
+	assertAbsent(t, stdout, "PRJ-40", "PRJ-42", "PRJ-47")
+
+	// 2. factory next --include-blocked includes open-child parent PRJ-44,
+	// but still skips all-done parents (PRJ-40, PRJ-42) and skip-label item (PRJ-47).
+	useHerdrGH(t, emptyWorkspaces, emptyTabs, emptyPRs)
+	stdout, stderr, code = runCmd(t, "next", "--include-blocked", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("next --include-blocked exit = %d, stderr = %s", code, stderr)
+	}
+	assertAbsent(t, stdout, "PRJ-40", "PRJ-42", "PRJ-47")
+	if !strings.Contains(stdout, "PRJ-44") {
+		t.Fatalf("next --include-blocked should still include open-child parent PRJ-44:\n%s", stdout)
+	}
+
+	// 3. factory next --explain gives the expected children/labels details for each case.
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{id: "PRJ-40", want: "FAIL children  all children done, needs closing, not work\n"},
+		{id: "PRJ-42", want: "FAIL children  all children done, needs closing, not work\n"},
+		{id: "PRJ-44", want: "FAIL children  has open child PRJ-45\n"},
+		{id: "PRJ-46", want: "PASS children\n"},
+		{id: "PRJ-47", want: "FAIL labels  excluded needs-human\n"},
+	} {
+		useHerdrGH(t, emptyWorkspaces, emptyTabs, emptyPRs)
+		out, serr, ec := runCmd(t, "next", "--explain", tc.id, "--config", cfgPath, "--db", dbPath)
+		if ec != ExitOK || serr != "" {
+			t.Fatalf("explain %s exit = %d, stderr = %s", tc.id, ec, serr)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Fatalf("explain %s missing %q:\n%s", tc.id, tc.want, out)
+		}
+	}
+
+	// 4. factory start --apply refuses all-done parents (mirrored and pruned),
+	// open-child parent, and skip-label item before any tracker or claim write.
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{id: "PRJ-40", want: "all children done, needs closing, not work"},
+		{id: "PRJ-42", want: "all children done, needs closing, not work"},
+		{id: "PRJ-44", want: "has open child PRJ-45"},
+		{id: "PRJ-47", want: "excluded needs-human"},
+	} {
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(rankWorkspaces, 0).Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(emptyTabs, 0).Build()
+		mock.ExpectCommandWithArgs("herdr", "pane", "list").WillSucceed(emptyPanes, 0).Build()
+		mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "status", "--porcelain").WillSucceed("", 0).Build()
+		useExec(t, mock)
+		_, serr, ec := runCmd(t, "start", tc.id, "--apply", "--config", cfgPath, "--db", dbPath)
+		if ec != ExitStartRefused || !strings.Contains(serr, tc.want) {
+			t.Fatalf("start %s exit = %d, stderr = %q, want %q", tc.id, ec, serr, tc.want)
+		}
+		assertNoClaimCall(t, src)
+	}
+
+	// 5. Leaf item with no children (PRJ-46) is still accepted by factory start.
+	mock := executor.NewMockExecutor()
+	mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+	mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(rankWorkspaces, 0).Build()
+	mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(emptyTabs, 0).Build()
+	mock.ExpectCommandWithArgs("herdr", "pane", "list").WillSucceed(emptyPanes, 0).Build()
+	mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Build()
+	mock.ExpectCommandWithArgs("git", "-C", cwd, "status", "--porcelain").WillSucceed("", 0).Build()
+	useExec(t, mock)
+	stdout, stderr, code = runCmd(t, "start", "PRJ-46", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" || !strings.Contains(stdout, "PRJ-46") {
+		t.Fatalf("start PRJ-46 dry-run exit = %d, stderr = %q, stdout:\n%s", code, stderr, stdout)
 	}
 }
 

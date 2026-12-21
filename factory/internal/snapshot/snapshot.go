@@ -70,6 +70,16 @@ func Build(ctx context.Context, st *store.Store, herdrClient *herdr.Client, ghCl
 	if err != nil {
 		return ready.Snapshot{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	finishedAll, err := st.FinishedItems(ctx)
+	if err != nil {
+		return ready.Snapshot{}, err //nolint:wrapcheck // propagate context cancellation
+	}
+	var finished []store.Finished
+	for i := range finishedAll {
+		if finishedAll[i].Source == sourceName {
+			finished = append(finished, finishedAll[i])
+		}
+	}
 	byID := make(map[string]source.Item, len(items))
 	for _, it := range items {
 		byID[it.ID] = it
@@ -78,6 +88,7 @@ func Build(ctx context.Context, st *store.Store, herdrClient *herdr.Client, ghCl
 		External:   external,
 		Approvals:  approvals,
 		Workflows:  workflows,
+		Finished:   finished,
 		Items:      byID,
 		Claims:     claims,
 		Tabs:       tabs,

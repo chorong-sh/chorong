@@ -60,6 +60,36 @@ func TestSafetyRequireLeaf(t *testing.T) {
 		}
 	})
 
+	t.Run("all children done refused even with --force before any write", func(t *testing.T) {
+		t.Parallel()
+		for _, opts := range []Options{applyOpt, forceOpt} {
+			h := newHarness(t)
+			h.snap.Items["PRJ-124"] = source.Item{ID: "PRJ-124", Parent: h.id, Done: true}
+			err := h.start(h.snap, okGate, opts)
+			if err == nil || !strings.Contains(err.Error(), "all children done, needs closing, not work") {
+				t.Fatalf("opts=%+v error = %v", opts, err)
+			}
+			assertCalls(t, h.log, nil)
+			assertNoClaim(t, h.st, "jira:acme", h.id)
+		}
+	})
+
+	t.Run("all children done via finished history refused before any write", func(t *testing.T) {
+		t.Parallel()
+		for _, opts := range []Options{applyOpt, forceOpt} {
+			h := newHarness(t)
+			h.snap.Finished = []store.Finished{
+				{Source: "jira:acme", ID: "PRJ-124", Parent: h.id},
+			}
+			err := h.start(h.snap, okGate, opts)
+			if err == nil || !strings.Contains(err.Error(), "all children done, needs closing, not work") {
+				t.Fatalf("opts=%+v error = %v", opts, err)
+			}
+			assertCalls(t, h.log, nil)
+			assertNoClaim(t, h.st, "jira:acme", h.id)
+		}
+	})
+
 	t.Run("require_leaf false allows skip_types and open children", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
