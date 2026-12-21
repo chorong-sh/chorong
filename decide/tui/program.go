@@ -91,6 +91,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if extEdit := m.externalEditCmd(); extEdit != nil {
 		cmd = tea.Batch(cmd, extEdit)
 	}
+	if lookup := m.scheduleResetCmd(); lookup != nil {
+		cmd = tea.Batch(cmd, lookup)
+	}
 	return next, cmd
 }
 
@@ -124,6 +127,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
+	case scheduleResetMsg:
+		m.applyScheduleResets(msg)
+		return m, nil
 	case reloadMsg:
 		next, cmd := m.updateReload()
 		if bus := m.busReload(); bus != nil {
@@ -191,12 +197,30 @@ func (m *Model) waitPanelCmd() tea.Cmd {
 // updateKeyMsg routes one key: the external-editor prefix, then composer
 // editing keys, then chords, scrolling, and rune shortcuts.
 func (m *Model) updateKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.schedule != nil {
+		m.scheduleKey(msg)
+		return m, nil
+	}
+	if m.scheduled != nil {
+		m.scheduledListKey(msg)
+		return m, nil
+	}
 	if m.flagOverlayKeyMsg(msg) || m.goodOverlayKeyMsg(msg) || m.handoffOverlayKeyMsg(msg) {
 		return m, nil
 	}
 	if m.settingsEditing {
 		m.handleSettingsEditKey(msg)
 		return m, nil
+	}
+	if !m.modalOpen() && m.inComposerState() && m.matchAction("compose", msg, "compose.sendLater") {
+		switch {
+		case m.composing && m.composeFocus >= focusText:
+			m.beginSchedule(composerNote)
+			return m, nil
+		case m.replyFocus || m.replySend:
+			m.beginSchedule(composerReply)
+			return m, nil
+		}
 	}
 	if cmd, ok := m.updateFocusedComposerKey(msg); ok {
 		return m, cmd
@@ -517,7 +541,7 @@ func (m *Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Shift+drag is the terminal's selection bypass. Leave it alone.
 	// Capture off lets a plain drag select in the terminal. The bus-down
 	// and reply route prompts take only keys.
-	if !m.mouseOn || msg.Shift || m.snoozing || m.linkPick || m.confirmKind == confirmBusDown || m.confirmKind == confirmRoute {
+	if !m.mouseOn || msg.Shift || m.snoozing || m.linkPick || m.schedule != nil || m.scheduled != nil || m.confirmKind == confirmBusDown || m.confirmKind == confirmRoute {
 		return m, nil
 	}
 	if m.avatarPick {

@@ -113,6 +113,29 @@ brightness when its key works right now and dimmed when it does not
 box buttons while unfocused), dropped first at narrow widths, and
 omitted for an unbound action.
 
+## Send later
+
+In the local terminal Inbox, choose **Send later** beside **Send**, or
+press `Ctrl+l` while writing a new message or plain thread reply. Use the
+arrow keys or `j`/`k` to choose 5, 15, or 30 minutes. Custom time accepts
+the same formats as Snooze, such as `45m`, `17:30`, or `mon 9:00`.
+When `quotapace` has a recorded future reset for the selected recipient,
+the Send Later picker offers **After 5h reset** and **After weekly reset**.
+The reservation is scheduled one second after that reset. The recipient name
+is the default quotapace profile. Set `ui.scheduleQuotaProfiles` to map a
+recipient to another profile, for example `{"dev": "work"}`. Unavailable
+or expired reset times are omitted. Reply presets appear only when the thread
+has one unambiguous owner.
+
+Set `ui.keys["compose.sendLater"]` to change the shortcut.
+
+Press `g` then `l` to open Scheduled messages. Select a pending message
+and press `d` to cancel it before dispatch. Press `r` to refresh the list.
+Messages are picked up on the local Decide service's next follow pass,
+even when the Inbox is closed. A queued message was accepted by the
+transport and may still be awaiting delivery. Check failed or interrupted
+messages before sending again.
+
 ## Persistent drafts
 
 Unsent reply, free-text answer, compose, and forward drafts are saved to

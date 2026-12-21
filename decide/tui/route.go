@@ -1,6 +1,10 @@
 package tui
 
-import "github.com/chorong-sh/chorong/decide"
+import (
+	"strings"
+
+	"github.com/chorong-sh/chorong/decide"
+)
 
 // routeChoices is the key help after the reply route warning.
 func routeChoices() string {
@@ -25,22 +29,30 @@ func (m *Model) askRoute(item *decide.Item) bool {
 // routeKey answers the route prompt. w, b, and o send to the worker,
 // both, or the owner only. n and Esc cancel and keep the draft.
 func (m *Model) routeKey(r rune) error {
-	route := ""
 	switch r {
-	case 'w', 'W':
-		route = decide.RouteWorker
-	case 'b', 'B':
-		route = decide.RouteBoth
-	case 'o', 'O':
-		route = decide.RouteOwner
 	case 'n', 'N', '\x1b':
 		m.confirmKind = confirmNone
 		m.status = ""
 		return nil
-	default:
+	}
+	route := replyRouteChoice(string(r))
+	if route == "" {
 		return nil
 	}
 	m.confirmKind = confirmNone
 	m.replyRoute = route
 	return m.submitReply()
+}
+
+func replyRouteChoice(key string) string {
+	switch strings.ToLower(key) {
+	case "w":
+		return decide.RouteWorker
+	case "b":
+		return decide.RouteBoth
+	case "o":
+		return decide.RouteOwner
+	default:
+		return ""
+	}
 }

@@ -1018,6 +1018,7 @@ func inboxOptions(cfg decide.Config, stdout io.Writer, snoozed bool) tui.Options
 		Agentbus:          cfg.Recipients.Agentbus,
 		RecipientsTimeout: cfg.BusListTimeout(),
 		Snoozed:           snoozed,
+		ScheduleResets:    scheduledQuotaResets(cfg.UI.ScheduleQuotaProfiles, nil),
 		Avatars:           cfg.Avatars,
 		AvatarDefault:     cfg.AvatarDefault,
 		AvatarMono:        cfg.AvatarMono,

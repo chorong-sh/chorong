@@ -39,6 +39,7 @@ go_library(
         "quiet_archive.go",
         "reasons.go",
         "record.go",
+        "scheduled.go",
         "send.go",
         "settings.go",
         "shape.go",

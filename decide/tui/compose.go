@@ -69,6 +69,9 @@ func (m *Model) ShiftTab() {
 	if m.composeFocus > focusRecipient {
 		m.composeFocus--
 	}
+	if m.composeFocus == focusSendLater && !m.canSchedule(composerNote) {
+		m.composeFocus--
+	}
 	if m.composeFocus == focusText {
 		m.pullNote()
 		m.noteField.Focus()
@@ -136,6 +139,9 @@ func (m *Model) composeEnter() (bool, error) {
 		return false, nil
 	case focusSend:
 		return false, m.sendNote()
+	case focusSendLater:
+		m.beginSchedule(composerNote)
+		return false, nil
 	case focusDiscard:
 		m.discardCompose()
 		return false, nil
@@ -188,6 +194,9 @@ func (m *Model) advanceCompose() {
 		m.noteField.Blur()
 	}
 	if m.composeFocus < focusEditor {
+		m.composeFocus++
+	}
+	if m.composeFocus == focusSendLater && !m.canSchedule(composerNote) {
 		m.composeFocus++
 	}
 	if m.composeFocus == focusText {
@@ -589,17 +598,22 @@ func (m *Model) sendLine(width int) screenLine {
 	canAct := m.composeFocus >= focusText
 	specs := []btnSpec{
 		{name: "Send", hint: m.buttonKey("compose.send"), focused: m.composeFocus == focusSend, active: canAct, hitKind: hitSend},
-		{name: "Discard", hint: m.buttonKey("compose.discard"), focused: m.composeFocus == focusDiscard, active: canAct, hitKind: hitComposeDiscardBtn},
-		{name: "Save draft", hint: m.buttonKey("compose.cancel"), focused: m.composeFocus == focusSaveDraft, active: true, hitKind: hitComposeSaveDraft},
-		{name: "Edit in editor", hint: m.shortestButtonKey("edit.external"), focused: m.composeFocus == focusEditor, active: canAct, hitKind: hitComposeEditor},
 	}
+	if m.canSchedule(composerNote) {
+		specs = append(specs, btnSpec{name: "Send later", hint: m.buttonKey("compose.sendLater"), focused: m.composeFocus == focusSendLater, active: canAct, hitKind: hitSendLater})
+	}
+	specs = append(specs,
+		btnSpec{name: "Discard", hint: m.buttonKey("compose.discard"), focused: m.composeFocus == focusDiscard, active: canAct, hitKind: hitComposeDiscardBtn},
+		btnSpec{name: "Save draft", hint: m.buttonKey("compose.cancel"), focused: m.composeFocus == focusSaveDraft, active: true, hitKind: hitComposeSaveDraft},
+		btnSpec{name: "Edit in editor", hint: m.shortestButtonKey("edit.external"), focused: m.composeFocus == focusEditor, active: canAct, hitKind: hitComposeEditor},
+	)
 	build := func(showHints bool) (string, []hit, int) {
 		var parts []string
 		hits := make([]hit, 0, len(specs))
 		col := 1
 		for _, sp := range specs {
 			h := sp.hint
-			if !showHints {
+			if !showHints && sp.hitKind != hitSend {
 				h = ""
 			}
 			label := buttonLabel(sp.name, h, sp.focused, 0)

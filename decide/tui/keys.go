@@ -366,6 +366,7 @@ func (m *Model) runAction(action string) (bool, error) {
 		"goto.status":          func() (bool, error) { return false, m.showStatus() },
 		"goto.contacts":        func() (bool, error) { return false, m.showContacts() },
 		"goto.outbox":          func() (bool, error) { return false, m.showOutbox() },
+		"goto.scheduled":       func() (bool, error) { m.openScheduledList(); return false, nil },
 		"goto.asks":            func() (bool, error) { return false, m.showAsks() },
 		"goto.settings":        func() (bool, error) { return false, m.showSettings() },
 		"goto.top":             func() (bool, error) { return m.runGoToTop() },
@@ -825,6 +826,12 @@ func (m *Model) goToChordItems() (prefix string, items []struct{ key, name strin
 				name   string
 			}{"goto.outbox", "outbox"},
 		)
+	}
+	if m.scheduler() != nil {
+		gotoActions = append(gotoActions, struct {
+			action string
+			name   string
+		}{"goto.scheduled", "scheduled"})
 	}
 	if m.hasAsks() {
 		gotoActions = slices.Insert(gotoActions, len(gotoActions)-2,
