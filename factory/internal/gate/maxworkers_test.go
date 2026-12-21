@@ -53,6 +53,176 @@ func TestGateMaxWorkers(t *testing.T) {
 	}
 }
 
+func TestGateMaxWorkersScopesToTargetSource(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	d := config.Defaults{MaxInFlight: 10}
+	cleanGit := func(context.Context, string) (string, error) { return "", nil }
+
+	tests := []struct {
+		name        string
+		source      string
+		maxWorkers  int
+		tabs        []herdr.Tab
+		panes       []herdr.Pane
+		claims      []store.Claim
+		wantOK      bool
+		wantRunning int
+		wantReason  string
+	}{
+		{
+			name:       "unrelated open-tab claims do not consume target source slots",
+			source:     "github:tactics",
+			maxWorkers: 3,
+			tabs: []herdr.Tab{
+				{ID: "w0:tD", Label: "HIVEMIND-31", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "wR:t3X", Label: "CHORONG-175", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t1", Label: "tactics#907", AgentStatus: herdr.AgentStatusWorking},
+			},
+			panes: []herdr.Pane{
+				{ID: "w0:p1", TabID: "w0:tD", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/project-hivemind"},
+				{ID: "wR:p1", TabID: "wR:t3X", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/chorong"},
+				{ID: "w1:p1", TabID: "w1:t1", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-1"},
+			},
+			claims: []store.Claim{
+				{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", State: store.Started, TabID: "w0:tD"},
+				{Source: "github:chorong", ID: "chorong-sh/chorong#175", State: store.Started, TabID: "wR:t3X"},
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started, TabID: "w1:t1"},
+			},
+			wantOK:      true,
+			wantRunning: 1,
+		},
+		{
+			name:       "unrelated subagent and claimed entries do not consume target source slots",
+			source:     "github:tactics",
+			maxWorkers: 3,
+			claims: []store.Claim{
+				{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", State: store.Started},
+				{Source: "github:chorong", ID: "chorong-sh/chorong#175", State: store.Claimed},
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started},
+				{Source: "github:tactics", ID: "org/tactics#908", State: store.Claimed},
+			},
+			wantOK:      true,
+			wantRunning: 2,
+		},
+		{
+			name:       "target source reaching max_workers still refuses",
+			source:     "github:tactics",
+			maxWorkers: 3,
+			tabs: []herdr.Tab{
+				{ID: "w0:tD", Label: "HIVEMIND-31", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t1", Label: "tactics#907", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t2", Label: "tactics#908", AgentStatus: herdr.AgentStatusIdle},
+			},
+			panes: []herdr.Pane{
+				{ID: "w0:p1", TabID: "w0:tD", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/project-hivemind"},
+				{ID: "w1:p1", TabID: "w1:t1", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-1"},
+				{ID: "w1:p2", TabID: "w1:t2", AgentStatus: herdr.AgentStatusIdle, Cwd: "/repos/.tactics-worktrees/slot-2"},
+			},
+			claims: []store.Claim{
+				{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", State: store.Started, TabID: "w0:tD"},
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started, TabID: "w1:t1"},
+				{Source: "github:tactics", ID: "org/tactics#908", State: store.Started, TabID: "w1:t2"},
+				{Source: "github:tactics", ID: "org/tactics#909", State: store.Claimed},
+			},
+			wantOK:      false,
+			wantRunning: 3,
+			wantReason:  "3 running workers (max_workers 3)",
+		},
+		{
+			name:       "handed-off target claim with closed tab does not consume slot",
+			source:     "github:tactics",
+			maxWorkers: 3,
+			tabs: []herdr.Tab{
+				{ID: "w0:tD", Label: "HIVEMIND-31", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t1", Label: "tactics#907", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t2", Label: "tactics#908", AgentStatus: herdr.AgentStatusWorking},
+			},
+			panes: []herdr.Pane{
+				{ID: "w0:p1", TabID: "w0:tD", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/project-hivemind"},
+				{ID: "w1:p1", TabID: "w1:t1", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-1"},
+				{ID: "w1:p2", TabID: "w1:t2", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-2"},
+			},
+			claims: []store.Claim{
+				{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", State: store.Started, TabID: "w0:tD"},
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started, TabID: "w1:t1"},
+				{Source: "github:tactics", ID: "org/tactics#908", State: store.Started, TabID: "w1:t2"},
+				{Source: "github:tactics", ID: "org/tactics#906", State: store.HandedOff, TabID: "w1:t0"},
+			},
+			wantOK:      true,
+			wantRunning: 2,
+		},
+		{
+			name:       "untracked working tab in target checkout still counts toward max_workers",
+			source:     "github:tactics",
+			maxWorkers: 3,
+			tabs: []herdr.Tab{
+				{ID: "w1:t1", Label: "tactics#907", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t2", Label: "tactics#908", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t9", Label: "manual", AgentStatus: herdr.AgentStatusWorking},
+			},
+			panes: []herdr.Pane{
+				{ID: "w1:p1", TabID: "w1:t1", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-1"},
+				{ID: "w1:p2", TabID: "w1:t2", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/.tactics-worktrees/slot-2"},
+				{ID: "w1:p9", TabID: "w1:t9", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/tactics"},
+			},
+			claims: []store.Claim{
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started, TabID: "w1:t1"},
+				{Source: "github:tactics", ID: "org/tactics#908", State: store.Started, TabID: "w1:t2"},
+			},
+			wantOK:      false,
+			wantRunning: 3,
+			wantReason:  "3 running workers (max_workers 3)",
+		},
+		{
+			name:       "empty source keeps unscoped claim counting across sources",
+			source:     "",
+			maxWorkers: 2,
+			tabs: []herdr.Tab{
+				{ID: "w0:tD", Label: "HIVEMIND-31", AgentStatus: herdr.AgentStatusWorking},
+				{ID: "w1:t1", Label: "tactics#907", AgentStatus: herdr.AgentStatusWorking},
+			},
+			panes: []herdr.Pane{
+				{ID: "w0:p1", TabID: "w0:tD", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/project-hivemind"},
+				{ID: "w1:p1", TabID: "w1:t1", AgentStatus: herdr.AgentStatusWorking, Cwd: "/repos/tactics"},
+			},
+			claims: []store.Claim{
+				{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", State: store.Started, TabID: "w0:tD"},
+				{Source: "github:tactics", ID: "org/tactics#907", State: store.Started, TabID: "w1:t1"},
+			},
+			wantOK:      false,
+			wantRunning: 2,
+			wantReason:  "2 running workers (max_workers 2)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := Check(context.Background(), Inputs{
+				Tabs:         tc.tabs,
+				Panes:        tc.panes,
+				GitStatus:    cleanGit,
+				ActiveClaims: tc.claims,
+				Now:          now,
+				Source:       tc.source,
+				MaxWorkers:   tc.maxWorkers,
+			}, "/repos/tactics", d)
+			if res.OK != tc.wantOK {
+				t.Fatalf("OK = %t, want %t (reasons=%v)", res.OK, tc.wantOK, res.Reasons)
+			}
+			if res.RunningWorkers != tc.wantRunning {
+				t.Fatalf("RunningWorkers = %d, want %d", res.RunningWorkers, tc.wantRunning)
+			}
+			if tc.wantReason != "" {
+				if len(res.Reasons) != 1 || res.Reasons[0] != tc.wantReason {
+					t.Fatalf("reasons = %v, want [%q]", res.Reasons, tc.wantReason)
+				}
+			}
+		})
+	}
+}
+
 func TestGitWorktreeAddAndRemove(t *testing.T) {
 	t.Parallel()
 	mock := executor.NewMockExecutor()

@@ -512,6 +512,7 @@ type gateSrc struct {
 	name    string
 	cwd     string
 	pattern string
+	extra   string
 }
 
 type tabSpec struct {
@@ -563,6 +564,10 @@ start_prompt = "work {id}"
 `, src.name, token, cwd)
 		if src.pattern != "" {
 			fmt.Fprintf(&body, "pr_title_pattern = %q\n", src.pattern)
+		}
+		if src.extra != "" {
+			body.WriteString(strings.TrimSpace(src.extra))
+			body.WriteByte('\n')
 		}
 	}
 	path := filepath.Join(dir, "factory.toml")
@@ -999,4 +1004,137 @@ min_start_interval = "10m"
 		t.Fatalf("all cooldown stdout = %q", stdout)
 	}
 	assertGateCalls(t, mock, shared)
+}
+
+func TestGateSourceMaxWorkers(t *testing.T) {
+	cfgPath, cwds := writeGateConfig(t, `
+[defaults]
+max_in_flight = 10
+min_start_interval = "0s"
+`, gateSrc{name: "acme"}, gateSrc{
+		name:  "cub",
+		extra: "[source.worker]\nworktree = true\nmax_workers = 3\n",
+	})
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	old := time.Now().UTC().Add(-2 * time.Hour)
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		for _, c := range []store.Claim{
+			{Source: "jira:acme", ID: "ACME-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w0:tD"},
+			{Source: "jira:acme", ID: "ACME-2", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "wR:t3X"},
+			{Source: "jira:cub", ID: "CUB-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t1"},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	tabs := tabsJSON(
+		tabSpec{id: "w0:tD", label: "ACME-1", status: "working"},
+		tabSpec{id: "wR:t3X", label: "ACME-2", status: "working"},
+		tabSpec{id: "w1:t1", label: "CUB-1", status: "working"},
+	)
+	panes := panesJSON(
+		paneSpec{id: "w0:p1", tab: "w0:tD", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "wR:p1", tab: "wR:t3X", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
+	)
+
+	// 1 running worker in jira:cub (max_workers 3) plus 2 unrelated claims in jira:acme -> OK.
+	mock := gateMockPanes(t, tabs, panes, "", "", nil)
+	stdout, stderr, code := runCmd(t, "gate", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" || stdout != "OK: 3 in flight (max 10)\n" {
+		t.Fatalf("1/3 cub workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	assertGateCalls(t, mock, cwds["jira:cub"])
+
+	// Add 2 more running workers in jira:cub (now 3/3 in jira:cub, 5/10 in flight) -> refused by max_workers.
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		for _, c := range []store.Claim{
+			{Source: "jira:cub", ID: "CUB-2", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t2"},
+			{Source: "jira:cub", ID: "CUB-3", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t3"},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	tabs3 := tabsJSON(
+		tabSpec{id: "w0:tD", label: "ACME-1", status: "working"},
+		tabSpec{id: "wR:t3X", label: "ACME-2", status: "working"},
+		tabSpec{id: "w1:t1", label: "CUB-1", status: "working"},
+		tabSpec{id: "w1:t2", label: "CUB-2", status: "working"},
+		tabSpec{id: "w1:t3", label: "CUB-3", status: "working"},
+	)
+	panes3 := panesJSON(
+		paneSpec{id: "w0:p1", tab: "w0:tD", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "wR:p1", tab: "wR:t3X", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
+		paneSpec{id: "w1:p2", tab: "w1:t2", status: "working", cwd: cwds["jira:cub"]},
+		paneSpec{id: "w1:p3", tab: "w1:t3", status: "working", cwd: cwds["jira:cub"]},
+	)
+	mock = gateMockPanes(t, tabs3, panes3, "", "", nil)
+	stdout, stderr, code = runCmd(t, "gate", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" || stdout != "3 running workers (max_workers 3)\n" {
+		t.Fatalf("3/3 cub workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	assertGateCalls(t, mock, cwds["jira:cub"])
+
+	// JSON output agrees with text output.
+	mock = gateMockPanes(t, tabs3, panes3, "", "", nil)
+	stdout, stderr, code = runCmd(t, "gate", "--json", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("3/3 cub workers json: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	var got struct {
+		OK      bool     `json:"ok"`
+		Reasons []string `json:"reasons"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if got.OK || !slices.Equal(got.Reasons, []string{"3 running workers (max_workers 3)"}) {
+		t.Fatalf("json = %+v, want ok=false reasons=[3 running workers (max_workers 3)]", got)
+	}
+	assertGateCalls(t, mock, cwds["jira:cub"])
+}
+
+func TestGateSingleSourceMaxWorkersWithoutFlag(t *testing.T) {
+	cfgPath, cwds := writeGateConfig(t, `
+[defaults]
+max_in_flight = 10
+min_start_interval = "0s"
+`, gateSrc{
+		name:  "cub",
+		extra: "[source.worker]\nworktree = true\nmax_workers = 2\n",
+	})
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	old := time.Now().UTC().Add(-2 * time.Hour)
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		for _, c := range []store.Claim{
+			{Source: "jira:other", ID: "OTHER-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w0:tD"},
+			{Source: "jira:cub", ID: "CUB-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t1"},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	tabs := tabsJSON(
+		tabSpec{id: "w0:tD", label: "OTHER-1", status: "working"},
+		tabSpec{id: "w1:t1", label: "CUB-1", status: "working"},
+	)
+	panes := panesJSON(
+		paneSpec{id: "w0:p1", tab: "w0:tD", status: "working", cwd: t.TempDir()},
+		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
+	)
+
+	mock := gateMockPanes(t, tabs, panes, "", "", nil)
+	stdout, stderr, code := runCmd(t, "gate", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" || stdout != "OK: 2 in flight (max 10)\n" {
+		t.Fatalf("single source 1/2 workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	assertGateCalls(t, mock, cwds["jira:cub"])
 }

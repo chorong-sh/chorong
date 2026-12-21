@@ -1189,3 +1189,110 @@ min_start_interval = "10m"
 		t.Fatal(err)
 	}
 }
+
+func TestStartSourceMaxWorkersAlignedWithGate(t *testing.T) {
+	cfgPath, cwds := writeGateConfig(t, `
+[defaults]
+max_in_flight = 10
+min_start_interval = "0s"
+`, gateSrc{name: "acme"}, gateSrc{
+		name:  "cub",
+		extra: "[source.worker]\nworktree = true\nmax_workers = 3\n",
+	})
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	old := time.Now().UTC().Add(-2 * time.Hour)
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		for _, c := range []store.Claim{
+			{Source: "jira:acme", ID: "ACME-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w0:tD"},
+			{Source: "jira:acme", ID: "ACME-2", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "wR:t3X"},
+			{Source: "jira:cub", ID: "CUB-1", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t1"},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		items := []source.Item{
+			{Source: "jira:cub", ID: "CUB-4", Title: "Fourth cub", URL: "https://example.test/browse/CUB-4", Type: "Task", State: "To Do"},
+		}
+		if err := st.UpsertItems(ctx, "jira:cub", items); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncState(ctx, "jira:cub", day1, day1); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMe(ctx, "jira:cub", "ada"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cubSrc := &fake.Source{
+		SourceName: "jira:cub",
+		Account:    "ada",
+		Items: map[string]source.Item{
+			"CUB-4": {Source: "jira:cub", ID: "CUB-4", Title: "Fourth cub", State: "To Do"},
+		},
+	}
+	useSources(t, map[string]*fake.Source{"acme": startFake(), "cub": cubSrc})
+
+	tabs1 := tabsJSON(
+		tabSpec{id: "w0:tD", label: "ACME-1", status: "working"},
+		tabSpec{id: "wR:t3X", label: "ACME-2", status: "working"},
+		tabSpec{id: "w1:t1", label: "CUB-1", status: "working"},
+	)
+	panes1 := panesJSON(
+		paneSpec{id: "w0:p1", tab: "w0:tD", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "wR:p1", tab: "wR:t3X", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
+	)
+
+	// 1/3 running workers in jira:cub + 2 in jira:acme -> start passes gate.
+	mock := startMockFull(t, rankWorkspaces, tabs1, panes1, false, cwds["jira:cub"], nil)
+	stdout, stderr, code := runCmd(t, "start", "CUB-4", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("1/3 cub workers start: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "claim    CUB-4") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3/3 running workers in jira:cub -> start refuses with the same reason as gate.
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		for _, c := range []store.Claim{
+			{Source: "jira:cub", ID: "CUB-2", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t2"},
+			{Source: "jira:cub", ID: "CUB-3", ClaimedAt: old, Machine: "laptop", State: store.Started, UpdatedAt: old, TabID: "w1:t3"},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	tabs3 := tabsJSON(
+		tabSpec{id: "w0:tD", label: "ACME-1", status: "working"},
+		tabSpec{id: "wR:t3X", label: "ACME-2", status: "working"},
+		tabSpec{id: "w1:t1", label: "CUB-1", status: "working"},
+		tabSpec{id: "w1:t2", label: "CUB-2", status: "working"},
+		tabSpec{id: "w1:t3", label: "CUB-3", status: "working"},
+	)
+	panes3 := panesJSON(
+		paneSpec{id: "w0:p1", tab: "w0:tD", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "wR:p1", tab: "wR:t3X", status: "working", cwd: cwds["jira:acme"]},
+		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
+		paneSpec{id: "w1:p2", tab: "w1:t2", status: "working", cwd: cwds["jira:cub"]},
+		paneSpec{id: "w1:p3", tab: "w1:t3", status: "working", cwd: cwds["jira:cub"]},
+	)
+	mock = startMockFull(t, rankWorkspaces, tabs3, panes3, false, cwds["jira:cub"], nil)
+	stdout, stderr, code = runCmd(t, "start", "CUB-4", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitStartRefused {
+		t.Fatalf("3/3 cub workers start: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "blocked  yes") || !strings.Contains(stderr, "3 running workers (max_workers 3)") {
+		t.Fatalf("3/3 cub workers start: stdout = %q stderr = %q", stdout, stderr)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+}

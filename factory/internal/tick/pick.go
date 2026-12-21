@@ -89,6 +89,7 @@ func (e *Engine) gate(ctx context.Context, at time.Time, first candidate, panes 
 		// race, so no one item owns the lease here: only a free lease is usable.
 		LeaseGate:               e.Config.Lease.Gate,
 		Lease:                   e.Lease,
+		Source:                  first.key,
 		MaxWorkers:              first.cfg.Worker.MaxWorkers,
 		Worktree:                first.cfg.Worker.Worktree,
 		CapExcludesClaimsWithPR: e.Config.Gate.CapExcludesClaimsWithPR,
@@ -111,11 +112,7 @@ func (e *Engine) startRanked(ctx context.Context, at time.Time, ranked []candida
 	if maxWorkers <= 1 || !e.Apply {
 		return e.startUpTo(ctx, at, ranked, 1, res)
 	}
-	claims, err := e.Store.ActiveClaims(ctx)
-	if err != nil {
-		return err //nolint:wrapcheck // propagate context cancellation
-	}
-	limit := min(maxWorkers-len(claims), res.MaxInFlight-res.InFlight)
+	limit := min(maxWorkers-res.RunningWorkers, res.MaxInFlight-res.InFlight)
 	if limit < 1 {
 		limit = 1
 	}
@@ -127,7 +124,14 @@ func (e *Engine) startUpTo(ctx context.Context, at time.Time, ranked []candidate
 	stale := make([]string, 0, maxStartAttempts)
 	attempts := 0
 	started := 0
+	targetSource := ""
+	if len(ranked) > 0 {
+		targetSource = ranked[0].key
+	}
 	for _, cand := range ranked {
+		if started > 0 && cand.key != targetSource {
+			continue
+		}
 		if started >= limit || attempts == maxStartAttempts+limit-1 {
 			break
 		}

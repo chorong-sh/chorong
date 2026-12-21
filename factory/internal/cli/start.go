@@ -257,8 +257,9 @@ func startGate(ctx context.Context, st *store.Store, snap ready.Snapshot, src co
 		LeaseGate:               cfg.Lease.Gate,
 		Lease:                   gate.LeaseReader(agentbus.NewClient(exec, "agentbus")),
 		LeaseOwner:              owner,
-		MaxWorkers:              cfg.Worker.MaxWorkers,
-		Worktree:                cfg.Worker.Worktree,
+		Source:                  srcKey,
+		MaxWorkers:              src.Worker.MaxWorkers,
+		Worktree:                src.Worker.Worktree,
 		CapExcludesClaimsWithPR: cfg.Gate.CapExcludesClaimsWithPR,
 		SkipMaxInFlight:         fixPass,
 	}, src.Cwd, defaults), nil

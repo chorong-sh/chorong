@@ -104,6 +104,10 @@ func gateInputs(ctx context.Context, st *store.Store, cfg *config.Config, only s
 	if err != nil {
 		return gate.Inputs{}, config.Defaults{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	targetSource, worker, err := gateWorker(cfg, only)
+	if err != nil {
+		return gate.Inputs{}, config.Defaults{}, err
+	}
 	defaults := cfg.Defaults
 	defaults.MinStartInterval = minInterval
 	exec := newCommandExec()
@@ -149,10 +153,37 @@ func gateInputs(ctx context.Context, st *store.Store, cfg *config.Config, only s
 		Now:                     nowUTC(),
 		LeaseGate:               cfg.Lease.Gate,
 		Lease:                   gate.LeaseReader(agentbus.NewClient(exec, "agentbus")),
-		MaxWorkers:              cfg.Worker.MaxWorkers,
-		Worktree:                cfg.Worker.Worktree,
+		Source:                  targetSource,
+		MaxWorkers:              worker.MaxWorkers,
+		Worktree:                worker.Worktree,
 		CapExcludesClaimsWithPR: cfg.Gate.CapExcludesClaimsWithPR,
 	}, defaults, nil
+}
+
+// gateWorker resolves the target source key and effective worker settings for
+// gate. When scoped to a single source (or when only one source is configured),
+// that source's [source.worker] settings apply and running workers are scoped
+// to that source; otherwise top-level [worker] applies across all sources.
+func gateWorker(cfg *config.Config, only string) (string, config.Worker, error) {
+	if only != "" {
+		srcs, err := sourcesFor(cfg, only)
+		if err != nil {
+			return "", config.Worker{}, err
+		}
+		return only, srcs[0].Worker, nil
+	}
+	srcs, err := sourcesFor(cfg, "")
+	if err != nil {
+		return "", config.Worker{}, err
+	}
+	if len(srcs) == 1 {
+		key, err := sourceKey(srcs[0].Kind, srcs[0].Name)
+		if err != nil {
+			return "", config.Worker{}, err
+		}
+		return key, srcs[0].Worker, nil
+	}
+	return "", cfg.Worker, nil
 }
 
 // gateStartCheck resolves the last-start timestamp(s) and min_start_interval for

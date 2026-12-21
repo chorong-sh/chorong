@@ -90,6 +90,11 @@ type Inputs struct {
 	// status --all`). CheckLane reads it for a remote lane, to count a
 	// claim that holds <machine>:<checkout> as a running worker. Nil skips that.
 	Leases func(ctx context.Context) ([]agentbus.Status, error)
+	// Source is the target source key (kind:name) being evaluated, when checking
+	// a specific source. When non-empty, countRunningWorkers counts only
+	// ActiveClaims belonging to this source so unrelated sources do not consume
+	// its max_workers slots.
+	Source string
 	// MaxWorkers caps concurrent running workers when > 1 (non-lane mode).
 	// Values <= 1 keep the single-worker check (any working tab refuses).
 	MaxWorkers int
@@ -143,6 +148,9 @@ type Result struct {
 	// HasWorkingAgent is true when a counted working agent or active lease
 	// holder is present in the target checkout.
 	HasWorkingAgent bool `json:"-"`
+	// RunningWorkers is the number of running workers counted for the target
+	// source when MaxWorkers > 1.
+	RunningWorkers int `json:"-"`
 }
 
 // Check reports whether it is safe to start another agent in cwd.
@@ -155,9 +163,11 @@ func Check(ctx context.Context, in Inputs, cwd string, d config.Defaults) Result
 	lease := leaseCheck(ctx, in, cwd)
 	notes := slices.Clone(lease.notes)
 	hasWorking := leaseHasHolder(lease)
+	var runningWorkers int
 	if in.MaxWorkers > 1 {
-		workReasons, working := parallelWorkingState(in, cwd)
+		workReasons, running, working := parallelWorkingState(in, cwd)
 		reasons = append(reasons, workReasons...)
+		runningWorkers = running
 		hasWorking = hasWorking || working
 	} else {
 		workReasons, workNotes, working := singleWorkingState(in, cwd, lease)
@@ -187,6 +197,7 @@ func Check(ctx context.Context, in Inputs, cwd string, d config.Defaults) Result
 		LeaseGate:       in.LeaseGate,
 		CheckoutReasons: ckReasons,
 		HasWorkingAgent: hasWorking,
+		RunningWorkers:  runningWorkers,
 	}, flight, counted, d.MaxInFlight)
 }
 
@@ -309,28 +320,28 @@ func singleWorkingState(in Inputs, cwd string, lease leaseOutcome) ([]string, []
 	return append(tabReasons, missing...), nil, hasWorking
 }
 
-func parallelWorkingState(in Inputs, cwd string) ([]string, bool) {
+func parallelWorkingState(in Inputs, cwd string) ([]string, int, bool) {
 	if reason := validateWorkingInputs(in); reason != "" {
-		return []string{reason}, false
+		return []string{reason}, 0, false
 	}
 	byID, reason := tabIndex(in.Tabs)
 	if reason != "" {
-		return []string{reason}, false
+		return []string{reason}, 0, false
 	}
 	roots, reason := checkoutRoots(in, cwd)
 	if reason != "" {
-		return []string{reason}, false
+		return []string{reason}, 0, false
 	}
 	if missing := missingPaneTabs(in, byID, stringSet(in.IgnorePanes)); len(missing) > 0 {
-		return missing, false
+		return missing, 0, false
 	}
 	ignoredPanes := stringSet(in.IgnorePanes)
 	hasWorking := len(countedWorkingTabs(in, byID, roots, ignoredPanes)) > 0
 	running := countRunningWorkers(in, byID, roots)
 	if running >= in.MaxWorkers {
-		return []string{fmt.Sprintf("%d running workers (max_workers %d)", running, in.MaxWorkers)}, hasWorking
+		return []string{fmt.Sprintf("%d running workers (max_workers %d)", running, in.MaxWorkers)}, running, hasWorking
 	}
-	return nil, hasWorking
+	return nil, running, hasWorking
 }
 
 func leaseHasHolder(lease leaseOutcome) bool {
@@ -345,6 +356,9 @@ func countRunningWorkers(in Inputs, byID map[string]herdr.Tab, roots []string) i
 	claimTabs := make(map[string]struct{}, len(in.ActiveClaims))
 	running := 0
 	for _, claim := range in.ActiveClaims {
+		if in.Source != "" && claim.Source != in.Source {
+			continue
+		}
 		if claim.TabID != "" {
 			claimTabs[claim.TabID] = struct{}{}
 		}

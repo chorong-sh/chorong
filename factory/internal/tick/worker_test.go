@@ -325,3 +325,61 @@ func TestTickWorktreeSlotReuseAfterSettle(t *testing.T) {
 		t.Fatalf("PRJ-3 worktree = %q, want reused %q", c3.Worktree, slot1Dir)
 	}
 }
+
+func TestTickSourceMaxWorkersIgnoresUnrelatedSources(t *testing.T) {
+	items := []source.Item{
+		readyItem("PRJ-1", "First"),
+		readyItem("PRJ-2", "Second"),
+		readyItem("PRJ-3", "Third"),
+		readyItem("PRJ-4", "Fourth"),
+	}
+	env := newTickEnv(t, items, true, false)
+	env.eng.Config.Defaults.MaxInFlight = 10
+	env.eng.Config.Defaults.MinStartInterval = 0
+	env.eng.Config.Sources[0].Worker = config.Worker{
+		Spawner:    config.SpawnerSubagent,
+		Agent:      "claude",
+		MaxWorkers: 3,
+	}
+	env.eng.Agent = nil
+	env.eng.Only = "jira:acme"
+
+	// Two open-tab active claims in unrelated sources must not consume jira:acme's 3 slots.
+	otherCwd1 := filepath.Join(t.TempDir(), "other-1")
+	otherCwd2 := filepath.Join(t.TempDir(), "other-2")
+	env.herd.tabs = []herdr.Tab{
+		{ID: "w0:tD", WorkspaceID: "w0", Label: "HIVEMIND-31", AgentStatus: herdr.AgentStatusWorking, PaneCount: 1},
+		{ID: "wR:t3X", WorkspaceID: "wR", Label: "CHORONG-175", AgentStatus: herdr.AgentStatusWorking, PaneCount: 1},
+	}
+	env.herd.panes = []herdr.Pane{
+		{ID: "w0:p1", TabID: "w0:tD", WorkspaceID: "w0", AgentStatus: herdr.AgentStatusWorking, Cwd: otherCwd1},
+		{ID: "wR:p1", TabID: "wR:t3X", WorkspaceID: "wR", AgentStatus: herdr.AgentStatusWorking, Cwd: otherCwd2},
+	}
+	for _, c := range []store.Claim{
+		{Source: "github:project-hivemind", ID: "roboco-io/project-hivemind#31", ClaimedAt: env.now, Machine: "host", State: store.Started, UpdatedAt: env.now, TabID: "w0:tD", WorkspaceID: "w0"},
+		{Source: "github:chorong", ID: "chorong-sh/chorong#175", ClaimedAt: env.now, Machine: "host", State: store.Started, UpdatedAt: env.now, TabID: "wR:t3X", WorkspaceID: "wR"},
+	} {
+		if err := env.st.InsertClaim(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := env.eng.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(env.src.claimIDs()); got != 3 {
+		t.Fatalf("claimed %d items (%v), want 3; out:\n%s", got, env.src.claimIDs(), env.out.String())
+	}
+
+	// Next tick with 3 running jira:acme workers refuses PRJ-4 with max_workers 3.
+	env.out.Reset()
+	if err := env.eng.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(env.src.claimIDs()); got != 3 {
+		t.Fatalf("claimed %d items (%v), want still 3", got, env.src.claimIDs())
+	}
+	if out := env.out.String(); !strings.Contains(out, "gate: 3 running workers (max_workers 3)") {
+		t.Fatalf("second tick output = %q, want gate: 3 running workers (max_workers 3)", out)
+	}
+}
