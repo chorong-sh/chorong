@@ -401,6 +401,7 @@ Available Commands:
   gate         Report whether another agent can start now
   help         Help about any command
   hold         Create a hold file that blocks new starts
+  in-use       Check whether an active claim covers a workspace path
   init         Scaffold factory.toml for the current git repository
   link         Record that blocker blocks blocked
   logs         Show the run history
@@ -751,6 +752,22 @@ Flags:
   -h, --help            help for hold
       --owner string    name recorded as the hold owner
       --reason string   reason recorded in the hold file
+
+Global Flags:
+      --config string      path to config file
+      --log-level string   log level: debug, info, warn, or error (default "info")
+```
+
+### `factory in-use --help`
+
+```text
+Check whether an active claim covers a workspace path
+
+Usage:
+  factory in-use <path> [flags]
+
+Flags:
+  -h, --help   help for in-use
 
 Global Flags:
       --config string      path to config file
@@ -1277,3 +1294,4 @@ These are the steps in [design.md](design.md) §14. Do them in order. The GitHub
 - `3` means `start` refused before changing anything (`factory start <id>: refused, nothing changed: <reason>`).
 - `4` means `start` failed after claiming and kept the claim (`factory start <id>: failed after claim; claim kept: <next step>`).
 - `5` means `start` failed after claiming and released the claim (`factory start <id>: failed after claim; claim released: <next step>`).
+- `in-use <path>` uses a dedicated check contract: `0` means an active local claim covers `<path>` (`in use: claim`), `1` means no active claim covers `<path>` (`not in use`), and `2` means any error or doubt (bad usage, missing/corrupt config or store, unresolved active claim, or timeout).

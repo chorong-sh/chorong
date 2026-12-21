@@ -80,6 +80,8 @@ type Args struct {
 	Why    string `json:"why,omitempty"`
 	// All asks status for every checkout the daemon has seen.
 	All bool `json:"all,omitempty"`
+	// NoPane asks status to skip live pane-state probes.
+	NoPane bool `json:"noPane,omitempty"`
 	// Tree is what the CLI found in the checkout's working tree: empty
 	// when clean, else why it needs adopt (dirty, rebase in progress).
 	Tree string `json:"tree,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter/herdr"
@@ -73,6 +74,16 @@ func hubRouted(ctx context.Context) bool {
 // tunnel when it answers, else ssh. bound shortens the ssh timeouts for
 // lease check and the hook, which must give up within leaseHookTimeout.
 func leaseHubRoute(ctx context.Context, cfg config.Config, env []string, bound bool, stderr io.Writer) (context.Context, error) {
+	var timeout time.Duration
+	if bound {
+		timeout = leaseHookTimeoutVal(ctx)
+	}
+	return leaseHubRouteWithin(ctx, cfg, env, timeout, stderr)
+}
+
+// leaseHubRouteWithin returns ctx routed to the hub for lease requests.
+// A positive timeout bounds the ssh connect and command deadlines.
+func leaseHubRouteWithin(ctx context.Context, cfg config.Config, env []string, timeout time.Duration, stderr io.Writer) (context.Context, error) {
 	routed, ok, err := openTunnel(ctx, cfg, "lease", env, stderr)
 	if err != nil {
 		return ctx, err
@@ -81,8 +92,7 @@ func leaseHubRoute(ctx context.Context, cfg config.Config, env []string, bound b
 		return routed, nil
 	}
 	r := sshRoute{hub: agentHub(cfg, env), env: env, cfg: cfg}
-	if bound {
-		timeout := leaseHookTimeoutVal(ctx)
+	if timeout > 0 {
 		r.hub.ConnectTimeout = timeout / 3
 		r.hub.Deadline = timeout / 2
 	}

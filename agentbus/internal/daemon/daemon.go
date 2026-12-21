@@ -999,7 +999,9 @@ func (s *server) leaseOp(req Request, args lease.Args) Response {
 		if err == nil {
 			r.Takeover = s.live.Load().timing.Takeover
 			r.Now = s.now().UTC().Format(time.RFC3339)
-			s.fillHolderPanes(r.Leases)
+			if !args.NoPane {
+				s.fillHolderPanes(r.Leases)
+			}
 		}
 		return leaseResponse(r, err)
 	case "lease-adopt-begin", "lease-adopt":

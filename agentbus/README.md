@@ -266,7 +266,7 @@ handle: herdr:local/default/w1:p1
 | `status [--json] <id>...`         | Print id, state, client id when set, and how long it has waited. `--json` takes several ids.   |
 | `log`                             | Read the daemon event log.                                                                     |
 | `outbox <ls|flush> [--watch]`     | List or flush hub-mode messages waiting on this machine.                                       |
-| `lease <subcommand>`              | Guard a shared checkout. See [the lease](docs/lease.md).                               |
+| `lease <subcommand>`              | Guard a shared checkout (including `lease in-use <path>` workspace check). See [the lease](docs/lease.md). |
 | `jobs <subcommand>`               | Enqueue, claim, and settle jobs; hold the queue; `jobs runner` runs them. See [the job queue](docs/jobs.md). |
 | `mem [--json]`                    | Memory per local agent pane. See [memory](docs/hibernate.md).                          |
 | `hibernate <name or handle>...`   | Stop idle agents but keep their panes and names. See [hibernation](docs/hibernate.md). |
@@ -358,6 +358,28 @@ returns partial results.
   and exits `3`. Each dialog entry reports `pane`, `agent_name`,
   `machine`, matched `rule`, and one-line truncated `text`. Invalid
   regexes in `dialog_rules` fail loud on config load with exit `2`.
+
+#### Workspace in-use check (`lease in-use`)
+
+`agentbus lease in-use <path>` is a read-only check for external cleanup tools
+(such as `diskreclaim`) that asks the daemon for all leases without starting
+the daemon or probing live pane states, and maps `<path>` to a lease on this
+machine as follows:
+
+- Canonicalize `<path>` and each local lease's checkout path (absolute path
+  with symlinks resolved along the longest existing prefix).
+- Consider only leases keyed to this machine (`local` in standalone mode, or
+  `machine` in hub mode).
+- Match on whole path components (`/a/b` covers `/a/b` and `/a/b/c`, not
+  `/a/bc`).
+- Exit `0` (`in use: lease`) when any matching lease is `held`, `paused`,
+  `releasing`, or `needs-adopt`.
+- Exit `1` (`not in use`) only when the daemon positively answered and no
+  active lease covers `<path>` (including `free` leases and leases on other
+  machines).
+- Exit `2` with a one-line error on stderr on any doubt: missing or extra
+  path, unreachable daemon or hub, parse error, unknown lease state, or
+  exceeding the 5-second internal timeout.
 
 #### Dialog notifications
 

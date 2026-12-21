@@ -59,6 +59,7 @@ func newRoot(ctx context.Context, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newGateCmd(ctx))
 	root.AddCommand(newHoldCmd())
 	root.AddCommand(newReleaseHoldCmd())
+	root.AddCommand(newInUseCmd(ctx))
 	root.AddCommand(newInitCmd(ctx))
 	root.AddCommand(newAdoptCmd(ctx))
 	root.AddCommand(newClaimPRCmd(ctx))

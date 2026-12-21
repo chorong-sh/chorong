@@ -64,6 +64,7 @@ type cmdHooks struct {
 	policyTicks       func(time.Duration) (<-chan time.Time, func())
 	policyTicked      func()
 	leaseHookTimeout  time.Duration
+	leaseInUseTimeout time.Duration
 	tunnelExitStatus  func(context.Context, []string) (int, bool)
 	doctorProbe       func(string, []string) remotecall.Probe
 	listDoctorProcs   func(context.Context) ([]doctorProc, error)
@@ -129,6 +130,9 @@ func mergeHibAndDoctorHooks(h, cur cmdHooks) cmdHooks {
 	}
 	if h.leaseHookTimeout == 0 {
 		h.leaseHookTimeout = cur.leaseHookTimeout
+	}
+	if h.leaseInUseTimeout == 0 {
+		h.leaseInUseTimeout = cur.leaseInUseTimeout
 	}
 	if h.tunnelExitStatus == nil {
 		h.tunnelExitStatus = cur.tunnelExitStatus
@@ -272,6 +276,13 @@ func leaseHookTimeoutVal(ctx context.Context) time.Duration {
 	return leaseHookTimeout
 }
 
+func leaseInUseTimeoutVal(ctx context.Context) time.Duration {
+	if d := hooksFrom(ctx).leaseInUseTimeout; d > 0 {
+		return d
+	}
+	return leaseInUseTimeout
+}
+
 func run(ctx context.Context, args, env []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && isHelpFlag(args[0]) {
 		printUsage(stdout)
@@ -297,7 +308,9 @@ func run(ctx context.Context, args, env []string, stdin io.Reader, stdout, stder
 		return code
 	}
 	cfg, cfgErr := hubSettings(env)
-	maybeFlush(ctx, cfg, cfgErr, env)
+	if !isLeaseInUseCmd(args) {
+		maybeFlush(ctx, cfg, cfgErr, env)
+	}
 	if len(args) == 0 || !localCommands[args[0]] {
 		if cfgErr != nil {
 			fmt.Fprintf(stderr, "agentbus: %s\n", cfgErr)

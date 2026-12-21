@@ -169,8 +169,8 @@ func commands() []command {
 		},
 		{
 			name:    "lease",
-			summary: "Claim, extend, leave, check, release, or adopt the lease on a guarded checkout; takeover, pause, unshare, or resume it as the user; status shows who holds it; hook and install-hook enforce it in Claude Code and Antigravity.",
-			usage:   "agentbus lease <claim|extend|leave|status|check|release|adopt|takeover|pause|unshare|resume|hook|install-hook> [flags]",
+			summary: "Claim, extend, leave, check, in-use, release, or adopt the lease on a guarded checkout; takeover, pause, unshare, or resume it as the user; status shows who holds it; hook and install-hook enforce it in Claude Code and Antigravity.",
+			usage:   "agentbus lease <claim|extend|leave|status|check|in-use|release|adopt|takeover|pause|unshare|resume|hook|install-hook> [flags]",
 			flags:   leaseFlagsHelp,
 			example: `agentbus lease claim --for 40m --why "issue 623"`,
 			run:     runLease,

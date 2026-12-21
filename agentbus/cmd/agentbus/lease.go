@@ -88,6 +88,13 @@ status [--all | --guarded]
 check    exit 0 when you hold the lease for --path or --path is not
          guarded, 1 with a one-line reason when you do not, 3 when it
          cannot tell; an unguarded path never contacts the daemon
+in-use <path>
+         read-only check for whether an active lease (held, paused,
+         releasing, or needs-adopt) covers <path> on this machine.
+         Compares canonical paths on whole path components. Prints at
+         most one short line and exits 0 (in use), 1 (not in use), or
+         2 (unreachable daemon, parse error, missing path, or timeout).
+         Never starts the daemon.
 release  holder only: for a needs-adopt lease, skip git and hand it on
          still needs-adopt with the same backup ref to the next live
          waiter (or unassigned). Otherwise refuse a dirty tree (modified,
@@ -273,6 +280,8 @@ func runLease(ctx context.Context, args, env []string, stdin io.Reader, stdout, 
 		switch args[0] {
 		case "hook":
 			return leaseHook(ctx, args[1:], env, stdin, stdout, stderr)
+		case "in-use":
+			return leaseInUse(ctx, args[1:], env, stdout, stderr)
 		case "install-hook":
 			return leaseInstallHook(args[1:], env, stdout, stderr)
 		case "forward":

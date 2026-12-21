@@ -64,6 +64,31 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
+// OpenReadOnly opens an existing factory database at path in read-only mode
+// without creating directories, creating files, changing journal mode, or
+// running migrations.
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("store path: expected a non-empty path, found empty")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("store path %s: %w", path, err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("store path %s: %w", abs, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("store path %s: expected a file, found a directory", abs)
+	}
+	db, err := sqlitedb.OpenReadOnly(ctx, abs)
+	if err != nil {
+		return nil, fmt.Errorf("open store %s: %w", abs, err)
+	}
+	return &Store{db: db}, nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error {
 	if err := s.db.Close(); err != nil {
@@ -72,32 +97,42 @@ func (s *Store) Close() error {
 	return nil
 }
 
+// DefaultPathE returns $XDG_STATE_HOME/factory/factory.db, or
+// ~/.local/state/factory/factory.db when XDG_STATE_HOME is unset.
+func DefaultPathE(env config.Env) (string, error) {
+	if env.LookupEnv == nil {
+		return "", errors.New("store path: expected LookupEnv, found nil")
+	}
+	if dir, ok := env.LookupEnv("XDG_STATE_HOME"); ok {
+		if dir == "" {
+			return "", errors.New("XDG_STATE_HOME: expected a non-empty path, found empty")
+		}
+		return filepath.Join(dir, "factory", "factory.db"), nil
+	}
+	if env.HomeDir == nil {
+		return "", errors.New("store path: expected HomeDir, found nil")
+	}
+	home, err := env.HomeDir()
+	if err != nil {
+		return "", fmt.Errorf("home directory: expected a path, found error %w", err)
+	}
+	if home == "" {
+		return "", errors.New("home directory: expected a non-empty path, found empty")
+	}
+	return filepath.Join(home, ".local", "state", "factory", "factory.db"), nil
+}
+
 // DefaultPath returns $XDG_STATE_HOME/factory/factory.db.
 // When XDG_STATE_HOME is unset, it returns ~/.local/state/factory/factory.db.
 // An empty XDG_STATE_HOME, a nil LookupEnv or HomeDir, or an empty home panics.
 // The planned signature returns a string, so an unusable env fails loud
 // instead of inventing a path.
 func DefaultPath(env config.Env) string {
-	if env.LookupEnv == nil {
-		panic("store path: expected LookupEnv, found nil")
-	}
-	if dir, ok := env.LookupEnv("XDG_STATE_HOME"); ok {
-		if dir == "" {
-			panic("XDG_STATE_HOME: expected a non-empty path, found empty")
-		}
-		return filepath.Join(dir, "factory", "factory.db")
-	}
-	if env.HomeDir == nil {
-		panic("store path: expected HomeDir, found nil")
-	}
-	home, err := env.HomeDir()
+	p, err := DefaultPathE(env)
 	if err != nil {
-		panic(fmt.Sprintf("home directory: expected a path, found error %v", err))
+		panic(err.Error())
 	}
-	if home == "" {
-		panic("home directory: expected a non-empty path, found empty")
-	}
-	return filepath.Join(home, ".local", "state", "factory", "factory.db")
+	return p
 }
 
 // closeRows closes rows and keeps err when the close fails and err is still nil.

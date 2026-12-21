@@ -26,6 +26,7 @@ agentbus lease extend --for 20m
 agentbus lease leave
 agentbus lease status --all
 agentbus lease check --path src/main.go
+agentbus lease in-use /home/u/src/repo
 agentbus lease release
 agentbus lease adopt
 agentbus lease takeover
@@ -42,6 +43,7 @@ agentbus lease install-hook
 | `leave` | Leave the queue, or hand a `needs-adopt` lease on without adopting. |
 | `status [--all]`, `status --guarded` | Holder (with live pane state `busy`, `idle`, `gone`, or `unknown` with adapter error detail, bid end, and `overdue by X`), state, `takeover blocked:` reason when overdue/dead, and queue. `--all` lists every checkout the daemon has seen. `--guarded` only tells whether `--path` is in a guarded checkout, from this machine's `lease_checkouts`, without contacting the daemon or hub; it exits 0 either way, and `--json` prints `{"guarded": true, "checkout": "<key>"}` or `{"guarded": false}`. Tools such as prsync use it to skip unguarded checkouts. |
 | `check` | Exit 0 when you hold the lease or the path is not guarded, 1 with a one-line reason when you do not, 3 when it cannot tell. |
+| `in-use <path>` | Read-only workspace check (never starts the daemon). Canonicalizes `<path>` and each lease checkout on this machine (`local` or `machine` in hub mode) and matches on whole path components (`/a/b` covers `/a/b` and `/a/b/c`, not `/a/bc`). Prints one short line and exits `0` (`in use: lease`) when a `held`, `paused`, `releasing`, or `needs-adopt` lease covers `<path>`, `1` (`not in use`) when none does, or `2` on any doubt (missing path, unreachable daemon/hub, parse failure, unknown state, or 5s timeout). |
 | `release` | Holder only. Leave the checkout clean on the default branch and hand it to the next waiter, or hand a `needs-adopt` lease on without adopting. See [Release](#release). |
 | `adopt [--force]` | `needs-adopt` leases only (refuses `held`, `releasing`, and `paused`): the needs-adopt holder, or the user from a plain terminal pane or outside herdr. Save leftovers to a backup ref, then reset the checkout. See [Takeover and adopt](#takeover-and-adopt). |
 | `takeover [--force]` | The user only (plain terminal pane or outside herdr). Escape hatch to move a stale/overdue or gone-pane `held`/`releasing` lease to `needs-adopt` with a backup ref regardless of `lease_takeover`, queue length, or `pane unknown` (`--force` also takes over a live non-overdue holder). See [Takeover and adopt](#takeover-and-adopt). |

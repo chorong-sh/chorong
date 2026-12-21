@@ -2,6 +2,8 @@ package sqlitedb
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -101,5 +103,50 @@ func TestOpen(t *testing.T) {
 	}
 	if name != "hello" {
 		t.Errorf("name = %q, want %q", name, "hello")
+	}
+}
+
+func TestOpenReadOnly(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.db")
+	if _, err := OpenReadOnly(context.Background(), missing); err == nil {
+		t.Fatal("OpenReadOnly(missing) succeeded, want error")
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("OpenReadOnly created missing file: stat err = %v", err)
+	}
+
+	dbPath := filepath.Join(dir, "wal.db")
+	rw, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := rw.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != nil {
+		t.Fatalf("CREATE TABLE: %v", err)
+	}
+	if _, err := rw.Exec("INSERT INTO t (name) VALUES (?)", "alpha"); err != nil {
+		t.Fatalf("INSERT: %v", err)
+	}
+	if err := rw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	ro, err := OpenReadOnly(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer ro.Close()
+
+	var name string
+	if err := ro.QueryRow("SELECT name FROM t WHERE id = 1").Scan(&name); err != nil {
+		t.Fatalf("SELECT: %v", err)
+	}
+	if name != "alpha" {
+		t.Errorf("name = %q, want alpha", name)
+	}
+	if _, err := ro.Exec("INSERT INTO t (name) VALUES (?)", "beta"); err == nil {
+		t.Fatal("write on read-only db succeeded, want error")
 	}
 }

@@ -128,6 +128,7 @@ factory run --interval 15m --apply
 | Command | What it does |
 | --- | --- |
 | `approve ID` | Inspect an item's live title, body, and SHA-256 content hash (`dry_run` aware). `--apply` records the local approval and transitions status to the first `untrusted_ready_statuses` entry; `--revoke` clears the stored approval. |
+| `in-use PATH` | Read-only check for whether an active local claim covers `PATH` (exits `0` in use, `1` not in use, `2` on doubt/error). |
 | `init` | Scaffold `<git-root>/factory.toml` (or append to global XDG `factory.toml` with `--global`) from the current git repository. Supports `--cwd`, `--kind github\|jira`, `--base`, `--force`, and `--dry-run`. |
 | `sync` | Refresh the local mirror. Items that left the source query are removed. `--full` rereads every item. `--source kind:name` limits the refresh. |
 | `next` | List ready items. `--explain ID` shows why one item is or is not ready. `--sync` refreshes first. A stale mirror also refreshes when `sync.max_age` is set. `--no-sync` skips that. |
@@ -155,6 +156,21 @@ factory run --interval 15m --apply
 | `version` | Print version, commit, module path, and build time (`--json` for JSON). `make build`, `make install`, and `factory update` stamp them via `-ldflags`; `go install` falls back to Go build info. |
 
 `factory --help` and `factory <command> --help` list flags. [docs/usage.md](docs/usage.md) records that help text and the exit codes: `0` finished (including a tick that started nothing), `1` the tool failed, `2` bad usage, `3` `start` refused before any change, `4` `start` failed after claim (claim kept), `5` `start` failed after claim (claim released).
+
+### Workspace in-use check (`factory in-use`)
+
+`factory in-use <path>` is a read-only check for external cleanup tools (such as `diskreclaim`). It opens the local SQLite store in read-only mode (never creating or migrating the database) with a 5-second internal timeout and maps `<path>` to active claims (`claimed`, `started`, `handed_off`) as follows:
+
+- Canonicalize `<path>` and each active claim's local workspace path (absolute path with symlinks resolved along the longest existing prefix).
+- Resolve each active claim's workspace path in precedence order:
+  1. Skip claims on a remote lane (`lane.machine != ""`), whose paths live on another machine.
+  2. The claim's recorded `worktree` path when set.
+  3. The claim's local `[[lane]]` `checkout` path when `lane` is set.
+  4. The claim's `[[source]]` `cwd` path otherwise.
+- Match on whole path components (`/a/b` covers `/a/b` and `/a/b/c`, not `/a/bc`).
+- Exit `0` (`in use: claim`) when any active claim covers `<path>`.
+- Exit `1` (`not in use`) only when config and store read cleanly and no active claim covers `<path>`.
+- Exit `2` with a one-line error on stderr on any doubt: missing or extra path, missing/unparseable config or store, corrupt claim row, unresolved source or lane on an active claim, or timeout.
 
 ## Develop
 
