@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/gh"
 	"github.com/chorong-sh/chorong/factory/internal/herdr"
 	"github.com/chorong-sh/chorong/factory/internal/source"
+	"github.com/chorong-sh/chorong/factory/internal/start"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 	"github.com/chorong-sh/chorong/factory/internal/verify"
 )
@@ -1578,6 +1581,461 @@ func TestSettleNamedIDNotDoneAndDoneMergedUnchanged(t *testing.T) {
 		}
 		if strings.Contains(env.out.String(), "released") {
 			t.Fatalf("stdout = %q", env.out.String())
+		}
+	})
+}
+
+func TestSettleDeferredCleanupRetriesOnNextTick(t *testing.T) {
+	t.Run("merge working tab times out on tick 1 then closes and removes worktree on tick 2 with slot reuse", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{
+			readyItem("PRJ-1", "First"),
+			readyItem("PRJ-2", "Second"),
+		}, true, true)
+		repoDir := filepath.Join(t.TempDir(), "monorepo")
+		env.eng.Config.Sources[0].Cwd = repoDir
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.eng.Config.Sources[0].Worker = config.Worker{
+			Spawner:    config.SpawnerHerdr,
+			Agent:      "claude",
+			MaxWorkers: 1,
+			Worktree:   true,
+		}
+		env.eng.Config.Defaults.MinStartInterval = 0
+		env.eng.Apply = false
+
+		slot1Dir, wantBranch := start.WorktreeSlotSpec(repoDir, "PRJ-1", 1)
+		if err := os.MkdirAll(slot1Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source:      "jira:acme",
+			ID:          "PRJ-1",
+			ClaimedAt:   env.now.Add(-time.Hour),
+			UpdatedAt:   env.now.Add(-time.Hour),
+			Machine:     "test-host",
+			TabID:       "w1:t1",
+			WorkspaceID: "w1",
+			Worktree:    slot1Dir,
+			State:       store.Started,
+			OutputMode:  config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1",
+			AgentStatus: herdr.AgentStatusWorking, Cwd: slot1Dir,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] First"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			return "", errors.New("timed out waiting for agent status")
+		}
+		var removed []string
+		var deletedBranches []string
+		env.eng.WorktreeAdd = func(_ context.Context, _, dir, _, _ string) error {
+			return os.MkdirAll(dir, 0o755)
+		}
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removed = append(removed, dir)
+			return os.RemoveAll(dir)
+		}
+		env.eng.BranchDelete = func(_ context.Context, _, branch string) error {
+			deletedBranches = append(deletedBranches, branch)
+			return nil
+		}
+
+		// Tick 1: settles PRJ-1 while its pane is working and WaitAgent times out.
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick 1 error = %v", err)
+		}
+		got := claimRow(t, env.st, "PRJ-1")
+		if got.State != store.Done || !got.CleanupPending {
+			t.Fatalf("after tick 1: claim = %+v, want done with cleanup_pending=true", got)
+		}
+		if active, err := env.st.ActiveClaims(ctx); err != nil || len(active) != 0 {
+			t.Fatalf("after tick 1: ActiveClaims = %+v, %v, want none", active, err)
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 || fin[0] != "PRJ-1" {
+			t.Fatalf("after tick 1: finishes = %v, want [PRJ-1]", fin)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 0 {
+			t.Fatalf("after tick 1: closed = %v, want none", closed)
+		}
+		if len(removed) != 0 {
+			t.Fatalf("after tick 1: removed = %v, want none", removed)
+		}
+		if _, err := os.Stat(slot1Dir); err != nil {
+			t.Fatalf("after tick 1: slot-1 missing on disk: %v", err)
+		}
+
+		// Tick 2: worker pane transitions to done; next tick closes tab, removes slot-1,
+		// does not re-run Finish, and reuses slot-1 when starting PRJ-2.
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusDone, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1",
+			AgentStatus: herdr.AgentStatusDone, Cwd: slot1Dir,
+		}}
+		env.eng.Apply = true
+		env.eng.Config.Sources[0].Worker.Spawner = config.SpawnerSubagent
+		env.eng.Agent = nil
+		env.out.Reset()
+		env.now = env.now.Add(time.Minute)
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick 2 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("after tick 2: closed = %v, want [w1:t1]", closed)
+		}
+		if len(removed) != 1 || removed[0] != slot1Dir {
+			t.Fatalf("after tick 2: removed = %v, want [%s]", removed, slot1Dir)
+		}
+		if len(deletedBranches) != 1 || deletedBranches[0] != wantBranch {
+			t.Fatalf("after tick 2: deleted branches = %v, want [%s]", deletedBranches, wantBranch)
+		}
+		got = claimRow(t, env.st, "PRJ-1")
+		if got.State != store.Done || got.CleanupPending {
+			t.Fatalf("after tick 2: PRJ-1 claim = %+v, want done with cleanup_pending=false", got)
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 {
+			t.Fatalf("after tick 2: finishes = %v, want Finish not re-run", fin)
+		}
+		got2 := claimRow(t, env.st, "PRJ-2")
+		if got2.Worktree != slot1Dir {
+			t.Fatalf("after tick 2: PRJ-2 worktree = %q, want reused %q", got2.Worktree, slot1Dir)
+		}
+	})
+
+	t.Run("merge working tab times out on tick 1 then tab gone on tick 2 even after item leaves mirror", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		// Simulate query excluding done items (like GitHub is:open): refresh removes PRJ-1 from items.
+		env.src.query = func(it source.Item) bool { return !it.Done }
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		wtDir := "/repo/.worktrees/slot-2"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			return "", errors.New("wait timed out")
+		}
+		var removed []string
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removed = append(removed, dir)
+			return nil
+		}
+
+		// Tick 1 settles and defers cleanup; PRJ-1 leaves the mirror.
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick 1 error = %v", err)
+		}
+		if _, err := env.st.Item(ctx, "jira:acme", "PRJ-1"); !errors.Is(err, source.ErrNotFound) {
+			t.Fatalf("PRJ-1 mirror item err = %v, want ErrNotFound", err)
+		}
+		if len(removed) != 0 {
+			t.Fatalf("after tick 1: removed = %v, want none", removed)
+		}
+
+		// Tab exits externally before Tick 2.
+		env.herd.tabs = nil
+		env.herd.panes = nil
+		env.now = env.now.Add(time.Minute)
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick 2 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 0 {
+			t.Fatalf("after tick 2: closed = %v, want none (already gone)", closed)
+		}
+		if len(removed) != 1 || removed[0] != wtDir {
+			t.Fatalf("after tick 2: removed = %v, want [%s]", removed, wtDir)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after tick 2: CleanupPending = true, want false")
+		}
+	})
+
+	t.Run("dirty worktree preserved with warning on deferred cleanup retry", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		wtDir := "/repo/.worktrees/slot-3"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, dir string) (string, error) {
+			if dir == wtDir {
+				return " M uncommitted.go\n", nil
+			}
+			return "", nil
+		}
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			return "", errors.New("wait timed out")
+		}
+		removed := false
+		env.eng.WorktreeRemove = func(_ context.Context, _, _ string) error {
+			removed = true
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 1 error = %v", err)
+		}
+
+		// Tab becomes idle on tick 2, but worktree is dirty.
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		env.out.Reset()
+		env.now = env.now.Add(time.Minute)
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 2 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("after settle 2: closed = %v, want [w1:t1]", closed)
+		}
+		if removed {
+			t.Fatal("WorktreeRemove called on dirty worktree")
+		}
+		if !strings.Contains(env.out.String(), "warning: left dirty worktree "+wtDir+" on disk (uncommitted changes)") {
+			t.Fatalf("stdout missing dirty worktree warning:\n%s", env.out.String())
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after settle 2: CleanupPending = true, want false so dirty warning does not repeat forever")
+		}
+	})
+
+	t.Run("remote lane unreachable on tick 1 retries tab close on tick 2", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Lanes = []config.Lane{{
+			Name:     "mac",
+			Machine:  "mac-box",
+			Checkout: "/remote/repo",
+			Exec:     []string{"ssh", "mac-box"},
+			Output:   config.Output{Mode: config.OutputModeMerge},
+		}}
+		remoteHerd := &fakeHerd{
+			tabs: []herdr.Tab{{
+				ID: "w2:t7", WorkspaceID: "w2", Label: "PRJ-1",
+				AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+			}},
+		}
+		remoteDown := true
+		env.eng.Machine = func(string) (LaneMachine, error) {
+			if remoteDown {
+				return LaneMachine{Sessions: downHerd{remoteHerd}, Closer: remoteHerd, Agent: remoteHerd}, nil
+			}
+			return LaneMachine{Sessions: remoteHerd, Closer: remoteHerd, Agent: remoteHerd}, nil
+		}
+		env.eng.RemoteGitMerge = func(config.Lane) (MergeChecker, error) {
+			return func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+				return verify.LandedCommit{SHA: "def5678", Subject: "[PRJ-1] Ship"}, "", nil
+			}, nil
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "mac-box", Lane: "mac", TabID: "w2:t7", WorkspaceID: "w2",
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Tick 1: remote machine unreachable -> deferred.
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 1 error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done || !got.CleanupPending {
+			t.Fatalf("after settle 1: claim = %+v, want done with cleanup_pending=true", got)
+		}
+		if closed := remoteHerd.closedTabs(); len(closed) != 0 {
+			t.Fatalf("after settle 1: closed = %v, want none", closed)
+		}
+
+		// Tick 2: remote machine reachable -> tab closed and cleanup cleared.
+		remoteDown = false
+		env.now = env.now.Add(time.Minute)
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 2 error = %v", err)
+		}
+		if closed := remoteHerd.closedTabs(); len(closed) != 1 || closed[0] != "w2:t7" {
+			t.Fatalf("after settle 2: closed = %v, want [w2:t7]", closed)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after settle 2: CleanupPending = true, want false")
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 {
+			t.Fatalf("after settle 2: finishes = %v, want Finish called once", fin)
+		}
+	})
+
+	t.Run("PR mode working tab stays open while working then cleans up when idle", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		wtDir := "/repo/.worktrees/slot-4"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.pulls.merged = ghPR("[PRJ-1] ship")
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		var removed []string
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removed = append(removed, dir)
+			return nil
+		}
+
+		// Tick 1: working -> left open, cleanup pending.
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 1 error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); !got.CleanupPending {
+			t.Fatalf("after settle 1: CleanupPending = false, want true")
+		}
+		if len(removed) != 0 || len(env.herd.closedTabs()) != 0 {
+			t.Fatalf("after settle 1: closed=%v removed=%v", env.herd.closedTabs(), removed)
+		}
+
+		// Tick 2: still working -> still left open and pending.
+		env.now = env.now.Add(time.Minute)
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 2 error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); !got.CleanupPending {
+			t.Fatalf("after settle 2: CleanupPending = false, want true")
+		}
+		if len(removed) != 0 || len(env.herd.closedTabs()) != 0 {
+			t.Fatalf("after settle 2: closed=%v removed=%v", env.herd.closedTabs(), removed)
+		}
+
+		// Tick 3: transitions to idle -> closed and worktree removed.
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		env.now = env.now.Add(time.Minute)
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle 3 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("after settle 3: closed = %v, want [w1:t1]", closed)
+		}
+		if len(removed) != 1 || removed[0] != wtDir {
+			t.Fatalf("after settle 3: removed = %v, want [%s]", removed, wtDir)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after settle 3: CleanupPending = true, want false")
+		}
+	})
+
+	t.Run("explicit settle ID finishes deferred self-settle cleanup", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.src.query = func(it source.Item) bool { return !it.Done }
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		wtDir := "/repo/.worktrees/slot-5"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			return "", errors.New("wait timed out")
+		}
+		var order []string
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			order = append(order, "remove:"+dir)
+			return nil
+		}
+
+		// Background tick settles PRJ-1 while worker is still running -> deferred.
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick 1 error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); !got.CleanupPending {
+			t.Fatalf("after tick 1: CleanupPending = false, want true")
+		}
+
+		// Worker runs `factory settle PRJ-1` from inside its own tab.
+		env.eng.Config.CallerPaneID = "w1:p1"
+		env.eng.Closer = tabCloserFunc(func(closeCtx context.Context, tabID string) (string, error) {
+			got, err := env.st.LatestClaim(closeCtx, "jira:acme", "PRJ-1")
+			if err != nil || got.CleanupPending {
+				t.Fatalf("CleanupPending not cleared before CloseTab: %+v, %v", got, err)
+			}
+			order = append(order, "close:"+tabID)
+			return env.herd.CloseTab(closeCtx, tabID)
+		})
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle(PRJ-1) error = %v", err)
+		}
+		wantOrder := []string{"remove:" + wtDir, "close:w1:t1"}
+		if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
+			t.Fatalf("order = %v, want %v", order, wantOrder)
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 {
+			t.Fatalf("finishes = %v, want Finish called once", fin)
 		}
 	})
 }

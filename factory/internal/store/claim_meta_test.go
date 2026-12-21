@@ -184,3 +184,142 @@ INSERT INTO claims(source, id, claimed_at, machine, tab_id, workspace_id, state,
 	}
 	checkClaim(got2)
 }
+
+func TestClaimCleanupPendingRoundTripAndMigration(t *testing.T) {
+	t.Run("round trip and queries", func(t *testing.T) {
+		s := openAt(t, filepath.Join(t.TempDir(), "factory.db"))
+		ctx := context.Background()
+		at1 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		at2 := at1.Add(time.Minute)
+
+		doneClaim := claimAt("PRJ-1", at1, store.Done)
+		doneClaim.Worktree = "/tmp/wt/slot-1"
+		doneClaim.CleanupPending = true
+		if err := s.InsertClaim(ctx, doneClaim); err != nil {
+			t.Fatalf("InsertClaim done: %v", err)
+		}
+
+		activeClaim := claimAt("PRJ-2", at2, store.Started)
+		activeClaim.CleanupPending = true
+		if err := s.InsertClaim(ctx, activeClaim); err != nil {
+			t.Fatalf("InsertClaim active: %v", err)
+		}
+
+		active, err := s.ActiveClaims(ctx)
+		if err != nil {
+			t.Fatalf("ActiveClaims: %v", err)
+		}
+		if len(active) != 1 || active[0].ID != "PRJ-2" {
+			t.Fatalf("ActiveClaims = %+v, want only PRJ-2", active)
+		}
+
+		pending, err := s.PendingCleanupClaims(ctx)
+		if err != nil {
+			t.Fatalf("PendingCleanupClaims: %v", err)
+		}
+		if len(pending) != 1 || pending[0].ID != "PRJ-1" || !pending[0].CleanupPending || pending[0].Worktree != "/tmp/wt/slot-1" {
+			t.Fatalf("PendingCleanupClaims = %+v, want only PRJ-1 with cleanup_pending", pending)
+		}
+
+		if err := s.SetClaimCleanupPending(ctx, "jira:acme", "PRJ-1", at1, false); err != nil {
+			t.Fatalf("SetClaimCleanupPending(false): %v", err)
+		}
+		pending, err = s.PendingCleanupClaims(ctx)
+		if err != nil {
+			t.Fatalf("PendingCleanupClaims after clear: %v", err)
+		}
+		if len(pending) != 0 {
+			t.Fatalf("PendingCleanupClaims after clear = %+v, want none", pending)
+		}
+		got, err := s.LatestClaim(ctx, "jira:acme", "PRJ-1")
+		if err != nil {
+			t.Fatalf("LatestClaim: %v", err)
+		}
+		if got.CleanupPending {
+			t.Fatalf("LatestClaim.CleanupPending = true, want false")
+		}
+
+		if err := s.SetClaimCleanupPending(ctx, "jira:acme", "MISSING", at1, true); !errors.Is(err, source.ErrNotFound) {
+			t.Fatalf("SetClaimCleanupPending missing err = %v, want ErrNotFound", err)
+		}
+		if err := s.SetClaimCleanupPending(ctx, "", "PRJ-1", at1, true); err == nil {
+			t.Fatal("SetClaimCleanupPending empty source: expected error")
+		}
+		if err := s.SetClaimCleanupPending(ctx, "jira:acme", "", at1, true); err == nil {
+			t.Fatal("SetClaimCleanupPending empty id: expected error")
+		}
+	})
+
+	t.Run("migrate v18 adds cleanup_pending default false", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "factory.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		v18 := `
+CREATE TABLE items(source TEXT, id TEXT, title TEXT, url TEXT, type TEXT, state TEXT,
+  done INTEGER, parent TEXT, labels_json TEXT, assignee TEXT, priority INTEGER,
+  created TEXT, updated TEXT, due TEXT, not_before TEXT, author TEXT NOT NULL DEFAULT '',
+  author_association TEXT NOT NULL DEFAULT '', locked INTEGER NOT NULL DEFAULT 0,
+  content_hash TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', PRIMARY KEY(source,id));
+CREATE TABLE links(source TEXT, blocker_id TEXT, blocked_id TEXT, link_id TEXT,
+  PRIMARY KEY(source,blocker_id,blocked_id));
+CREATE INDEX links_blocker ON links(source,blocker_id);
+CREATE TABLE sync_state(source TEXT PRIMARY KEY, last_updated_seen TEXT, last_full_sync TEXT, me TEXT, last_sync TEXT);
+CREATE TABLE claims(source TEXT, id TEXT, claimed_at TEXT, machine TEXT, tab_id TEXT,
+  workspace_id TEXT, state TEXT, detail TEXT, updated_at TEXT, prs_json TEXT NOT NULL DEFAULT '',
+  stash_count INTEGER, lane TEXT NOT NULL DEFAULT '', agent_rule TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '', spawner TEXT NOT NULL DEFAULT '', worker_handle TEXT NOT NULL DEFAULT '',
+  worktree TEXT NOT NULL DEFAULT '', output_mode TEXT NOT NULL DEFAULT '', PRIMARY KEY(source,id,claimed_at));
+CREATE TABLE runs(started_at TEXT, command TEXT, outcome TEXT, detail_json TEXT);
+CREATE TABLE prs(repo TEXT NOT NULL, number INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL DEFAULT '', opened_at TEXT, merged_at TEXT, closed_at TEXT,
+  draft INTEGER NOT NULL DEFAULT 0, last_seen TEXT NOT NULL, PRIMARY KEY(repo,number));
+CREATE INDEX prs_item ON prs(source,item_id);
+CREATE TABLE finished(source TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+  parent TEXT NOT NULL DEFAULT '', labels_json TEXT NOT NULL DEFAULT 'null',
+  finished_at TEXT NOT NULL, claimed_at TEXT, PRIMARY KEY(source,id));
+CREATE TABLE backlog_snapshots(source TEXT NOT NULL, taken_at TEXT NOT NULL,
+  ready INTEGER NOT NULL, blocked INTEGER NOT NULL, in_flight INTEGER NOT NULL,
+  needs_human INTEGER NOT NULL, by_status_json TEXT NOT NULL, PRIMARY KEY(source,taken_at));
+CREATE TABLE external_blockers(source TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '', assignee TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL,
+  PRIMARY KEY(source,id));
+CREATE TABLE approvals(source TEXT NOT NULL, item_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY(source,item_id));
+CREATE TABLE notify_episodes(episode_key TEXT PRIMARY KEY, kind TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+  seen_count INTEGER NOT NULL DEFAULT 1, last_notified_at TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE schema_version(v INTEGER);
+INSERT INTO schema_version(v) VALUES (18);
+INSERT INTO claims(source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at)
+  VALUES ('jira:acme', 'PRJ-1', '2026-10-01T00:00:00.000000000Z', 'laptop', 't1', 'w1', 'done', '',
+    '2026-10-01T00:01:00.000000000Z');`
+		if _, err := db.Exec(v18); err != nil {
+			t.Fatalf("v18 schema: %v", err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		s := openAt(t, path)
+		ctx := context.Background()
+		got, err := s.LatestClaim(ctx, "jira:acme", "PRJ-1")
+		if err != nil {
+			t.Fatalf("LatestClaim: %v", err)
+		}
+		if got.CleanupPending {
+			t.Fatalf("migrated claim CleanupPending = true, want false")
+		}
+		if err := s.SetClaimCleanupPending(ctx, "jira:acme", "PRJ-1", got.ClaimedAt, true); err != nil {
+			t.Fatalf("SetClaimCleanupPending(true): %v", err)
+		}
+		s2 := openAt(t, path)
+		pending, err := s2.PendingCleanupClaims(ctx)
+		if err != nil || len(pending) != 1 || !pending[0].CleanupPending {
+			t.Fatalf("PendingCleanupClaims after reopen = %+v, %v", pending, err)
+		}
+	})
+}

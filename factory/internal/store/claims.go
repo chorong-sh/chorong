@@ -77,12 +77,15 @@ type Claim struct {
 	// OutputMode is the configured output mode ("pr" or "merge"). Empty for
 	// historical claims, which callers treat as "pr".
 	OutputMode string
+	// CleanupPending reports whether a settled claim still needs deferred tab
+	// close and/or worktree removal on a subsequent tick or settle pass.
+	CleanupPending bool
 }
 
 // ErrActiveClaim means an active claim already exists for the same source and item.
 var ErrActiveClaim = errors.New("active claim already exists")
 
-const claimColumns = `source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane, agent_rule, model, spawner, worker_handle, worktree, output_mode`
+const claimColumns = `source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane, agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending`
 
 // InsertClaim inserts one claim row.
 // An active claim (claimed, started, or handed_off) refuses when another
@@ -131,11 +134,12 @@ func (s *Store) insertClaimRow(ctx context.Context, q queryer, c Claim, prs stri
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO claims(
 			source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane,
-			agent_rule, model, spawner, worker_handle, worktree, output_mode
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.Source, c.ID, formatTime(c.ClaimedAt), c.Machine, c.TabID, c.WorkspaceID,
 		string(c.State), c.Detail, formatTime(c.UpdatedAt), prs, stash, c.Lane,
 		c.AgentRule, c.Model, c.Spawner, c.WorkerHandle, c.Worktree, c.OutputMode,
+		boolToInt(c.CleanupPending),
 	)
 	if err != nil {
 		return fmt.Errorf("insert claim %s/%s: %w", c.Source, c.ID, err)
@@ -273,6 +277,13 @@ func (s *Store) UpdateClaimWorkerHandle(ctx context.Context, sourceName, id stri
 	return s.updateClaimField(ctx, "update claim worker_handle", query, sourceName, id, claimedAt, workerHandle)
 }
 
+// SetClaimCleanupPending sets cleanup_pending and updated_at on the claim
+// identified by sourceName, id, and claimedAt. A missing row returns source.ErrNotFound.
+func (s *Store) SetClaimCleanupPending(ctx context.Context, sourceName, id string, claimedAt time.Time, pending bool) error {
+	const query = `UPDATE claims SET cleanup_pending = ?, updated_at = ? WHERE source = ? AND id = ? AND claimed_at = ?`
+	return s.updateClaimField(ctx, "set claim cleanup_pending", query, sourceName, id, claimedAt, boolToInt(pending))
+}
+
 // RefreshClaim updates runtime launch metadata on an existing claim row
 // identified by Source, ID, and ClaimedAt, preserving claimed_at, state, and prs_json.
 func (s *Store) RefreshClaim(ctx context.Context, c Claim) error {
@@ -316,7 +327,7 @@ func (s *Store) RefreshClaim(ctx context.Context, c Claim) error {
 	return nil
 }
 
-func (s *Store) updateClaimField(ctx context.Context, op, query, sourceName, id string, claimedAt time.Time, value string) error {
+func (s *Store) updateClaimField(ctx context.Context, op, query, sourceName, id string, claimedAt time.Time, value any) error {
 	if sourceName == "" {
 		return fmt.Errorf("%s: expected a non-empty source, found empty", op)
 	}
@@ -348,6 +359,21 @@ func (s *Store) ActiveClaims(ctx context.Context) ([]Claim, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("active claims: %w", err)
+	}
+	return claims, nil
+}
+
+// PendingCleanupClaims returns done claims whose tab close and/or worktree
+// removal was deferred, ordered by claimed_at, source, and ID.
+func (s *Store) PendingCleanupClaims(ctx context.Context) ([]Claim, error) {
+	claims, err := queryClaims(ctx, s.db, `
+		SELECT `+claimColumns+` FROM claims
+		WHERE state = ? AND cleanup_pending <> 0
+		ORDER BY claimed_at, source, id`,
+		string(Done),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pending cleanup claims: %w", err)
 	}
 	return claims, nil
 }
@@ -580,13 +606,19 @@ func scanClaim(sc scanner) (Claim, error) {
 		claimedAt, updatedAt string
 		prs                  string
 		stash                sql.NullInt64
+		cleanupPending       int
 	)
 	if err := sc.Scan(
 		&c.Source, &c.ID, &claimedAt, &c.Machine, &c.TabID, &c.WorkspaceID,
 		&state, &c.Detail, &updatedAt, &prs, &stash, &c.Lane, &c.AgentRule, &c.Model,
-		&c.Spawner, &c.WorkerHandle, &c.Worktree, &c.OutputMode,
+		&c.Spawner, &c.WorkerHandle, &c.Worktree, &c.OutputMode, &cleanupPending,
 	); err != nil {
 		return Claim{}, err //nolint:wrapcheck // internal factory error already carries context
+	}
+	var err error
+	c.CleanupPending, err = intToBool("claims.cleanup_pending", c.Source, c.ID, cleanupPending)
+	if err != nil {
+		return Claim{}, err
 	}
 	counted, err := stashCount(stash)
 	if err != nil {

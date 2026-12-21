@@ -35,6 +35,8 @@ import (
 // pinning on untrusted-author issues.
 // v17 adds items.effort, a plain string for item effort (such as Low, Medium, High).
 // v18 adds notify_episodes for anti-spam deduplication of persistent alerts.
+// v19 adds claims.cleanup_pending to track settled claims whose tab close
+// and/or worktree removal was deferred for follow-up cleanup.
 var migrations = []string{
 	`CREATE TABLE items(source TEXT, id TEXT, title TEXT, url TEXT, type TEXT, state TEXT,
     done INTEGER, parent TEXT, labels_json TEXT, assignee TEXT, priority INTEGER,
@@ -84,6 +86,7 @@ var migrations = []string{
     first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
     seen_count INTEGER NOT NULL DEFAULT 1, last_notified_at TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '')`,
+	`ALTER TABLE claims ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
