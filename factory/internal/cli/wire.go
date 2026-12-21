@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	executor "github.com/jaeyeom/go-cmdexec"
 
@@ -12,6 +13,10 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/source/github"
 	"github.com/chorong-sh/chorong/factory/internal/source/jira"
 )
+
+// httpCallTimeout bounds HTTP requests (such as Jira API calls) so a stalled
+// server cannot hang a command indefinitely.
+const httpCallTimeout = 60 * time.Second
 
 // Deps are the clients the CLI injects into source backends.
 type Deps struct {
@@ -90,7 +95,7 @@ func sourceDeps() (Deps, error) {
 	if exec == nil {
 		return Deps{}, errors.New("sources: expected an executor, found nil")
 	}
-	return Deps{HTTP: &http.Client{}, Exec: exec}, nil
+	return Deps{HTTP: &http.Client{Timeout: httpCallTimeout}, Exec: exec}, nil
 }
 
 // wiredSource sets Name to kind:name before build.

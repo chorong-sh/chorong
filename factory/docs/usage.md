@@ -944,7 +944,9 @@ Usage:
   factory settle [id...] [flags]
 
 Flags:
-  -h, --help   help for settle
+  -h, --help               help for settle
+      --timeout duration   maximum time to wait for settle to complete (default 2m0s)
+      --timing             print per-step elapsed time to stderr
 
 Global Flags:
       --config string      path to config file

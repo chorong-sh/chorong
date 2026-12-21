@@ -25,18 +25,30 @@ import (
 )
 
 const (
-	runCommand             = "tick"
-	settleCommand          = "settle"
-	outcomeSettled         = "settled"
-	outcomeStarted         = "started"
-	outcomeGated           = "gated"
-	outcomeIdle            = "idle"
-	outcomeDryRun          = "dry_run"
-	outcomeLost            = "lost_race"
-	maxStartAttempts       = 3
-	defaultTickLookback    = 7 * 24 * time.Hour
-	mergeOverlap           = time.Hour
-	mergeSettleWaitTimeout = 5 * time.Second
+	runCommand               = "tick"
+	settleCommand            = "settle"
+	outcomeSettled           = "settled"
+	outcomeStarted           = "started"
+	outcomeGated             = "gated"
+	outcomeIdle              = "idle"
+	outcomeDryRun            = "dry_run"
+	outcomeLost              = "lost_race"
+	maxStartAttempts         = 3
+	defaultTickLookback      = 7 * 24 * time.Hour
+	mergeOverlap             = time.Hour
+	mergeSettleWaitTimeout   = 5 * time.Second
+	settleSyncTimeout        = 60 * time.Second
+	settlePRCheckTimeout     = 30 * time.Second
+	settleFinishTimeout      = 30 * time.Second
+	settleTabSnapshotTimeout = 15 * time.Second
+	settleTabCloseTimeout    = 15 * time.Second
+	settleWorktreeTimeout    = 30 * time.Second
+	settleFastForwardTimeout = 15 * time.Second
+	settleWhyTimeout         = 10 * time.Second
+	settleCleanupSaveTimeout = 5 * time.Second
+
+	// DefaultSettleTimeout bounds an entire Engine.Settle invocation.
+	DefaultSettleTimeout = 2 * time.Minute
 )
 
 // Pulls is the gh surface a tick reads.
@@ -126,6 +138,12 @@ type Engine struct {
 	Only string
 	// Notifier receives structured tick/run lifecycle events. Nil or notify.Nop{} disables notifications.
 	Notifier notify.Notifier
+	// SettleTimeout bounds one Engine.Settle call. Zero uses DefaultSettleTimeout.
+	SettleTimeout time.Duration
+	// SettleStepTimeout, when positive, overrides per-step external wait timeouts in settle.
+	SettleStepTimeout time.Duration
+	// TimingOut, when non-nil, receives per-step settle elapsed timings.
+	TimingOut io.Writer
 }
 
 func (e *Engine) validate(ctx context.Context) error {

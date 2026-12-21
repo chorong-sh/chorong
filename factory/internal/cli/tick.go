@@ -62,6 +62,10 @@ func newTickCmd(ctx context.Context) *cobra.Command {
 }
 
 func newSettleCmd(ctx context.Context) *cobra.Command {
+	var (
+		timing  bool
+		timeout time.Duration
+	)
 	cmd := &cobra.Command{
 		Use:           "settle [id...]",
 		Short:         "Finish merged work without starting an agent",
@@ -81,9 +85,14 @@ func newSettleCmd(ctx context.Context) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSettle(ctx, cmd, args)
+			if timeout <= 0 {
+				return usageError{err: fmt.Errorf("settle: expected timeout > 0, found %s", timeout)}
+			}
+			return runSettle(ctx, cmd, args, timing, timeout)
 		},
 	}
+	cmd.Flags().BoolVar(&timing, "timing", false, "print per-step elapsed time to stderr")
+	cmd.Flags().DurationVar(&timeout, "timeout", tick.DefaultSettleTimeout, "maximum time to wait for settle to complete")
 	return cmd
 }
 
@@ -137,8 +146,12 @@ func runTick(ctx context.Context, cmd *cobra.Command, apply, enqueue bool, scope
 	})
 }
 
-func runSettle(ctx context.Context, cmd *cobra.Command, ids []string) error {
+func runSettle(ctx context.Context, cmd *cobra.Command, ids []string, timing bool, timeout time.Duration) error {
 	return runEngine(ctx, cmd, true, false, scopeFlags{all: true}, func(ctx context.Context, eng *tick.Engine) error {
+		eng.SettleTimeout = timeout
+		if timing {
+			eng.TimingOut = cmd.ErrOrStderr()
+		}
 		return eng.Settle(ctx, ids)
 	})
 }
@@ -215,7 +228,7 @@ func runEngine(ctx context.Context, cmd *cobra.Command, apply, singleton bool, s
 			err = errors.Join(err, fmt.Errorf("close store: %w", cerr))
 		}
 	}()
-	eng, err := buildEngine(ctx, cmd, cfg, st, apply, caller)
+	eng, err := buildEngine(ctx, cmd, cfg, st, apply, caller, singleton)
 	if err != nil {
 		return err
 	}
@@ -343,7 +356,7 @@ func laneMachine(exec executor.Executor) func(string) (tick.LaneMachine, error) 
 	}
 }
 
-func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st *store.Store, apply bool, caller string) (*tick.Engine, error) {
+func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st *store.Store, apply bool, caller string, needsCallerBus bool) (*tick.Engine, error) {
 	deps, err := sourceDeps()
 	if err != nil {
 		return nil, err
@@ -370,6 +383,10 @@ func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st
 	if deps.Exec == nil {
 		return nil, errors.New("tick: expected an executor, found nil")
 	}
+	callerBus := ""
+	if needsCallerBus {
+		callerBus = resolveCallerBus(ctx, cfg, deps.Exec)
+	}
 	return &tick.Engine{
 		Store:          st,
 		Sources:        srcs,
@@ -395,7 +412,7 @@ func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st
 		Out:            cmd.OutOrStdout(),
 		Apply:          apply || !cfg.Defaults.DryRun,
 		Caller:         caller,
-		CallerBus:      resolveCallerBus(ctx, cfg, deps.Exec),
+		CallerBus:      callerBus,
 		Sleep:          startSleep,
 		WorktreeAdd:    gate.GitWorktreeAdd(deps.Exec),
 		WorktreeRemove: gate.GitWorktreeRemove(deps.Exec),

@@ -49,6 +49,10 @@ func (e *Engine) handOff(ctx context.Context, open []gh.PR) error {
 			slog.Debug("skipping active claim for unconfigured source", "source", claim.Source, "id", claim.ID)
 			continue
 		}
+		if errors.Is(err, source.ErrNotFound) {
+			slog.Debug("skipping active claim missing from mirror", "source", claim.Source, "id", claim.ID)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -122,6 +126,10 @@ func (e *Engine) observe(ctx context.Context, now time.Time, prs []gh.PR) error 
 		found, _, it, err := e.claimPRs(ctx, claim, prs)
 		if errors.Is(err, config.ErrSourceNotFound) {
 			slog.Debug("skipping active claim for unconfigured source", "source", claim.Source, "id", claim.ID)
+			continue
+		}
+		if errors.Is(err, source.ErrNotFound) {
+			slog.Debug("skipping active claim missing from mirror", "source", claim.Source, "id", claim.ID)
 			continue
 		}
 		if err != nil {

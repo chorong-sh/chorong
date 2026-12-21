@@ -2039,3 +2039,433 @@ func TestSettleDeferredCleanupRetriesOnNextTick(t *testing.T) {
 		}
 	})
 }
+
+func TestSettleStaleClaimMissingFromMirror(t *testing.T) {
+	t.Run("named id releases active claim without tracker write and cleans worktree", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, nil, true, true)
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-9", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", Worktree: wtDir, State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		var removed []string
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removed = append(removed, dir)
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-9"}); err != nil {
+			t.Fatalf("Settle(PRJ-9) error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-9"); got.State != store.Released {
+			t.Fatalf("claim state = %s, want released", got.State)
+		}
+		if env.out.String() != "released PRJ-9: item not in mirror\n" {
+			t.Fatalf("stdout = %q, want %q", env.out.String(), "released PRJ-9: item not in mirror\n")
+		}
+		if fin := env.src.finishIDs(); len(fin) != 0 {
+			t.Fatalf("finishes = %v, want none", fin)
+		}
+		if len(removed) != 1 || removed[0] != wtDir {
+			t.Fatalf("removed worktrees = %v, want [%s]", removed, wtDir)
+		}
+	})
+
+	t.Run("unscoped settle releases stale claim missing from mirror and settles others", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Merged")}, true, true)
+		env.pulls.merged = ghPR("[PRJ-1] ship")
+		seedClaim(t, env.st, "PRJ-9", store.Started, env.now, "", "")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-9"); got.State != store.Released {
+			t.Fatalf("PRJ-9 claim state = %s, want released", got.State)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done {
+			t.Fatalf("PRJ-1 claim state = %s, want done", got.State)
+		}
+		if !strings.Contains(env.out.String(), "released PRJ-9: item not in mirror\n") {
+			t.Fatalf("stdout = %q, want released PRJ-9: item not in mirror", env.out.String())
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 || fin[0] != "PRJ-1" {
+			t.Fatalf("finishes = %v, want [PRJ-1]", fin)
+		}
+	})
+
+	t.Run("multi-id settle stays atomic when another id fails", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Open")}, true, true)
+		seedClaim(t, env.st, "PRJ-9", store.Started, env.now, "", "")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+		err := env.eng.Settle(ctx, []string{"PRJ-9", "PRJ-1"})
+		if err == nil || !strings.Contains(err.Error(), "settle PRJ-1: expected a merged pull request, found none") {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-9"); got.State != store.Started {
+			t.Fatalf("PRJ-9 claim state = %s, want started (atomic)", got.State)
+		}
+		if env.out.Len() != 0 {
+			t.Fatalf("stdout = %q, want empty", env.out.String())
+		}
+	})
+
+	t.Run("scoped tick does not release missing claim from another source", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, nil, true, false)
+		cubSrc := newMemSource()
+		cubSrc.name = "jira:cub"
+		env.eng.Sources["jira:cub"] = cubSrc
+		env.eng.Config.Sources = append(env.eng.Config.Sources, config.Source{
+			Name:              "cub",
+			Kind:              "jira",
+			Cwd:               t.TempDir(),
+			Workspace:         "factory",
+			StartPrompt:       "Implement {id}",
+			AssigneeOK:        "me",
+			ParentBlocksChild: config.ParentBlocksIgnore,
+			ClaimStatus:       "In Progress",
+			PRTitlePattern:    `\[{id}\]`,
+			Base:              "main",
+		})
+		seedClaim(t, env.st, "PRJ-9", store.Started, env.now, "", "")
+		env.eng.Only = "jira:cub"
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-9"); got.State != store.Started {
+			t.Fatalf("PRJ-9 claim state = %s, want started (other source not synced)", got.State)
+		}
+	})
+}
+
+type blockingSource struct {
+	*memSource
+	blockSync   bool
+	blockFinish bool
+}
+
+func (b *blockingSource) Sync(ctx context.Context, since time.Time) ([]source.Item, error) {
+	if b.blockSync {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.memSource.Sync(ctx, since)
+}
+
+func (b *blockingSource) Finish(ctx context.Context, id string) error {
+	if b.blockFinish {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return b.memSource.Finish(ctx, id)
+}
+
+type blockingPulls struct {
+	*fakePulls
+	blockTitle bool
+}
+
+func (b *blockingPulls) MergedByTitle(ctx context.Context, id string) ([]gh.PR, error) {
+	if b.blockTitle {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakePulls.MergedByTitle(ctx, id)
+}
+
+type blockingSessions struct {
+	*fakeHerd
+	blockTabs bool
+}
+
+func (b *blockingSessions) Tabs(ctx context.Context) ([]herdr.Tab, error) {
+	if b.blockTabs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakeHerd.Tabs(ctx)
+}
+
+func TestSettleTimeoutsNameStep(t *testing.T) {
+	const shortTimeout = 30 * time.Millisecond
+
+	t.Run("sync timeout names sync step", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Sources["jira:acme"] = &blockingSource{memSource: env.src, blockSync: true}
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "sync") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming sync", err)
+		}
+	})
+
+	t.Run("pr check timeout names pr/merge check step", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Pulls = &blockingPulls{fakePulls: env.pulls, blockTitle: true}
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "pr/merge check") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming pr/merge check", err)
+		}
+	})
+
+	t.Run("merge check timeout names pr/merge check step", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.eng.GitMerge = func(ctx context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			<-ctx.Done()
+			return verify.LandedCommit{}, "", ctx.Err()
+		}
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "pr/merge check") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming pr/merge check", err)
+		}
+	})
+
+	t.Run("finish timeout names finish step", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Sources["jira:acme"] = &blockingSource{memSource: env.src, blockFinish: true}
+		env.pulls.byTitle = ghPR("[PRJ-1] ship")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "finish") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming finish", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Started {
+			t.Fatalf("claim = %+v, want started when finish times out", got)
+		}
+	})
+
+	t.Run("local tab snapshot timeout names tab snapshot and retries on second settle", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		env.pulls.byTitle = ghPR("[PRJ-1] ship")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "w1:t1", "w1")
+		bs := &blockingSessions{fakeHerd: env.herd, blockTabs: true}
+		env.eng.Sessions = bs
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "tab snapshot") {
+			t.Fatalf("Settle 1 error = %v, want DeadlineExceeded naming tab snapshot", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done || !got.CleanupPending {
+			t.Fatalf("after settle 1: claim = %+v, want done with cleanup_pending=true", got)
+		}
+
+		// Second settle succeeds and closes the idle tab.
+		bs.blockTabs = false
+		env.eng.SettleStepTimeout = time.Second
+		if err := env.eng.Settle(context.Background(), []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle 2 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("closed = %v, want [w1:t1]", closed)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after settle 2: CleanupPending = true, want false")
+		}
+	})
+
+	t.Run("idle tab close timeout names tab close and retries on second settle", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		env.pulls.byTitle = ghPR("[PRJ-1] ship")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "w1:t1", "w1")
+		env.eng.Closer = tabCloserFunc(func(ctx context.Context, _ string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "tab close") {
+			t.Fatalf("Settle 1 error = %v, want DeadlineExceeded naming tab close", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done || !got.CleanupPending {
+			t.Fatalf("after settle 1: claim = %+v, want done with cleanup_pending=true", got)
+		}
+
+		// Second settle closes the idle tab cleanly.
+		env.eng.Closer = env.herd
+		env.eng.SettleStepTimeout = time.Second
+		if err := env.eng.Settle(context.Background(), []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle 2 error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("closed = %v, want [w1:t1]", closed)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.CleanupPending {
+			t.Fatalf("after settle 2: CleanupPending = true, want false")
+		}
+	})
+
+	t.Run("worktree cleanup timeout names worktree cleanup step", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", Worktree: wtDir, State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.pulls.byTitle = ghPR("[PRJ-1] ship")
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.WorktreeRemove = func(ctx context.Context, _, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		env.eng.SettleStepTimeout = shortTimeout
+
+		err := env.eng.Settle(ctx, []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "worktree cleanup") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming worktree cleanup", err)
+		}
+	})
+
+	t.Run("overall settle timeout names active step", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Pulls = &blockingPulls{fakePulls: env.pulls, blockTitle: true}
+		env.eng.SettleTimeout = shortTimeout
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "pr/merge check") {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded naming pr/merge check", err)
+		}
+	})
+
+	t.Run("fast-forward step timeout warns naming fast-forward without blocking self-settle tab close", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.eng.Config.CallerPaneID = "w1:p1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1",
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.GitBranch = func(_ context.Context, _ string) (string, error) { return "main", nil }
+		env.eng.GitFastForward = func(ctx context.Context, _, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		env.eng.SettleTimeout = time.Second
+		env.eng.SettleStepTimeout = shortTimeout
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t1" {
+			t.Fatalf("closed = %v, want [w1:t1]", closed)
+		}
+		if !strings.Contains(env.out.String(), "fast-forward") {
+			t.Fatalf("stdout = %q, want warning naming fast-forward", env.out.String())
+		}
+	})
+}
+
+func TestSettleTimingOutput(t *testing.T) {
+	t.Run("prints per-step timing and total", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.GitBranch = func(_ context.Context, _ string) (string, error) { return "main", nil }
+		env.eng.GitFastForward = func(_ context.Context, _, _ string) error { return nil }
+		env.eng.WorktreeRemove = func(_ context.Context, _, _ string) error { return nil }
+		var timing bytes.Buffer
+		env.eng.TimingOut = &timing
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		got := timing.String()
+		for _, want := range []string{
+			"timing: sync ",
+			"timing: mirror lookup ",
+			"timing: pr/merge check ",
+			"timing: finish ",
+			"timing: tab snapshot ",
+			"timing: tab close ",
+			"timing: worktree cleanup ",
+			"timing: fast-forward ",
+			"timing: total ",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("timing output missing %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(env.out.String(), "timing:") {
+			t.Fatalf("timing leaked into stdout:\n%s", env.out.String())
+		}
+	})
+
+	t.Run("prints elapsed timing even when a step times out", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Pulls = &blockingPulls{fakePulls: env.pulls, blockTitle: true}
+		env.eng.SettleStepTimeout = 20 * time.Millisecond
+		var timing bytes.Buffer
+		env.eng.TimingOut = &timing
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Settle() error = %v, want DeadlineExceeded", err)
+		}
+		got := timing.String()
+		for _, want := range []string{"timing: sync ", "timing: mirror lookup ", "timing: pr/merge check ", "timing: total "} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("timing output missing %q:\n%s", want, got)
+			}
+		}
+	})
+}

@@ -768,3 +768,111 @@ func TestSettleFastForwardsCleanMainCheckoutCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestSettleStaleClaimTimingAndTimeoutCLI(t *testing.T) {
+	t.Run("stale claim missing from mirror releases without tracker write", func(t *testing.T) {
+		cfgPath := writeNextConfig(t, nextSource{name: "acme"})
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		src := &fake.Source{
+			SourceName: "jira:acme",
+			Account:    "ada",
+			Items:      map[string]source.Item{},
+		}
+		useSources(t, map[string]*fake.Source{"acme": src})
+		claimedAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+		seedDB(t, dbPath, func(st *store.Store) {
+			if err := st.InsertClaim(context.Background(), store.Claim{
+				Source: "jira:acme", ID: "PRJ-9", ClaimedAt: claimedAt, Machine: "laptop",
+				State: store.Started, Detail: "started", UpdatedAt: claimedAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-9", "--config", cfgPath, "--db", dbPath)
+		if code != ExitOK || stderr != "" {
+			t.Fatalf("exit = %d, stderr = %q, stdout = %q", code, stderr, stdout)
+		}
+		if stdout != "released PRJ-9: item not in mirror\n" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		if methodCount(src, "Release") != 0 || methodCount(src, "Finish") != 0 {
+			t.Fatalf("unexpected tracker writes: %#v", src.Calls)
+		}
+		claim, err := reopen(t, dbPath).LatestClaim(context.Background(), "jira:acme", "PRJ-9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claim.State != store.Released {
+			t.Fatalf("claim state = %s, want released", claim.State)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("timing flag prints per-step timings to stderr and skips caller bus whoami", func(t *testing.T) {
+		cfgPath, cwd := writeStartConfig(t, "", "report back via {report_back}")
+		appendConfig(t, cfgPath, "\n[output]\nmode = \"merge\"\n")
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		src := startFake()
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedDB(t, dbPath, func(st *store.Store) {
+			if err := st.InsertClaim(context.Background(), store.Claim{
+				Source: "jira:acme", ID: "PRJ-1",
+				ClaimedAt: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				UpdatedAt: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				Machine:   "test-host", TabID: "w1:t1", WorkspaceID: "w1",
+				State: store.Started, OutputMode: "merge",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "log", "origin/main", "-n", "100", "--format=%H%x1f%P%x1f%B%x1e").
+			WillSucceed("abc1234\x1f0000000\x1f[PRJ-1] Fix it\x1e\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(rankWorkspaces, 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabsJSON(tabSpec{id: "w1:t1", label: "PRJ-1", status: "idle"}), 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "close", "w1:t1").WillSucceed(`{"id":"cli:tab:close","result":{"type":"tab_closed","tab_id":"w1:t1","workspace_id":"w1"}}`, 0).Once().Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-1", "--timing", "--config", cfgPath, "--db", dbPath)
+		if code != ExitOK {
+			t.Fatalf("exit = %d, stderr = %q, stdout = %q", code, stderr, stdout)
+		}
+		if !strings.Contains(stdout, "closed tab PRJ-1 (w1:t1)\n") || strings.Contains(stdout, "timing:") {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		for _, want := range []string{"timing: sync ", "timing: mirror lookup ", "timing: pr/merge check ", "timing: tab snapshot ", "timing: tab close ", "timing: total "} {
+			if !strings.Contains(stderr, want) {
+				t.Fatalf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("non-positive timeout is usage error", func(t *testing.T) {
+		for _, val := range []string{"0s", "-5s"} {
+			stdout, stderr, code := runCmd(t, "settle", "--timeout", val)
+			if code != ExitUsage || stdout != "" || strings.HasPrefix(stderr, "factory:") || !strings.Contains(stderr, "expected timeout > 0") {
+				t.Fatalf("--timeout %s: exit = %d, stdout = %q, stderr = %q", val, code, stdout, stderr)
+			}
+		}
+	})
+
+	t.Run("help lists timing and timeout flags", func(t *testing.T) {
+		stdout, stderr, code := runCmd(t, "settle", "--help")
+		if code != ExitOK || stderr != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, stderr)
+		}
+		if !strings.Contains(stdout, "--timing") || !strings.Contains(stdout, "--timeout") {
+			t.Fatalf("help missing flags:\n%s", stdout)
+		}
+	})
+}

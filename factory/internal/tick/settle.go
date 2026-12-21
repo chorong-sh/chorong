@@ -25,20 +25,31 @@ import (
 // An empty ids list uses the same merged-pull-request window as tick and every
 // active claim. Ids search merged pull requests by the item key in the title,
 // with no merged-after date. An id with no merged pull request is an error
-// unless the item is already done and has no open pull request, in which case
-// its active claims are released without tracker writes.
+// unless the item is already done and has no open pull request, or the item
+// has left the mirror while still having an active claim, in which case its
+// active claims are released without tracker writes.
 func (e *Engine) Settle(ctx context.Context, ids []string) error {
 	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	overall, err := e.effectiveSettleTimeout()
+	if err != nil {
 		return err
 	}
 	at := e.Now()
 	if at.IsZero() {
 		return errors.New("settle: expected a clock time, found zero")
 	}
-	if err := e.sync(ctx, at); err != nil {
+	settleCtx, cancel := context.WithTimeout(ctx, overall)
+	defer cancel()
+	timer := newSettleTimer(e.TimingOut)
+	defer timer.finish()
+	if err := e.runStep(settleCtx, timer, stepSync, settleSyncTimeout, func(stepCtx context.Context) error {
+		return e.sync(stepCtx, at)
+	}); err != nil {
 		return err
 	}
-	_, err := e.settle(ctx, at, ids)
+	_, err = e.settleWithTimer(settleCtx, at, ids, timer)
 	return err
 }
 
@@ -60,17 +71,21 @@ type tabSnap struct {
 type machineSnaps map[string]tabSnap
 
 func (e *Engine) settle(ctx context.Context, now time.Time, ids []string) (map[string]struct{}, error) {
+	return e.settleWithTimer(ctx, now, ids, nil)
+}
+
+func (e *Engine) settleWithTimer(ctx context.Context, now time.Time, ids []string, timer *settleTimer) (map[string]struct{}, error) {
 	if err := distinctIDs(ids); err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
-		prs, err := e.settlePRs(ctx, now)
+		prs, err := e.settlePRs(ctx, now, timer)
 		if err != nil {
 			return nil, err
 		}
-		return e.settleActive(ctx, prs)
+		return e.settleActive(ctx, prs, timer)
 	}
-	return e.settleIDs(ctx, now, ids)
+	return e.settleIDs(ctx, now, ids, timer)
 }
 
 func distinctIDs(ids []string) error {
@@ -87,14 +102,21 @@ func distinctIDs(ids []string) error {
 	return nil
 }
 
-func (e *Engine) settlePRs(ctx context.Context, now time.Time) ([]gh.PR, error) {
+func (e *Engine) settlePRs(ctx context.Context, now time.Time, timer *settleTimer) ([]gh.PR, error) {
 	since, err := e.mergeSince(ctx, now)
 	if err != nil {
 		return nil, err
 	}
-	prs, err := e.Pulls.MergedByMeSince(ctx, since)
-	if err != nil {
-		return nil, fmt.Errorf("tick: merged pull requests: %w", err)
+	var prs []gh.PR
+	if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+		var perr error
+		prs, perr = e.Pulls.MergedByMeSince(stepCtx, since)
+		if perr != nil {
+			return fmt.Errorf("tick: merged pull requests: %w", perr)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	// Record before settling: settled claims are no longer active.
 	if err := e.observe(ctx, now, prs); err != nil {
@@ -103,34 +125,52 @@ func (e *Engine) settlePRs(ctx context.Context, now time.Time) ([]gh.PR, error) 
 	return prs, nil
 }
 
-func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]struct{}, error) {
-	if err := e.settlePendingCleanups(ctx); err != nil {
+func (e *Engine) settleActive(ctx context.Context, prs []gh.PR, timer *settleTimer) (map[string]struct{}, error) {
+	if err := e.settlePendingCleanups(ctx, timer); err != nil {
 		return nil, err
 	}
-	claims, err := e.Store.ActiveClaims(ctx)
-	if err != nil {
+	var claims []store.Claim
+	if err := measureStep(timer, stepMirrorLookup, func() error {
+		var err error
+		claims, err = e.Store.ActiveClaims(ctx)
+		return err
+	}); err != nil {
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
 	order := make([]string, 0, len(claims))
 	grouped := map[string]*settleTarget{}
 	var release []store.Claim
+	var releaseMissing []store.Claim
 	var openPRs []gh.PR
 	openLoaded := false
 	loadOpen := func() ([]gh.PR, error) {
 		if !openLoaded {
-			var err error
-			openPRs, err = e.Pulls.OpenByMe(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("tick: open pull requests: %w", err)
+			if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+				var err error
+				openPRs, err = e.Pulls.OpenByMe(stepCtx)
+				if err != nil {
+					return fmt.Errorf("tick: open pull requests: %w", err)
+				}
+				return nil
+			}); err != nil {
+				return nil, err
 			}
 			openLoaded = true
 		}
 		return openPRs, nil
 	}
 	for _, claim := range claims {
-		matched, cfg, it, err := e.claimSettled(ctx, claim, prs)
+		matched, cfg, it, err := e.claimSettled(ctx, claim, prs, timer)
 		if errors.Is(err, config.ErrSourceNotFound) {
 			slog.Debug("skipping active claim for unconfigured source", "source", claim.Source, "id", claim.ID)
+			continue
+		}
+		if errors.Is(err, source.ErrNotFound) {
+			if e.Only == "" || claim.Source == e.Only {
+				releaseMissing = append(releaseMissing, claim)
+			} else {
+				slog.Debug("skipping active claim missing from mirror in unscoped source", "source", claim.Source, "id", claim.ID)
+			}
 			continue
 		}
 		if err != nil {
@@ -164,17 +204,20 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]stru
 		}
 		target.claims = append(target.claims, claim)
 	}
-	if err := e.releaseDoneClaims(ctx, release, ""); err != nil {
+	if err := e.releaseDoneClaims(ctx, release, "", timer); err != nil {
 		return nil, err
 	}
-	return e.finishTargets(ctx, targetsInOrder(grouped, order))
+	if err := e.releaseDoneClaims(ctx, releaseMissing, "item not in mirror", timer); err != nil {
+		return nil, err
+	}
+	return e.finishTargets(ctx, targetsInOrder(grouped, order), timer)
 }
 
 // releaseDoneClaims marks active claims released when the item is already done
-// and no merged pull request matched. It does not call Source.Release, so the
-// tracker item stays done. When reason is non-empty, each line is printed as
-// "released <id>: <reason>".
-func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim, reason string) error {
+// (or no longer in the local mirror) and no merged pull request matched. It
+// does not call Source.Release, so the tracker item stays unchanged. When
+// reason is non-empty, each line is printed as "released <id>: <reason>".
+func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim, reason string, timer *settleTimer) error {
 	for _, claim := range claims {
 		if err := e.setClaim(ctx, claim, store.Released); err != nil {
 			return err
@@ -200,9 +243,13 @@ func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim, re
 				cwd = lane.Checkout
 			}
 			if claim.Worktree != "" {
-				e.cleanupOneWorktree(ctx, claim.ID, cwd, claim.Worktree)
+				if err := e.cleanupOneWorktree(ctx, claim.ID, cwd, claim.Worktree, timer); err != nil {
+					return err
+				}
 			}
-			e.fastForwardCheckout(ctx, cwd, cfg.Base)
+			if err := e.fastForwardCheckout(ctx, cwd, cfg.Base, timer); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -235,7 +282,7 @@ func hasOpenPR(open []gh.PR, it source.Item, cfg config.Source, claims []store.C
 	return false, nil
 }
 
-func (e *Engine) claimSettled(ctx context.Context, claim store.Claim, prs []gh.PR) (bool, config.Source, source.Item, error) {
+func (e *Engine) claimSettled(ctx context.Context, claim store.Claim, prs []gh.PR, timer *settleTimer) (bool, config.Source, source.Item, error) {
 	if claim.OutputMode != config.OutputModeMerge {
 		return e.matched(ctx, claim, prs)
 	}
@@ -247,8 +294,12 @@ func (e *Engine) claimSettled(ctx context.Context, claim store.Claim, prs []gh.P
 	if err != nil {
 		return false, config.Source{}, source.Item{}, err //nolint:wrapcheck // propagate context cancellation
 	}
-	_, reason, err := e.mergeLanded(ctx, claim, cfg, it)
-	if err != nil {
+	var reason string
+	if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+		var merr error
+		_, reason, merr = e.mergeLanded(stepCtx, claim, cfg, it)
+		return merr
+	}); err != nil {
 		return false, cfg, it, err
 	}
 	return reason == "", cfg, it, nil
@@ -287,44 +338,69 @@ func (e *Engine) mergeCheckerFor(lane config.Lane) (MergeChecker, error) {
 	return e.RemoteGitMerge(lane)
 }
 
-func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string) (map[string]struct{}, error) {
-	claims, err := e.Store.ActiveClaims(ctx)
-	if err != nil {
-		return nil, err //nolint:wrapcheck // propagate context cancellation
-	}
-	pendingClaims, err := e.Store.PendingCleanupClaims(ctx)
-	if err != nil {
+func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string, timer *settleTimer) (map[string]struct{}, error) {
+	var (
+		claims        []store.Claim
+		pendingClaims []store.Claim
+	)
+	if err := measureStep(timer, stepMirrorLookup, func() error {
+		var err error
+		claims, err = e.Store.ActiveClaims(ctx)
+		if err != nil {
+			return err
+		}
+		pendingClaims, err = e.Store.PendingCleanupClaims(ctx)
+		return err
+	}); err != nil {
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
 	targets := make([]settleTarget, 0, len(ids))
 	var release []store.Claim
+	var releaseMissing []store.Claim
 	var pendingToRetry []store.Claim
 	var openPRs []gh.PR
 	openLoaded := false
 	loadOpen := func(id string) ([]gh.PR, error) {
 		if !openLoaded {
-			var err error
-			openPRs, err = e.Pulls.OpenByMe(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("settle %s: open pull requests: %w", id, err)
+			if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+				var err error
+				openPRs, err = e.Pulls.OpenByMe(stepCtx)
+				if err != nil {
+					return fmt.Errorf("settle %s: open pull requests: %w", id, err)
+				}
+				return nil
+			}); err != nil {
+				return nil, err
 			}
 			openLoaded = true
 		}
 		return openPRs, nil
 	}
 	for _, id := range ids {
-		it, foundItem, err := e.findOneItem(ctx, id)
-		if err != nil {
+		var (
+			it        source.Item
+			foundItem bool
+		)
+		if err := measureStep(timer, stepMirrorLookup, func() error {
+			var err error
+			it, foundItem, err = e.findOneItem(ctx, id)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 		if !foundItem {
-			matchedPending, err := e.pendingCleanupForID(pendingClaims, id)
+			matchedActive, err := e.claimsForID(claims, id)
 			if err != nil {
 				return nil, err
 			}
-			if len(matchedPending) == 0 {
+			matchedPending, err := e.claimsForID(pendingClaims, id)
+			if err != nil {
+				return nil, err
+			}
+			if len(matchedActive) == 0 && len(matchedPending) == 0 {
 				return nil, fmt.Errorf("settle %s: expected one item, found none", id)
 			}
+			releaseMissing = append(releaseMissing, matchedActive...)
 			pendingToRetry = append(pendingToRetry, matchedPending...)
 			continue
 		}
@@ -355,16 +431,27 @@ func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string) (ma
 			firstClaim = itemClaims[0]
 		}
 		if verify.EffectiveOutputMode(len(itemClaims) > 0, firstClaim, cfg) == config.OutputModeMerge {
-			_, reason, err := e.mergeLanded(ctx, firstClaim, cfg, it)
-			if err != nil {
-				return nil, fmt.Errorf("settle %s: %w", id, err)
+			var reason string
+			if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+				var merr error
+				_, reason, merr = e.mergeLanded(stepCtx, firstClaim, cfg, it)
+				if merr != nil {
+					return fmt.Errorf("settle %s: %w", id, merr)
+				}
+				return nil
+			}); err != nil {
+				return nil, err
 			}
 			if reason != "" {
 				return nil, fmt.Errorf("settle %s: %s", id, reason)
 			}
 		} else {
-			found, err := e.mergedByTitle(ctx, it, cfg.PRTitlePattern)
-			if err != nil {
+			var found []gh.PR
+			if err := e.runStep(ctx, timer, stepPRCheck, settlePRCheckTimeout, func(stepCtx context.Context) error {
+				var perr error
+				found, perr = e.mergedByTitle(stepCtx, it, cfg.PRTitlePattern)
+				return perr
+			}); err != nil {
 				return nil, err
 			}
 			if len(found) == 0 {
@@ -391,14 +478,17 @@ func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string) (ma
 		}
 		targets = append(targets, settleTarget{it: it, cfg: cfg, claims: itemClaims})
 	}
-	if err := e.releaseDoneClaims(ctx, release, "Done without a PR"); err != nil {
+	if err := e.releaseDoneClaims(ctx, release, "Done without a PR", timer); err != nil {
 		return nil, err
 	}
-	closed, err := e.finishTargets(ctx, targets)
+	if err := e.releaseDoneClaims(ctx, releaseMissing, "item not in mirror", timer); err != nil {
+		return nil, err
+	}
+	closed, err := e.finishTargets(ctx, targets, timer)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.retryPendingCleanups(ctx, pendingToRetry); err != nil {
+	if err := e.retryPendingCleanups(ctx, pendingToRetry, timer); err != nil {
 		return nil, err
 	}
 	return closed, nil
@@ -420,7 +510,7 @@ func targetsInOrder(grouped map[string]*settleTarget, order []string) []settleTa
 	return out
 }
 
-func (e *Engine) finishTargets(ctx context.Context, targets []settleTarget) (map[string]struct{}, error) {
+func (e *Engine) finishTargets(ctx context.Context, targets []settleTarget, timer *settleTimer) (map[string]struct{}, error) {
 	closed := map[string]struct{}{}
 	if len(targets) == 0 {
 		return closed, nil
@@ -430,7 +520,7 @@ func (e *Engine) finishTargets(ctx context.Context, targets []settleTarget) (map
 	// source, not the mirror, so the item would still look ready.
 	doneNow := map[string]struct{}{}
 	for _, target := range targets {
-		if err := e.settleOne(ctx, target, snaps, doneNow); err != nil {
+		if err := e.settleOne(ctx, target, snaps, doneNow, timer); err != nil {
 			return nil, err
 		}
 		closed[closedKey(target.it.Source, target.it.ID)] = struct{}{}
@@ -438,8 +528,8 @@ func (e *Engine) finishTargets(ctx context.Context, targets []settleTarget) (map
 	return closed, nil
 }
 
-func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machineSnaps, doneNow map[string]struct{}) error {
-	newly, err := e.finishIfOpen(ctx, target.it, target.cfg)
+func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machineSnaps, doneNow map[string]struct{}, timer *settleTimer) error {
+	newly, err := e.finishIfOpen(ctx, target.it, target.cfg, timer)
 	if err != nil {
 		return err
 	}
@@ -465,11 +555,17 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 		e.refreshFinished(ctx, target.it)
 	}
 	if subagentOnly(target.claims) {
-		e.cleanupTargetWorktree(ctx, target, lane)
-		e.fastForwardTarget(ctx, target, lane)
+		if err := e.cleanupTargetWorktree(ctx, target, lane, timer); err != nil {
+			e.saveCleanupPendingBestEffort(ctx, target.claims)
+			return err
+		}
+		if err := e.fastForwardTarget(ctx, target, lane, timer); err != nil {
+			return err
+		}
 	} else {
-		deferred, err := e.settleTabAndWorktree(ctx, target, lane, snaps)
+		deferred, err := e.settleTabAndWorktree(ctx, target, lane, snaps, timer)
 		if err != nil {
+			e.saveCleanupPendingBestEffort(ctx, target.claims)
 			return err
 		}
 		if deferred {
@@ -484,6 +580,17 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 	return nil
 }
 
+func (e *Engine) saveCleanupPendingBestEffort(ctx context.Context, claims []store.Claim) {
+	if len(claims) == 0 {
+		return
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleCleanupSaveTimeout)
+	defer cancel()
+	if err := e.markCleanupPending(saveCtx, claims, true); err != nil {
+		slog.Warn("record deferred settle cleanup failed", "err", err)
+	}
+}
+
 // refreshFinished rereads a newly finished item so the mirror shows it done
 // before the next sync. An item that left the source query, such as one whose
 // query excludes done work, loses its mirror row. It runs after
@@ -491,16 +598,18 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 // A failure is logged like a failed Finish: the claim is already done, and
 // the next sync repairs the row.
 func (e *Engine) refreshFinished(ctx context.Context, it source.Item) {
+	stepCtx, cancel := context.WithTimeout(ctx, e.stepTimeout(settleFinishTimeout))
+	defer cancel()
 	src, err := e.backend(it.Source)
 	if err == nil {
-		_, err = syncer.Refresh(ctx, e.Store, it.Source, src, it.ID)
+		_, err = syncer.Refresh(stepCtx, e.Store, it.Source, src, it.ID)
 	}
 	if err != nil {
 		slog.Warn("refresh after finish failed", "source", it.Source, "id", it.ID, "err", err)
 	}
 }
 
-func (e *Engine) finishIfOpen(ctx context.Context, it source.Item, cfg config.Source) (bool, error) {
+func (e *Engine) finishIfOpen(ctx context.Context, it source.Item, cfg config.Source, timer *settleTimer) (bool, error) {
 	if !cfg.FinishOnMerge || it.Done {
 		return false, nil
 	}
@@ -508,7 +617,16 @@ func (e *Engine) finishIfOpen(ctx context.Context, it source.Item, cfg config.So
 	if err != nil {
 		return false, err
 	}
-	if err := src.Finish(ctx, it.ID); err != nil {
+	limit := e.stepTimeout(settleFinishTimeout)
+	stepCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	started := time.Now()
+	err = src.Finish(stepCtx, it.ID)
+	timer.record(stepFinish, time.Since(started))
+	if err != nil {
+		if isStepTimeout(ctx, stepCtx, err) {
+			return false, wrapStepTimeout(ctx, stepCtx, stepFinish, limit, err)
+		}
 		slog.Warn("finish on merge failed", "source", it.Source, "id", it.ID, "err", err)
 		return false, nil
 	}
@@ -545,9 +663,9 @@ func oneTabID(claims []store.Claim) (string, error) {
 	}
 }
 
-func (e *Engine) cleanupTargetWorktree(ctx context.Context, target settleTarget, lane config.Lane) {
+func (e *Engine) cleanupTargetWorktree(ctx context.Context, target settleTarget, lane config.Lane, timer *settleTimer) error {
 	if lane.Remote() {
-		return
+		return nil
 	}
 	cwd := target.cfg.Cwd
 	if lane.Checkout != "" {
@@ -555,8 +673,11 @@ func (e *Engine) cleanupTargetWorktree(ctx context.Context, target settleTarget,
 	}
 	dirs := worktreeDirsForClaims(target.claims)
 	for _, dir := range dirs {
-		e.cleanupOneWorktree(ctx, target.it.ID, cwd, dir)
+		if err := e.cleanupOneWorktree(ctx, target.it.ID, cwd, dir, timer); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func worktreeDirsForClaims(claims []store.Claim) []string {
@@ -569,9 +690,9 @@ func worktreeDirsForClaims(claims []store.Claim) []string {
 	return dirs
 }
 
-func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
+func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string, timer *settleTimer) error {
 	if dir == "" || e.WorktreeRemove == nil {
-		return
+		return nil
 	}
 	if e.Git == nil {
 		msg := fmt.Sprintf("warning: left worktree %s on disk: git status unavailable", dir)
@@ -579,16 +700,26 @@ func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
 		if err := e.writeLine(msg); err != nil {
 			slog.Warn("write worktree warning failed", "err", err)
 		}
-		return
+		return nil
 	}
-	out, err := e.Git(ctx, dir)
+	limit := e.stepTimeout(settleWorktreeTimeout)
+	stepCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	started := time.Now()
+	defer func() {
+		timer.record(stepWorktreeCleanup, time.Since(started))
+	}()
+	out, err := e.Git(stepCtx, dir)
 	if err != nil {
+		if isStepTimeout(ctx, stepCtx, err) {
+			return wrapStepTimeout(ctx, stepCtx, stepWorktreeCleanup, limit, err)
+		}
 		msg := fmt.Sprintf("warning: left worktree %s on disk: %v", dir, err)
 		slog.Warn("check worktree status before removal failed", "id", id, "dir", dir, "err", err)
 		if werr := e.writeLine(msg); werr != nil {
 			slog.Warn("write worktree warning failed", "err", werr)
 		}
-		return
+		return nil
 	}
 	if strings.TrimSpace(out) != "" {
 		msg := fmt.Sprintf("warning: left dirty worktree %s on disk (uncommitted changes)", dir)
@@ -596,19 +727,25 @@ func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
 		if werr := e.writeLine(msg); werr != nil {
 			slog.Warn("write worktree warning failed", "err", werr)
 		}
-		return
+		return nil
 	}
-	if err := e.WorktreeRemove(ctx, cwd, dir); err != nil {
+	if err := e.WorktreeRemove(stepCtx, cwd, dir); err != nil {
+		if isStepTimeout(ctx, stepCtx, err) {
+			return wrapStepTimeout(ctx, stepCtx, stepWorktreeCleanup, limit, err)
+		}
 		msg := fmt.Sprintf("warning: remove worktree %s failed: %v", dir, err)
 		slog.Warn("remove worktree after settle failed", "id", id, "dir", dir, "err", err)
 		if werr := e.writeLine(msg); werr != nil {
 			slog.Warn("write worktree warning failed", "err", werr)
 		}
-		return
+		return nil
 	}
 	if e.BranchDelete != nil {
 		branch := start.WorktreeBranch(id)
-		if err := e.BranchDelete(ctx, cwd, branch); err != nil {
+		if err := e.BranchDelete(stepCtx, cwd, branch); err != nil {
+			if isStepTimeout(ctx, stepCtx, err) {
+				return wrapStepTimeout(ctx, stepCtx, stepWorktreeCleanup, limit, err)
+			}
 			msg := fmt.Sprintf("warning: left branch %s: %v", branch, err)
 			slog.Warn("delete worktree branch after settle failed", "id", id, "branch", branch, "err", err)
 			if werr := e.writeLine(msg); werr != nil {
@@ -616,6 +753,7 @@ func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
 			}
 		}
 	}
+	return nil
 }
 
 func (e *Engine) warnWorktreeLeftForTab(target settleTarget, lane config.Lane, reason string) {
@@ -653,28 +791,28 @@ func (e *Engine) settleLane(claims []store.Claim) (config.Lane, error) {
 // settlePendingCleanups retries tab close and worktree cleanup for previously
 // settled claims whose cleanup was deferred (e.g. working tab or unreachable
 // remote machine). It never re-runs tracker Finish.
-func (e *Engine) settlePendingCleanups(ctx context.Context) error {
+func (e *Engine) settlePendingCleanups(ctx context.Context, timer *settleTimer) error {
 	claims, err := e.Store.PendingCleanupClaims(ctx)
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation
 	}
-	return e.retryPendingCleanups(ctx, claims)
+	return e.retryPendingCleanups(ctx, claims, timer)
 }
 
-func (e *Engine) retryPendingCleanups(ctx context.Context, claims []store.Claim) error {
+func (e *Engine) retryPendingCleanups(ctx context.Context, claims []store.Claim, timer *settleTimer) error {
 	if len(claims) == 0 {
 		return nil
 	}
 	snaps := machineSnaps{}
 	for _, claim := range claims {
-		if err := e.retryPendingCleanup(ctx, claim, snaps); err != nil {
+		if err := e.retryPendingCleanup(ctx, claim, snaps, timer); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (e *Engine) retryPendingCleanup(ctx context.Context, claim store.Claim, snaps machineSnaps) error {
+func (e *Engine) retryPendingCleanup(ctx context.Context, claim store.Claim, snaps machineSnaps, timer *settleTimer) error {
 	cfg, err := e.configFor(claim.Source)
 	if errors.Is(err, config.ErrSourceNotFound) {
 		slog.Debug("skipping pending cleanup for unconfigured source", "source", claim.Source, "id", claim.ID)
@@ -695,11 +833,15 @@ func (e *Engine) retryPendingCleanup(ctx context.Context, claim store.Claim, sna
 	}
 	target := settleTarget{it: it, cfg: cfg, claims: []store.Claim{claim}}
 	if subagentOnly(target.claims) {
-		e.cleanupTargetWorktree(ctx, target, lane)
-		e.fastForwardTarget(ctx, target, lane)
+		if err := e.cleanupTargetWorktree(ctx, target, lane, timer); err != nil {
+			return err
+		}
+		if err := e.fastForwardTarget(ctx, target, lane, timer); err != nil {
+			return err
+		}
 		return e.setClaimCleanupPending(ctx, claim, false)
 	}
-	deferred, err := e.settleTabAndWorktree(ctx, target, lane, snaps)
+	deferred, err := e.settleTabAndWorktree(ctx, target, lane, snaps, timer)
 	if err != nil {
 		return err
 	}
@@ -711,10 +853,10 @@ func (e *Engine) retryPendingCleanup(ctx context.Context, claim store.Claim, sna
 	return nil
 }
 
-func (e *Engine) pendingCleanupForID(pending []store.Claim, id string) ([]store.Claim, error) {
+func (e *Engine) claimsForID(list []store.Claim, id string) ([]store.Claim, error) {
 	var matched []store.Claim
 	var sources []string
-	for _, claim := range pending {
+	for _, claim := range list {
 		if claim.ID != id {
 			continue
 		}
@@ -762,7 +904,7 @@ func (e *Engine) setClaimCleanupPending(ctx context.Context, claim store.Claim, 
 // working directory. For self-settle (running inside the worker's own tab), the
 // worktree is removed before closing the tab because closing our own tab
 // terminates this process.
-func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, lane config.Lane, snaps machineSnaps) (bool, error) {
+func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, lane config.Lane, snaps machineSnaps, timer *settleTimer) (bool, error) {
 	tabID, err := oneTabID(target.claims)
 	if err != nil {
 		return false, err
@@ -773,16 +915,32 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 	}
 	snap, ok := snaps[lane.Machine]
 	if !ok {
-		snap, err = e.tabSnap(ctx, m.Sessions)
-		if herdr.Unreachable(err) {
-			if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err))); werr != nil {
-				return false, werr
-			}
-			e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
-			return true, nil
-		}
+		limit := e.stepTimeout(settleTabSnapshotTimeout)
+		stepCtx, cancel := context.WithTimeout(ctx, limit)
+		started := time.Now()
+		snap, err = e.tabSnap(stepCtx, m.Sessions)
+		timer.record(stepTabSnapshot, time.Since(started))
+		stepTimedOut := errors.Is(stepCtx.Err(), context.DeadlineExceeded)
+		cancel()
 		if err != nil {
-			return false, fmt.Errorf("lane %s: %w", lane.Name, err)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return false, wrapStepTimeout(ctx, stepCtx, stepTabSnapshot, limit, err)
+			}
+			if lane.Remote() && (herdr.Unreachable(err) || stepTimedOut) {
+				whyCtx, whyCancel := context.WithTimeout(ctx, e.stepTimeout(settleWhyTimeout))
+				why := unreachableWhy(whyCtx, m, err)
+				whyCancel()
+				if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, why)); werr != nil {
+					return false, werr
+				}
+				e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
+				return true, nil
+			}
+			wrapped := wrapStepTimeout(ctx, stepCtx, stepTabSnapshot, limit, err)
+			if lane.Name != "" {
+				return false, fmt.Errorf("lane %s: %w", lane.Name, wrapped)
+			}
+			return false, wrapped
 		}
 		snaps[lane.Machine] = snap
 	}
@@ -791,8 +949,12 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 		return false, err
 	}
 	if !found {
-		e.cleanupTargetWorktree(ctx, target, lane)
-		e.fastForwardTarget(ctx, target, lane)
+		if err := e.cleanupTargetWorktree(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
+		if err := e.fastForwardTarget(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
 		return false, nil
 	}
 	mode := targetOutputMode(target, lane)
@@ -802,16 +964,32 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 	}
 	needPanes := caller != "" || (mode == config.OutputModeMerge && tab.AgentStatus == herdr.AgentStatusWorking)
 	if needPanes && !snap.panesReady {
-		panes, err := m.Sessions.Panes(ctx)
-		if herdr.Unreachable(err) {
-			if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err))); werr != nil {
-				return false, werr
-			}
-			e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
-			return true, nil
-		}
+		limit := e.stepTimeout(settleTabSnapshotTimeout)
+		stepCtx, cancel := context.WithTimeout(ctx, limit)
+		started := time.Now()
+		panes, err := m.Sessions.Panes(stepCtx)
+		timer.record(stepTabSnapshot, time.Since(started))
+		stepTimedOut := errors.Is(stepCtx.Err(), context.DeadlineExceeded)
+		cancel()
 		if err != nil {
-			return false, fmt.Errorf("lane %s: herdr panes: %w", lane.Name, err)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return false, wrapStepTimeout(ctx, stepCtx, stepTabSnapshot, limit, err)
+			}
+			if lane.Remote() && (herdr.Unreachable(err) || stepTimedOut) {
+				whyCtx, whyCancel := context.WithTimeout(ctx, e.stepTimeout(settleWhyTimeout))
+				why := unreachableWhy(whyCtx, m, err)
+				whyCancel()
+				if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, why)); werr != nil {
+					return false, werr
+				}
+				e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
+				return true, nil
+			}
+			wrapped := wrapStepTimeout(ctx, stepCtx, stepTabSnapshot, limit, err)
+			if lane.Name != "" {
+				return false, fmt.Errorf("lane %s: herdr panes: %w", lane.Name, wrapped)
+			}
+			return false, fmt.Errorf("herdr panes: %w", wrapped)
 		}
 		snap.panes = panes
 		snap.panesReady = true
@@ -823,7 +1001,7 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 			return false, err
 		}
 		if tab.AgentStatus == herdr.AgentStatusWorking && mode != config.OutputModeMerge {
-			if _, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true); err != nil {
+			if _, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true, timer); err != nil {
 				return false, err
 			}
 			e.warnWorktreeLeftForTab(target, lane, fmt.Sprintf("worker tab %s (%s) is still open", tab.Label, tab.ID))
@@ -832,8 +1010,12 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 		if m.Closer == nil {
 			return false, errors.New("settle: expected a tab closer, found nil")
 		}
-		e.cleanupTargetWorktree(ctx, target, lane)
-		e.fastForwardTarget(ctx, target, lane)
+		if err := e.cleanupTargetWorktree(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
+		if err := e.fastForwardTarget(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
 		for _, claim := range target.claims {
 			if claim.CleanupPending {
 				if err := e.setClaimCleanupPending(ctx, claim, false); err != nil {
@@ -841,16 +1023,20 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 				}
 			}
 		}
-		_, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true)
+		_, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true, timer)
 		return false, err
 	}
-	closedOrGone, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, false)
+	closedOrGone, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, false, timer)
 	if err != nil {
 		return false, err
 	}
 	if closedOrGone {
-		e.cleanupTargetWorktree(ctx, target, lane)
-		e.fastForwardTarget(ctx, target, lane)
+		if err := e.cleanupTargetWorktree(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
+		if err := e.fastForwardTarget(ctx, target, lane, timer); err != nil {
+			return false, err
+		}
 		return false, nil
 	}
 	e.warnWorktreeLeftForTab(target, lane, fmt.Sprintf("worker tab %s (%s) is still open", tab.Label, tab.ID))
@@ -994,7 +1180,7 @@ func waitTargetsInTab(panes []herdr.Pane, tabID string) ([]string, bool) {
 // named at the end of the tab lines. Under output.mode = "pr", a working tab is
 // left open. Under output.mode = "merge", self-settle closes a working tab
 // directly and external settle waits briefly for idle/done before closing.
-func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, lane, outputMode string, selfSettle bool) (bool, error) {
+func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, lane, outputMode string, selfSettle bool, timer *settleTimer) (bool, error) {
 	if err := validateTabAgentStatus(tab); err != nil {
 		return false, err
 	}
@@ -1007,7 +1193,7 @@ func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.T
 			return false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
 		}
 		if !selfSettle {
-			proceed, gone, err := e.waitWorkingMergeTab(ctx, m, tab, panes, on)
+			proceed, gone, err := e.waitWorkingMergeTab(ctx, m, tab, panes, on, timer)
 			if err != nil {
 				return false, err
 			}
@@ -1019,12 +1205,26 @@ func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.T
 	if m.Closer == nil {
 		return false, errors.New("settle: expected a tab closer, found nil")
 	}
-	result, err := m.Closer.CloseTab(ctx, tab.ID)
-	if err != nil {
-		if errors.Is(err, herdr.ErrTabNotFound) {
-			return true, nil
+	var (
+		result  string
+		notGone bool
+	)
+	if err := e.runStep(ctx, timer, stepTabClose, settleTabCloseTimeout, func(stepCtx context.Context) error {
+		var cerr error
+		result, cerr = m.Closer.CloseTab(stepCtx, tab.ID)
+		if cerr != nil {
+			if errors.Is(cerr, herdr.ErrTabNotFound) {
+				notGone = true
+				return nil
+			}
+			return fmt.Errorf("settle: close tab %s: %w", tab.ID, cerr)
 		}
-		return false, fmt.Errorf("settle: close tab %s: %w", tab.ID, err)
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if notGone {
+		return true, nil
 	}
 	if result == "" {
 		return false, fmt.Errorf("settle: close tab %s: expected a result type, found empty", tab.ID)
@@ -1042,7 +1242,7 @@ func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.T
 // pane(s) to finish their turn before closing. It returns (true, false, nil)
 // when the tab should be closed, (false, true, nil) when it was already closed,
 // or (false, false, nil) when it was left open with a note.
-func (e *Engine) waitWorkingMergeTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, on string) (bool, bool, error) {
+func (e *Engine) waitWorkingMergeTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, on string, timer *settleTimer) (bool, bool, error) {
 	wait := waitAgentFor(m)
 	if wait == nil {
 		return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
@@ -1052,10 +1252,19 @@ func (e *Engine) waitWorkingMergeTab(ctx context.Context, m LaneMachine, tab her
 		slog.Warn("wait for merge-mode agent before tab close skipped: no panes found for tab", "tab", tab.ID)
 		return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working (no pane found)", tab.Label, tab.ID, on))
 	}
+	limit := e.stepTimeout(mergeSettleWaitTimeout + 5*time.Second)
 	for _, paneID := range targets {
-		if _, err := wait(ctx, paneID, []string{herdr.AgentStatusIdle, herdr.AgentStatusDone}, mergeSettleWaitTimeout); err != nil {
+		stepCtx, cancel := context.WithTimeout(ctx, limit)
+		started := time.Now()
+		_, err := wait(stepCtx, paneID, []string{herdr.AgentStatusIdle, herdr.AgentStatusDone}, mergeSettleWaitTimeout)
+		timer.record(stepTabWait, time.Since(started))
+		cancel()
+		if err != nil {
 			if errors.Is(err, herdr.ErrTabNotFound) {
 				return false, true, nil
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return false, false, wrapStepTimeout(ctx, stepCtx, stepTabWait, limit, err)
 			}
 			slog.Warn("wait for merge-mode agent before tab close failed", "tab", tab.ID, "pane", paneID, "err", err)
 			return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working (%v)", tab.Label, tab.ID, on, err))

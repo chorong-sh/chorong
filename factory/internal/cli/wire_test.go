@@ -90,3 +90,14 @@ func TestBuildSourcesRejectsNilHTTPAndEmptyIdentity(t *testing.T) {
 		t.Fatalf("nil config error = %v", err)
 	}
 }
+
+func TestSourceDepsSetsHTTPTimeout(t *testing.T) {
+	useExec(t, executor.NewMockExecutor())
+	deps, err := sourceDeps()
+	if err != nil {
+		t.Fatalf("sourceDeps: %v", err)
+	}
+	if deps.HTTP == nil || deps.HTTP.Timeout <= 0 {
+		t.Fatalf("deps.HTTP.Timeout = %v, want positive timeout", deps.HTTP.Timeout)
+	}
+}

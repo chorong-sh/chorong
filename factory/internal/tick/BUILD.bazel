@@ -11,6 +11,7 @@ go_library(
         "pick.go",
         "run.go",
         "settle.go",
+        "settle_timing.go",
         "tick.go",
     ],
     importpath = "github.com/chorong-sh/chorong/factory/internal/tick",
@@ -31,6 +32,7 @@ go_library(
         "//factory/internal/syncer:go_default_library",
         "//factory/internal/verify:go_default_library",
         "//pkg/notify:go_default_library",
+        "@com_github_jaeyeom_go_cmdexec//:go_default_library",
     ],
 )
 
