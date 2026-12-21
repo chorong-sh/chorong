@@ -160,10 +160,11 @@ hook     the Claude Code PreToolUse hook; reads the hook input on stdin
          that changes a checkout (checkout, switch, commit, merge,
          rebase, reset, stash, pull, cherry-pick, revert, am, apply,
          clean, restore, rm, mv, add, tag, branch -d/-D/-m, worktree
-         except list and worktree add outside guarded checkouts without
-         -B/-f/--force) there, after cd or git -C (skipping heredoc
-         bodies), are denied unless lease check would
-         pass, with its reason and "agentbus lease claim --for
+         except list, prune, worktree add outside guarded checkouts
+         without -B/-f/--force, and worktree remove outside guarded
+         checkouts (including with -f/--force)) there, after cd or
+         git -C (skipping heredoc bodies), are denied unless lease check
+         would pass, with its reason and "agentbus lease claim --for
          <duration>". A needs-adopt checkout is denied to everyone,
          the adopter too, until adopt. Read-only git and paths outside
          every guarded checkout pass without contacting the daemon.

@@ -283,11 +283,19 @@ func gitTarget(args []string, dir, home string) (string, string, bool, bool) {
 		return "", "", false, false
 	}
 	sub, subArgs := args[0], args[1:]
-	if sub == "worktree" && len(subArgs) > 0 && subArgs[0] == "add" {
-		if dst, dstAbs, ok := worktreeAddTarget(subArgs[1:], workDir, home); ok {
-			return dst, sub, workUsedDir && !dstAbs, true
+	if sub == "worktree" && len(subArgs) > 0 {
+		switch subArgs[0] {
+		case "add":
+			if dst, dstAbs, ok := worktreeAddTarget(subArgs[1:], workDir, home); ok {
+				return dst, sub, workUsedDir && !dstAbs, true
+			}
+			return dir, sub, usedDir, true
+		case "remove":
+			if dst, dstAbs, ok := worktreeRemoveTarget(subArgs[1:], workDir, home); ok {
+				return dst, sub, workUsedDir && !dstAbs, true
+			}
+			return dir, sub, usedDir, true
 		}
-		return dir, sub, usedDir, true
 	}
 	if !gitChanges(sub, subArgs) {
 		return "", "", false, false
@@ -370,6 +378,54 @@ func parseWorktreeShortOpts(flags string, i *int, n int) bool {
 	return true
 }
 
+// worktreeRemoveTarget returns the resolved target path of a
+// `git worktree remove` (standard flags -f/--force/--no-force/-- and a
+// single resolvable path), whether that target was independent of dir,
+// and true; or ("", false, false) when the command must still be
+// charged to the repo's working directory. Unlike worktree add -f/-B,
+// -f/--force here only forces removal of the target worktree and cannot
+// mutate the main checkout's working tree, index, or HEAD; targets
+// resolving inside a guarded checkout still require that checkout's
+// lease.
+func worktreeRemoveTarget(args []string, dir, home string) (string, bool, bool) {
+	var dst string
+	endOpts := false
+	for _, arg := range args {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--force", "--no-force":
+			default:
+				return "", false, false
+			}
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, r := range arg[1:] {
+				if r != 'f' {
+					return "", false, false
+				}
+			}
+			continue
+		}
+		if dst != "" {
+			return "", false, false
+		}
+		dst = arg
+	}
+	if dst == "" {
+		return "", false, false
+	}
+	dst, ok := expandHome(dst, home)
+	if !ok {
+		return "", false, false
+	}
+	return joinDir(dir, dst), filepath.IsAbs(dst), true
+}
+
 // gitChanges reports whether git sub with args changes the checkout.
 func gitChanges(sub string, args []string) bool {
 	if !gitChanging[sub] {
@@ -379,7 +435,7 @@ func gitChanges(sub string, args []string) bool {
 	case "stash":
 		return len(args) == 0 || (args[0] != "list" && args[0] != "show")
 	case "worktree":
-		return len(args) == 0 || args[0] != "list"
+		return len(args) == 0 || (args[0] != "list" && args[0] != "prune")
 	case "tag":
 		return len(args) > 0 && args[0] != "-l" && args[0] != "--list"
 	case "branch":

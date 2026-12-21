@@ -162,6 +162,13 @@ func TestLeaseHookNeedsAdoptAllowsWorktreeAddCdAndHeredoc(t *testing.T) {
 		"git worktree add " + filepath.Join(outside, "wt"),
 		"git worktree add ../elsewhere",
 		"git worktree add -b feat ../elsewhere",
+		"git worktree remove " + filepath.Join(outside, "wt"),
+		"git worktree remove ../elsewhere",
+		"git worktree remove -f ../elsewhere",
+		"git worktree remove --force " + filepath.Join(outside, "wt"),
+		"git -C " + w.repo + " worktree remove ../elsewhere",
+		"git worktree prune",
+		"git worktree prune -v",
 		"git clone --shared " + w.repo + " " + cloneDir,
 		"cd " + outside + " && git clone --shared " + w.repo + " " + cloneDir + " && cd " + cloneDir + " && git checkout main",
 		"(cd " + outside + " && git checkout main)",
@@ -179,8 +186,18 @@ func TestLeaseHookNeedsAdoptAllowsWorktreeAddCdAndHeredoc(t *testing.T) {
 		"git worktree add -f ../elsewhere",
 		"git worktree add --force ../elsewhere",
 		"git worktree add -B main ../elsewhere",
-		"git worktree remove ../elsewhere",
-		"git worktree prune",
+		"git worktree remove sub/wt",
+		"git worktree remove wt",
+		"git worktree remove .",
+		"git worktree remove " + w.repo,
+		"git worktree remove $WT",
+		"git worktree remove --unknown ../elsewhere",
+		"git worktree remove ../elsewhere ../other",
+		"git worktree move ../elsewhere ../other",
+		"git worktree lock ../elsewhere",
+		"git worktree unlock ../elsewhere",
+		"git worktree repair",
+		"git worktree",
 		"cd " + outside + "; git checkout main",
 		"cd " + outside + " | true && git checkout main",
 		"cat > notes.txt <<'EOF'\nhello\nEOF\ngit checkout main",
@@ -189,6 +206,49 @@ func TestLeaseHookNeedsAdoptAllowsWorktreeAddCdAndHeredoc(t *testing.T) {
 		if decision != "deny" || !strings.Contains(reason, "agentbus lease adopt") {
 			t.Fatalf("%q = %q %q, want deny with adopt hint", cmd, decision, reason)
 		}
+	}
+}
+
+func TestLeaseHookWorktreeRemoveAndPrune(t *testing.T) {
+	t.Parallel()
+	w := newLeaseWorld(t)
+	stop := startDaemon(t, w.dirs, w.cfg)
+	defer stop()
+	w.mustLease(t, "p1", "claim", "--for", "40m")
+	outside := t.TempDir()
+	calls := w.countChecks()
+
+	for _, tc := range []struct{ command, cwd string }{
+		{"git worktree remove ../elsewhere", w.repo},
+		{"git worktree remove -f " + filepath.Join(outside, "wt"), w.repo},
+		{"git worktree remove --force ../elsewhere", w.repo},
+		{"git -C " + w.repo + " worktree remove ../elsewhere", outside},
+		{"git worktree prune", w.repo},
+		{"git -C " + w.repo + " worktree prune --expire now", outside},
+	} {
+		decision, reason, _ := w.bash(t, "p2", tc.command, tc.cwd)
+		assertAllowed(t, tc.command, decision, reason)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("outside worktree remove and prune made %d daemon calls", n)
+	}
+
+	for _, tc := range []struct{ command, cwd string }{
+		{"git worktree remove sub/wt", w.repo},
+		{"git worktree remove wt", w.repo},
+		{"git worktree remove .", w.repo},
+		{"git worktree remove " + w.repo, outside},
+		{"git -C " + w.repo + " worktree remove sub/wt", outside},
+		{"git worktree remove $WT", w.repo},
+		{"git -C " + w.repo + " worktree remove $WT", outside},
+		{"git worktree move ../elsewhere ../other", w.repo},
+		{"git worktree lock ../elsewhere", w.repo},
+		{"git worktree unlock ../elsewhere", w.repo},
+		{"git worktree repair", w.repo},
+		{"git worktree", w.repo},
+	} {
+		decision, reason, _ := w.bash(t, "p2", tc.command, tc.cwd)
+		assertDenied(t, tc.command, decision, reason)
 	}
 }
 

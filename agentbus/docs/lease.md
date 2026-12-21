@@ -483,8 +483,11 @@ What it checks:
   list~ or `show`), `pull`, `cherry-pick`, `revert`, `am`, `apply`,
   `clean`, `restore`, `rm`, `mv`, `add`, `tag` (not a bare or `-l`
   listing), `branch -d/-D/-m` (and `-M`, `-c`, `-C`, `-f`), and
-  `worktree` (not `worktree list`, and not `worktree add` to a path
-  outside every guarded checkout without `-B`, `-f`, or `--force`), in
+  `worktree` (not `worktree list`, not `worktree prune`, not
+  `worktree add` to a path outside every guarded checkout without `-B`,
+  `-f`, or `--force`, and not `worktree remove` targeting a single
+  resolvable path outside every guarded checkout, including with `-f` or
+  `--force`), in
   the tool's working directory, a
   `cd` or `pushd` target, or a `git -C`, `--work-tree`, or `--git-dir`
   target. The reading is conservative: it splits at `;`, `&&`, `||`,
