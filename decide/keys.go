@@ -321,6 +321,7 @@ func ActionCatalog() []ActionDef {
 		{Name: "goto.status", View: "global", Scopes: browse, Default: []string{"g s"}, Description: "Go to Status.", Where: "any"},
 		{Name: "goto.contacts", View: "global", Scopes: browse, Default: []string{"g c"}, Description: "Go to Contacts.", Where: "any"},
 		{Name: "goto.outbox", View: "global", Scopes: browse, Default: []string{"g o"}, Description: "Go to Outbox.", Where: "any"},
+		{Name: "goto.scheduled", View: "global", Scopes: browse, Default: []string{"g l"}, Description: "View or cancel scheduled messages in the local Inbox.", Where: "local Inbox"},
 		{Name: "goto.asks", View: "global", Scopes: browse, Default: []string{"g k"}, Description: "Go to Asks (when enabled).", Where: "any"},
 		{Name: "goto.settings", View: "global", Scopes: browse, Default: []string{"g ,"}, Description: "Go to Settings.", Where: "any"},
 		{Name: "goto.top", View: "global", Scopes: browse, Default: []string{"g g"}, Description: "Top of the list or item.", Where: "list, item, status, contacts"},
@@ -412,6 +413,7 @@ func ActionCatalog() []ActionDef {
 
 		// Compose navigation and recipient picker.
 		{Name: "compose.send", View: "compose", Scopes: []string{"editor", "compose"}, Default: []string{"alt+enter", "ctrl+s"}, Description: "Send the draft from any focused composer.", Where: "every composer"},
+		{Name: "compose.sendLater", View: "compose", Scopes: []string{"editor", "compose"}, Default: []string{"ctrl+l"}, Description: "Choose when to send a new message or plain reply.", Where: "local message and reply composers"},
 		{Name: "compose.sendAndArchive", View: "compose", Scopes: []string{"editor", "compose"}, Default: []string{"alt+e"}, Description: "Send the reply and archive the thread.", Where: "reply box"},
 		{Name: "compose.discard", View: "compose", Scopes: []string{"editor", "compose"}, Default: []string{"alt+d"}, Description: "Discard the compose or reply draft.", Where: "compose, reply box"},
 		{Name: "compose.nextField", View: "compose", Scopes: []string{"editor", "compose", "picker"}, Default: []string{"tab"}, Description: "Move to the next compose field.", Where: "compose"},

@@ -294,7 +294,7 @@ func TestSettingsNavEntryWithoutAndWithOutbox(t *testing.T) {
 		{
 			name:       "without outbox",
 			withOutbox: false,
-			wantTail:   []string{"Status", "Contacts", "Settings"},
+			wantTail:   []string{"Status", "Contacts", "Scheduled", "Settings"},
 		},
 		{
 			name:       "with outbox",

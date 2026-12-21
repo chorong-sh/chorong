@@ -113,6 +113,26 @@ brightness when its key works right now and dimmed when it does not
 box buttons while unfocused), dropped first at narrow widths, and
 omitted for an unbound action.
 
+## Send later
+
+In the local terminal Inbox, choose **Send later** beside **Send**, or
+press `Ctrl+l` while writing a new message or plain thread reply. Use the
+arrow keys or `j`/`k` to choose 5, 15, or 30 minutes. Custom time accepts
+the same formats as Snooze, such as `45m`, `17:30`, or `mon 9:00`.
+Set `ui.keys["compose.sendLater"]` to change the shortcut.
+
+Open **Scheduled** in the sidebar or press `g` then `l`. Select a pending
+message and press `d` to cancel it before dispatch. The list refreshes
+while open. Press `r` to refresh immediately.
+Messages are picked up on the local Decide service's next follow pass,
+even when the Inbox is closed. **Pending** messages are reserved for a
+future send. **Queued** messages have been accepted by the transport and
+are awaiting delivery confirmation. **Delivered** means delivery has
+been confirmed. **Recorded locally** means the message was saved without
+a transport delivery. Check failed or interrupted entries before sending
+anything again. A queued reservation made by an older version may keep its
+queued label when only the thread was saved for a reply.
+
 ## Persistent drafts
 
 Unsent reply, free-text answer, compose, and forward drafts are saved to

@@ -258,6 +258,10 @@ func (m *Model) openNavFolder(i int) error {
 	if m.hasAsks() && i == m.asksNavIndex() {
 		return m.showAsks()
 	}
+	if m.isScheduledNav(i) {
+		m.openScheduledList()
+		return nil
+	}
 	return m.showFolder(i)
 }
 

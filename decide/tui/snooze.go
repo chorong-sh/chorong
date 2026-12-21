@@ -91,7 +91,7 @@ func (m *Model) pickSnooze(e snoozeEntry) error {
 	at := e.at
 	if e.custom {
 		var err error
-		at, err = decide.ParseSnooze(m.snoozeCustom, m.now())
+		at, err = m.parseCustomTime(m.snoozeCustom)
 		if err != nil {
 			m.snoozeErr = err.Error()
 			return nil
@@ -152,4 +152,11 @@ func (m *Model) snoozeLines() []screenLine {
 	return boxLines(lines)
 }
 
-const snoozeHint = "j/k move  enter picks  esc cancels  custom: 2h30m, HH:MM, YYYY-MM-DD HH:MM, mon 9:00"
+func (m *Model) parseCustomTime(text string) (time.Time, error) {
+	return decide.ParseSnooze(text, m.now().In(m.zone())) //nolint:wrapcheck // show the same validation error in both pickers
+}
+
+const (
+	customTimeExamples = "2h30m, HH:MM, YYYY-MM-DD HH:MM, mon 9:00"
+	snoozeHint         = "j/k move  enter picks  esc cancels  custom: " + customTimeExamples
+)
