@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "jobs.go",
         "notify.go",
+        "reload.go",
         "run.go",
     ],
     importpath = "github.com/chorong-sh/chorong/agentbus/internal/daemonrun",
@@ -28,6 +29,7 @@ go_library(
         "//pkg/hubcall:go_default_library",
         "//pkg/notify:go_default_library",
         "//pkg/procinfo:go_default_library",
+        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -36,12 +38,14 @@ go_test(
     srcs = [
         "jobs_test.go",
         "notify_test.go",
+        "reload_test.go",
         "run_test.go",
     ],
     embed = [":go_default_library"],
     deps = [
         "//agentbus/internal/config:go_default_library",
         "//agentbus/internal/daemon:go_default_library",
+        "//agentbus/internal/eventlog:go_default_library",
         "//agentbus/internal/hibernate:go_default_library",
         "//agentbus/internal/jobs:go_default_library",
         "//agentbus/internal/lease:go_default_library",

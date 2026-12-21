@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -259,14 +260,76 @@ func (m *Mailbox) SetServiceResolver(fn func(ctx context.Context, peer Peer) (Se
 // daemon-configured send-only service identity using the same rules as
 // send/reply stamping.
 func (m *Mailbox) ResolveService(ctx context.Context, env []string, peerPID int) (ServiceIdentity, bool) {
-	if isPaneOrForwarded(ctx, env) || m.serviceResolver == nil {
+	if isPaneOrForwarded(ctx, env) {
 		return ServiceIdentity{}, false
 	}
-	svc, ok := m.serviceResolver(ctx, peerFrom(ctx, peerPID))
+	m.mu.Lock()
+	resolver := m.serviceResolver
+	m.mu.Unlock()
+	if resolver == nil {
+		return ServiceIdentity{}, false
+	}
+	svc, ok := resolver(ctx, peerFrom(ctx, peerPID))
 	if !ok || svc.Name == "" || svc.Handle == "" {
 		return ServiceIdentity{}, false
 	}
 	return svc, true
+}
+
+// ReloadConfig holds the live-reloadable mailbox settings applied atomically
+// by ApplyReload.
+type ReloadConfig struct {
+	WakeModel            string
+	WakeModelByName      []config.WakeModelRule
+	HoldNoticeAfter      *time.Duration
+	GoneAfter            *time.Duration
+	VerifyDeliveryWithin *time.Duration
+	AuthErrorPatterns    []string
+	StaleComposerAfter   *time.Duration
+	HibernateWarnWithin  *time.Duration
+	ExpectReplySenders   []string
+}
+
+// ApplyReload atomically updates all live-reloadable mailbox settings under a
+// single lock acquisition.
+func (m *Mailbox) ApplyReload(cfg ReloadConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.wakeModel = cfg.WakeModel
+	m.wakeModelByName = slices.Clone(cfg.WakeModelByName)
+	applyDurationOrOff(cfg.HoldNoticeAfter, defaultHoldNotice, &m.noticeAfter, &m.noticeOff)
+	m.goneAfter = cloneDurationPtr(cfg.GoneAfter)
+	applyDurationOrOff(cfg.VerifyDeliveryWithin, defaultVerifyWithin, &m.verifyWithin, &m.verifyOff)
+	if cfg.AuthErrorPatterns == nil {
+		m.authPatterns = nil
+	} else {
+		m.authPatterns = slices.Clone(cfg.AuthErrorPatterns)
+	}
+	applyDurationOrOff(cfg.StaleComposerAfter, defaultStaleComposerAfter, &m.staleComposerAfter, &m.staleComposerOff)
+	m.hibernateWarn = cloneDurationPtr(cfg.HibernateWarnWithin)
+	m.expectReplySenders = slices.Clone(cfg.ExpectReplySenders)
+}
+
+func applyDurationOrOff(src *time.Duration, def time.Duration, dst *time.Duration, off *bool) {
+	if src == nil {
+		*dst = def
+		*off = false
+		return
+	}
+	if *src <= 0 {
+		*off = true
+		return
+	}
+	*off = false
+	*dst = *src
+}
+
+func cloneDurationPtr(d *time.Duration) *time.Duration {
+	if d == nil {
+		return nil
+	}
+	v := *d
+	return &v
 }
 
 // Open loads messages. A missing file is an empty mailbox.

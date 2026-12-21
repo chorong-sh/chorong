@@ -294,6 +294,15 @@ func commands() []command {
 			run:     noStdin(cmdDaemon),
 		},
 		{
+			name: "reload-config",
+			summary: "Re-read and validate config.toml and apply live settings to the running daemon without a restart. " +
+				"Keys that cannot be applied live are listed as needs restart. Sending SIGHUP to agentbusd does the same.",
+			usage:   "agentbus reload-config [--json]",
+			flags:   "--json  print {\"applied\":[...],\"needs_restart\":[...],\"warnings\":[...]} as JSON (default: false)",
+			example: "agentbus reload-config",
+			run:     noStdin(cmdReloadConfig),
+		},
+		{
 			name:    "service",
 			summary: "Manage the agentbus background service (install, uninstall, start, stop, restart, status).",
 			usage:   "agentbus service <install|uninstall|start|stop|restart|status> [flags]",

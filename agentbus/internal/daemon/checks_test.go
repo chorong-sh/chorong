@@ -47,10 +47,10 @@ func TestServerDialogsBuiltinConfiguredAndMachineFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &server{
-		ctx:         t.Context(),
-		reg:         reg,
-		adapters:    []adapter.Adapter{ad},
-		dialogRules: []config.DialogRule{{Name: "trust", Pattern: `Do you trust.*\? \[y/N\]`}},
+		ctx:      t.Context(),
+		reg:      reg,
+		adapters: []adapter.Adapter{ad},
+		live:     newLivePointer(&liveSnapshot{dialogRules: []config.DialogRule{{Name: "trust", Pattern: `Do you trust.*\? \[y/N\]`}}}),
 	}
 
 	resp := srv.dialogs(Request{Op: "dialogs"})
@@ -124,11 +124,13 @@ func TestServerDialogsConcurrentBoundedPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &server{
-		ctx:                t.Context(),
-		reg:                reg,
-		adapters:           []adapter.Adapter{ad},
-		dialogsParallel:    parallel,
-		dialogsReadTimeout: 3 * time.Second,
+		ctx:      t.Context(),
+		reg:      reg,
+		adapters: []adapter.Adapter{ad},
+		live: newLivePointer(&liveSnapshot{
+			dialogsParallel:    parallel,
+			dialogsReadTimeout: 3 * time.Second,
+		}),
 	}
 
 	start := time.Now()
@@ -192,11 +194,13 @@ func TestServerDialogsReadTimeoutUnreadAndOthersReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &server{
-		ctx:                t.Context(),
-		reg:                reg,
-		adapters:           []adapter.Adapter{ad},
-		dialogsParallel:    4,
-		dialogsReadTimeout: 80 * time.Millisecond,
+		ctx:      t.Context(),
+		reg:      reg,
+		adapters: []adapter.Adapter{ad},
+		live: newLivePointer(&liveSnapshot{
+			dialogsParallel:    4,
+			dialogsReadTimeout: 80 * time.Millisecond,
+		}),
 	}
 
 	resp := srv.dialogs(Request{Op: "dialogs", Timeout: "2s"})
@@ -249,11 +253,13 @@ func TestServerDialogsOverallTimeoutPartial(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &server{
-		ctx:                t.Context(),
-		reg:                reg,
-		adapters:           []adapter.Adapter{ad},
-		dialogsParallel:    2,
-		dialogsReadTimeout: 5 * time.Second,
+		ctx:      t.Context(),
+		reg:      reg,
+		adapters: []adapter.Adapter{ad},
+		live: newLivePointer(&liveSnapshot{
+			dialogsParallel:    2,
+			dialogsReadTimeout: 5 * time.Second,
+		}),
 	}
 
 	resp := srv.dialogs(Request{Op: "dialogs", Timeout: "120ms"})
@@ -309,10 +315,10 @@ func TestServerDialogsSortedOrderUnderConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &server{
-		ctx:             t.Context(),
-		reg:             reg,
-		adapters:        []adapter.Adapter{ad},
-		dialogsParallel: 4,
+		ctx:      t.Context(),
+		reg:      reg,
+		adapters: []adapter.Adapter{ad},
+		live:     newLivePointer(&liveSnapshot{dialogsParallel: 4}),
 	}
 
 	resp := srv.dialogs(Request{Op: "dialogs"})

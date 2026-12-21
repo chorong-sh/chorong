@@ -96,7 +96,7 @@ alpha = ["/bin/alpha"]
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	ads, waker := buildAdapters(cfg, "", nil, "agentbusd", &stderr)
+	ads, _, waker := buildAdapters(cfg, "", nil, "agentbusd", &stderr)
 	if waker != nil {
 		t.Fatal("waker should be nil when herdr is disabled")
 	}
@@ -123,7 +123,7 @@ paseo = ["/bin/paseo"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	ads2, waker2 := buildAdapters(enabledCfg, "", nil, "agentbusd", &stderr)
+	ads2, _, waker2 := buildAdapters(enabledCfg, "", nil, "agentbusd", &stderr)
 	if waker2 == nil || len(ads2) != 2 || ads2[0].Name() != "herdr" || ads2[1].Name() != "paseo" {
 		t.Fatalf("enabled adapters = %v (waker=%v), want [herdr paseo]", ads2, waker2)
 	}

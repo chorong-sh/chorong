@@ -106,7 +106,7 @@ func (s *server) watchJobs(ctx context.Context, ticks <-chan time.Time, hook job
 		case <-ticks:
 			// A save that fails is tried again on the next tick.
 			_, _ = s.jobs.Expire()
-			jobs.Reconcile(ctx, s.jobs, hook, s.notify)
+			jobs.Reconcile(ctx, s.jobs, hook, s.notifyUser)
 			jobs.RunAsk(ctx, s.jobs, busReplies{s.box})
 			jobs.RunGate(ctx, s.jobs, decider)
 			s.reportAnomalies(ctx)

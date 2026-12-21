@@ -52,12 +52,14 @@ const (
 	EventBypass           = "bypass"
 	EventStart            = "start"
 	EventStop             = "stop"
-	EventLeaseClaim       = "lease_claim"
-	EventLeaseGrant       = "lease_grant"
-	EventLeaseExtend      = "lease_extend"
-	EventLeaseLeave       = "lease_leave"
-	EventLeaseRelease     = "lease_release"
-	EventLeaseSkip        = "lease_skip"
+	// EventConfigReload is a daemon config reload attempt (applied or failed).
+	EventConfigReload = "config_reload"
+	EventLeaseClaim   = "lease_claim"
+	EventLeaseGrant   = "lease_grant"
+	EventLeaseExtend  = "lease_extend"
+	EventLeaseLeave   = "lease_leave"
+	EventLeaseRelease = "lease_release"
+	EventLeaseSkip    = "lease_skip"
 	// EventHoldNoticeSkipped is a long-hold notice not sent because the
 	// sender is anonymous.
 	EventHoldNoticeSkipped = "hold_notice_skipped"
@@ -468,7 +470,7 @@ func knownEvent(name string) bool {
 	case EventRegister, EventDescribe, EventRelease, EventHandoff, EventTakeover, EventForget, EventClaimRefused,
 		EventSend, EventQueued, EventDedupe, EventDeliverAttempt, EventDelivered, EventUnprocessed, EventHeld,
 		EventOutageCleared, EventHoldNoticeSkipped, EventRetry,
-		EventRequeued, EventMoved, EventExpired, EventRejected, EventAdapterError, EventAdapterReachable, EventBypass, EventStart, EventStop,
+		EventRequeued, EventMoved, EventExpired, EventRejected, EventAdapterError, EventAdapterReachable, EventBypass, EventStart, EventStop, EventConfigReload,
 		EventLeaseClaim, EventLeaseGrant, EventLeaseExtend, EventLeaseLeave,
 		EventLeaseRelease, EventLeaseSkip, EventLeaseCheckIn, EventLeaseAutoExtend,
 		EventLeaseTakeover, EventLeaseAdopt, EventLeaseWouldTakeOver,

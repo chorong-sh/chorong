@@ -55,6 +55,14 @@ func (r *Registry) ObserveLiveness(handle, word string) {
 	r.noteLive(handle, word, r.now())
 }
 
+// SetListMaxAge updates how old the list liveness cache may get before a
+// cached list starts a background refresh.
+func (r *Registry) SetListMaxAge(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ListMaxAge = d
+}
+
 func (r *Registry) listMaxAge() time.Duration {
 	if r.ListMaxAge > 0 {
 		return r.ListMaxAge

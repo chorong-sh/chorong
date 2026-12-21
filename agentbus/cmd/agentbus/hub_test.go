@@ -388,6 +388,7 @@ func TestHubLocalCommandsNeverStartLocalDaemon(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
 		"daemon":         {"daemon"},
+		"reload-config":  {"reload-config"},
 		"install-hooks":  {"install-hooks"},
 		"service":        {"service", "status", "--backend", "systemd"},
 		"lease":          {"lease", "status", "--guarded"},

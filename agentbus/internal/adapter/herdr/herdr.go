@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
@@ -59,6 +61,31 @@ type Adapter struct {
 	// Log, when non-nil, receives operational messages such as which
 	// fallback SSH agent socket worked.
 	Log func(format string, args ...any)
+
+	mu sync.RWMutex
+}
+
+// RuntimeConfig holds the herdr adapter fields that can be updated live on a
+// config reload.
+type RuntimeConfig struct {
+	Machines          []string
+	Timeout           time.Duration
+	HerdrPath         string
+	Placeholders      []string
+	HoldScrolledPanes bool
+	SSHAgentSocket    string
+}
+
+// UpdateConfig atomically replaces the adapter's live-reloadable settings.
+func (a *Adapter) UpdateConfig(cfg RuntimeConfig) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Machines = slices.Clone(cfg.Machines)
+	a.Timeout = cfg.Timeout
+	a.HerdrPath = cfg.HerdrPath
+	a.Placeholders = slices.Clone(cfg.Placeholders)
+	a.HoldScrolledPanes = cfg.HoldScrolledPanes
+	a.SSHAgentSocket = cfg.SSHAgentSocket
 }
 
 // DefaultComposerPlaceholders are the known post-error and idle
@@ -66,7 +93,38 @@ type Adapter struct {
 var DefaultComposerPlaceholders = dialog.DefaultComposerPlaceholders
 
 func (a *Adapter) placeholders() []string {
-	return dialog.EffectivePlaceholders(a.Placeholders)
+	a.mu.RLock()
+	extra := slices.Clone(a.Placeholders)
+	a.mu.RUnlock()
+	return dialog.EffectivePlaceholders(extra)
+}
+
+func (a *Adapter) machines() []string {
+	a.mu.RLock()
+	out := slices.Clone(a.Machines)
+	a.mu.RUnlock()
+	return out
+}
+
+func (a *Adapter) holdScrolledPanes() bool {
+	a.mu.RLock()
+	v := a.HoldScrolledPanes
+	a.mu.RUnlock()
+	return v
+}
+
+func (a *Adapter) herdrPath() string {
+	a.mu.RLock()
+	v := a.HerdrPath
+	a.mu.RUnlock()
+	return v
+}
+
+func (a *Adapter) sshAgentSocket() string {
+	a.mu.RLock()
+	v := a.SSHAgentSocket
+	a.mu.RUnlock()
+	return v
 }
 
 // Name is the adapter name used when a self-test fails.
@@ -81,7 +139,7 @@ func (a *Adapter) Inventory(ctx context.Context) ([]adapter.Agent, error) {
 		return nil, err
 	}
 	var warnings []string
-	for _, machine := range a.Machines {
+	for _, machine := range a.machines() {
 		agents, err := a.inventoryOf(ctx, machine)
 		if ue := remotecall.AsUnreachable(err); ue != nil {
 			warnings = append(warnings, ue.Error())
@@ -404,7 +462,7 @@ func (a *Adapter) scrolledOrUnknown(ctx context.Context, machine, pane, kind str
 	switch {
 	case !parsed:
 		return false, adapter.HoldDraftUnknown, nil
-	case focused || a.HoldScrolledPanes:
+	case focused || a.holdScrolledPanes():
 		return false, adapter.HoldScrolled, nil
 	case !empty:
 		return false, adapter.HoldDraft, nil
@@ -828,7 +886,7 @@ func (a *Adapter) runWithSocket(ctx context.Context, sock string, args []string)
 	if a.Run != nil {
 		return a.Run(ctx, args)
 	}
-	return runHerdrEnv(ctx, env, herdrBinaryEnv(a.HerdrPath, env), args)
+	return runHerdrEnv(ctx, env, herdrBinaryEnv(a.herdrPath(), env), args)
 }
 
 func (a *Adapter) resolveSockets(ctx context.Context) []string {
@@ -836,7 +894,7 @@ func (a *Adapter) resolveSockets(ctx context.Context) []string {
 		return a.AgentSockets(ctx)
 	}
 	return remotecall.ResolveAgentSockets(ctx, remotecall.AgentSocketOptions{
-		Configured: a.SSHAgentSocket,
+		Configured: a.sshAgentSocket(),
 		Env:        a.Env,
 	})
 }
@@ -878,10 +936,11 @@ func (a *Adapter) run(ctx context.Context, args []string) (string, string, int, 
 	if a.Run != nil {
 		return a.Run(ctx, args)
 	}
+	path := a.herdrPath()
 	if len(a.Env) > 0 {
-		return runHerdrEnv(ctx, herdrChildEnv(a.Env), herdrBinaryEnv(a.HerdrPath, a.Env), args)
+		return runHerdrEnv(ctx, herdrChildEnv(a.Env), herdrBinaryEnv(path, a.Env), args)
 	}
-	return runHerdr(ctx, herdrBinary(a.HerdrPath), args)
+	return runHerdr(ctx, herdrBinary(path), args)
 }
 
 func hasEnvKey(env []string, key string) bool {
@@ -917,8 +976,11 @@ func herdrChildEnv(env []string) []string {
 }
 
 func (a *Adapter) timeout() time.Duration {
-	if a.Timeout > 0 {
-		return a.Timeout
+	a.mu.RLock()
+	d := a.Timeout
+	a.mu.RUnlock()
+	if d > 0 {
+		return d
 	}
 	return DefaultTimeout
 }

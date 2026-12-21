@@ -117,7 +117,9 @@ Config file ($XDG_CONFIG_HOME/agentbus/config.toml, optional):
 
 At start agentbusd prints the effective lease_takeover=<mode> to stderr
 and records it in the event log's start event. It also prints the
-effective hibernate_policy=<mode> and its thresholds.
+effective hibernate_policy=<mode> and its thresholds. Sending SIGHUP (or
+running 'agentbus reload-config') re-reads and validates config.toml and
+applies live settings atomically without a restart.
 
 When [[notify]] is not configured and decide is on PATH, a checkout that needs
 'agentbus lease adopt' after a takeover, a queued 'agentbus lease pause' that

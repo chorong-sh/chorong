@@ -46,6 +46,10 @@ type Options struct {
 	Prefix string
 	// SSHAgentSocket overrides cfg.SSHAgentSocket when non-empty.
 	SSHAgentSocket string
+	// ReloadSignals, when non-nil, overrides SIGHUP subscription for tests.
+	ReloadSignals <-chan struct{}
+	// Ready, when non-nil, is closed once the daemon has bound its sockets.
+	Ready chan<- struct{}
 }
 
 // Run validates environment and config, enforces hub-mode and single-instance
@@ -111,11 +115,12 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 		return 0
 	}
 
+	stderr = &syncWriter{w: stderr}
 	sshAgentSocket := cfg.SSHAgentSocket
 	if opts.SSHAgentSocket != "" {
 		sshAgentSocket = opts.SSHAgentSocket
 	}
-	adapters, waker := buildAdapters(cfg, sshAgentSocket, env, prefix, stderr)
+	adapters, herdrAd, waker := buildAdapters(cfg, sshAgentSocket, env, prefix, stderr)
 	notifier, err := buildDaemonNotifier(cfg.Notify, notify.BuildOptions{Stderr: stderr})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %s\n", prefix, err)
@@ -131,10 +136,22 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 	relayLog := func(format string, a ...any) {
 		fmt.Fprintf(stderr, prefix+": "+format+"\n", a...)
 	}
+	initialJobPolicy := jobsPolicy(prefix, env, cfg, stderr, notifyFn)
+	reloader := newConfigReloader(prefix, env, opts.SSHAgentSocket, cfg, initialJobPolicy, herdrAd, waker, stderr)
+	reloadSignals := opts.ReloadSignals
+	if reloadSignals == nil {
+		var stopSIGHUP func()
+		reloadSignals, stopSIGHUP = startSIGHUPForwarder(ctx)
+		defer stopSIGHUP()
+	}
+	var wakerIfc mailbox.Waker
+	if waker != nil {
+		wakerIfc = waker
+	}
 	if err := daemon.Serve(ctx, dirs, daemon.Config{
 		RetentionDays:      days,
 		Adapters:           adapters,
-		Waker:              waker,
+		Waker:              wakerIfc,
 		WakeModel:          cfg.WakeModel,
 		WakeModelByName:    cfg.WakeModelByName,
 		WakeTimeout:        cfg.WakeTimeout,
@@ -162,7 +179,7 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 		Jobs:                 jobsCfg,
 		JobHook:              jobs.ExecHook(reconcileTimeout, nil),
 		JobHold:              decideHold(exec.LookPath, runOutput),
-		JobPolicy:            jobsPolicy(prefix, env, cfg, stderr, notifyFn),
+		JobPolicy:            initialJobPolicy,
 		JobDecider:           gateDecider(exec.LookPath, runOutput),
 		JobStatus:            decideStatusSink(exec.LookPath, runOutput),
 		DialogRules:          cfg.DialogRules,
@@ -174,6 +191,9 @@ func Run(ctx context.Context, opts Options, env []string, stderr io.Writer) int 
 		ExpectReplySenders:   cfg.ExpectReplySenders,
 		Services:             cfg.Services,
 		Machine:              cfg.Machine,
+		Ready:                opts.Ready,
+		Reload:               reloader.reload,
+		ReloadSignals:        reloadSignals,
 	}); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintf(stderr, "%s: %s\n", prefix, err)
 		if errors.Is(err, daemon.ErrAlreadyRunning) {
@@ -201,11 +221,12 @@ func leaseTiming(prefix string, cfg config.Config, stderr io.Writer) lease.Timin
 	}
 }
 
-func buildAdapters(cfg config.Config, sshAgentSocket string, env []string, prefix string, stderr io.Writer) ([]adapter.Adapter, mailbox.Waker) {
+func buildAdapters(cfg config.Config, sshAgentSocket string, env []string, prefix string, stderr io.Writer) ([]adapter.Adapter, *herdr.Adapter, *hibernate.Waker) {
 	var adapters []adapter.Adapter
-	var waker mailbox.Waker
+	var herdrAd *herdr.Adapter
+	var waker *hibernate.Waker
 	if !cfg.IsTransportDisabled("herdr") {
-		ad := &herdr.Adapter{
+		herdrAd = &herdr.Adapter{
 			Machines:       cfg.Machines,
 			Timeout:        cfg.RemoteTimeout,
 			HerdrPath:      cfg.HerdrPath,
@@ -217,8 +238,8 @@ func buildAdapters(cfg config.Config, sshAgentSocket string, env []string, prefi
 			},
 			HoldScrolledPanes: cfg.HoldScrolledPanes(),
 		}
-		adapters = append(adapters, ad)
-		waker = &hibernate.Waker{Panes: ad, Clock: hibernate.RealClock{}, Timeout: cfg.WakeTimeout}
+		adapters = append(adapters, herdrAd)
+		waker = &hibernate.Waker{Panes: herdrAd, Clock: hibernate.RealClock{}, Timeout: cfg.WakeTimeout}
 	}
 	for _, scheme := range slices.Sorted(maps.Keys(cfg.Transports)) {
 		adapters = append(adapters, &plugin.Adapter{
@@ -226,7 +247,7 @@ func buildAdapters(cfg config.Config, sshAgentSocket string, env []string, prefi
 			Argv:   slices.Clone(cfg.Transports[scheme]),
 		})
 	}
-	return adapters, waker
+	return adapters, herdrAd, waker
 }
 
 func buildHubCaller(adapters []adapter.Adapter) func(string) (string, error) {
@@ -251,17 +272,27 @@ func buildHubCaller(adapters []adapter.Adapter) func(string) (string, error) {
 // policy reads this machine's memory and stops only this machine's
 // agents, with the same checks as agentbus hibernate.
 func hibernatePolicy(prefix string, cfg config.Config, stderr io.Writer) func(hibernate.Bus) *hibernate.Policy {
+	return buildHibernatePolicy(prefix, cfg.IsTransportDisabled("herdr"), cfg, stderr, true)
+}
+
+func buildHibernatePolicy(prefix string, herdrDisabled bool, cfg config.Config, stderr io.Writer, logMode bool) func(hibernate.Bus) *hibernate.Policy {
 	p := cfg.Policy()
 	if p.Mode == hibernate.PolicyOff {
-		fmt.Fprintf(stderr, "%s: hibernate_policy=off\n", prefix)
+		if logMode {
+			fmt.Fprintf(stderr, "%s: hibernate_policy=off\n", prefix)
+		}
 		return nil
 	}
-	if cfg.IsTransportDisabled("herdr") {
-		fmt.Fprintf(stderr, "%s: hibernate_policy=%s ignored (herdr transport disabled)\n", prefix, p.Mode)
+	if herdrDisabled {
+		if logMode {
+			fmt.Fprintf(stderr, "%s: hibernate_policy=%s ignored (herdr transport disabled)\n", prefix, p.Mode)
+		}
 		return nil
 	}
-	fmt.Fprintf(stderr, "%s: hibernate_policy=%s below=%s target=%s min_idle=%s interval=%s\n",
-		prefix, p.Mode, memreport.HumanBytes(p.Below), memreport.HumanBytes(p.Target), p.MinIdle, p.Interval)
+	if logMode {
+		fmt.Fprintf(stderr, "%s: hibernate_policy=%s below=%s target=%s min_idle=%s interval=%s\n",
+			prefix, p.Mode, memreport.HumanBytes(p.Below), memreport.HumanBytes(p.Target), p.MinIdle, p.Interval)
+	}
 	dialogRules, _ := dialog.CompileRules(cfg.DialogRules)
 	return func(bus hibernate.Bus) *hibernate.Policy {
 		return &hibernate.Policy{

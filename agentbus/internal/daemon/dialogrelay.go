@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/chorong-sh/chorong/agentbus/internal/config"
 	"github.com/chorong-sh/chorong/agentbus/internal/dialog"
 	"github.com/chorong-sh/chorong/pkg/notify"
 )
@@ -38,6 +40,7 @@ type dialogWatch struct {
 
 type dialogWatcher struct {
 	s        *server
+	mu       sync.RWMutex
 	notifier notify.Notifier
 	after    time.Duration
 	rules    []dialog.Rule
@@ -48,19 +51,31 @@ type dialogWatcher struct {
 }
 
 func (s *server) newDialogWatcher(cfg Config) *dialogWatcher {
-	rules, err := dialog.CompileRules(s.dialogRules)
-	if err != nil && cfg.DialogRelayLog != nil {
-		cfg.DialogRelayLog("dialog relay: compile rules: %v", err)
+	return s.newDialogWatcherFrom(cfg.DialogNotifier, cfg.DialogRelayAfter, s.live.Load().dialogRules, cfg.DialogRelayLog)
+}
+
+func (s *server) newDialogWatcherFrom(notifier notify.Notifier, after time.Duration, rawRules []config.DialogRule, logf func(format string, args ...any)) *dialogWatcher {
+	rules, err := dialog.CompileRules(rawRules)
+	if err != nil && logf != nil {
+		logf("dialog relay: compile rules: %v", err)
 	}
 	return &dialogWatcher{
 		s:        s,
-		notifier: cfg.DialogNotifier,
-		after:    cmp.Or(cfg.DialogRelayAfter, DefaultDialogRelayAfter),
+		notifier: notifier,
+		after:    cmp.Or(after, DefaultDialogRelayAfter),
 		rules:    rules,
-		logf:     cfg.DialogRelayLog,
+		logf:     logf,
 		watches:  make(map[string]*dialogWatch),
 		readErrs: make(map[string]string),
 	}
+}
+
+func (w *dialogWatcher) update(notifier notify.Notifier, after time.Duration, rules []dialog.Rule) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.notifier = notifier
+	w.after = after
+	w.rules = rules
 }
 
 func (w *dialogWatcher) watch(ctx context.Context, ticks <-chan time.Time) {
@@ -77,7 +92,12 @@ func (w *dialogWatcher) watch(ctx context.Context, ticks <-chan time.Time) {
 }
 
 func (w *dialogWatcher) tick(ctx context.Context) error {
-	if w.notifier == nil || w.after <= 0 {
+	w.mu.RLock()
+	notifier := w.notifier
+	after := w.after
+	rules := w.rules
+	w.mu.RUnlock()
+	if notifier == nil || after <= 0 {
 		return nil
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, DefaultDialogsTimeout)
@@ -87,9 +107,10 @@ func (w *dialogWatcher) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	parallel := cmp.Or(w.s.dialogsParallel, DefaultDialogsParallel)
-	readTimeout := cmp.Or(w.s.dialogsReadTimeout, DefaultDialogsReadTimeout)
-	report, err := w.s.scanDialogTargets(ctx, scanCtx, targets, parallel, readTimeout, "", w.rules)
+	snap := w.s.live.Load()
+	parallel := cmp.Or(snap.dialogsParallel, DefaultDialogsParallel)
+	readTimeout := cmp.Or(snap.dialogsReadTimeout, DefaultDialogsReadTimeout)
+	report, err := w.s.scanDialogTargets(ctx, scanCtx, targets, parallel, readTimeout, "", rules)
 	if err != nil {
 		return err
 	}
@@ -113,9 +134,9 @@ func (w *dialogWatcher) tick(ctx context.Context) error {
 			w.watches[entry.Handle] = cur
 		}
 		cur.missed = 0
-		if !cur.notified && now.Sub(cur.since) >= w.after {
-			ev := dialogWaitingEvent(entry, excerpt, w.after, now)
-			if err := w.notifier.Notify(ctx, ev); err != nil {
+		if !cur.notified && now.Sub(cur.since) >= after {
+			ev := dialogWaitingEvent(entry, excerpt, after, now)
+			if err := notifier.Notify(ctx, ev); err != nil {
 				errs = append(errs, fmt.Errorf("notify %s: %w", entry.Handle, err))
 			} else {
 				cur.notified = true

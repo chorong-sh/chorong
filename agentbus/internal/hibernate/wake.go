@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/adapter"
@@ -37,6 +38,24 @@ type Waker struct {
 	// Timeout is how long the agent has to get ready. Zero is
 	// DefaultWakeTimeout.
 	Timeout time.Duration
+	mu      sync.RWMutex
+}
+
+// SetTimeout updates the wake readiness timeout safely during a config reload.
+func (w *Waker) SetTimeout(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Timeout = d
+}
+
+func (w *Waker) timeout() time.Duration {
+	w.mu.RLock()
+	d := w.Timeout
+	w.mu.RUnlock()
+	if d <= 0 {
+		return DefaultWakeTimeout
+	}
+	return d
 }
 
 // PaneReusedError is a wake refused because the pane's foreground is not
@@ -175,10 +194,7 @@ func (w *Waker) WaitReady(ctx context.Context, rec Record) error {
 // waitReady polls the pane until the agent is ready, for up to the
 // timeout.
 func (w *Waker) waitReady(ctx context.Context, rec Record) error {
-	timeout := w.Timeout
-	if timeout <= 0 {
-		timeout = DefaultWakeTimeout
-	}
+	timeout := w.timeout()
 	deadline := w.Clock.Now().Add(timeout)
 	last := "not listed by herdr"
 	for {

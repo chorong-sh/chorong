@@ -61,7 +61,7 @@ func TestTakeOverMessagesTheOldHolderWakesTheAdopterAndNotesTheUser(t *testing.T
 
 func TestTakeOverWithoutANotifierSendsNoNote(t *testing.T) {
 	w := newCheckinWorld(t, true)
-	w.srv.notify = nil
+	w.srv.updateLive(func(s *liveSnapshot) { s.notify = nil })
 	w.at(-30, adapter.StateGone)
 	if s := w.status(t); s.State != lease.StateNeedsAdopt {
 		t.Fatalf("state = %s", s.State)

@@ -130,16 +130,17 @@ func (s *server) resolveDialogScanOptions(req Request) (dialogScanOptions, error
 	if err != nil {
 		return dialogScanOptions{}, err
 	}
+	snap := s.live.Load()
 	return dialogScanOptions{
-		parallel:       cmp.Or(req.DialogsParallel, s.dialogsParallel, DefaultDialogsParallel),
-		readTimeout:    cmp.Or(readTimeout, s.dialogsReadTimeout, DefaultDialogsReadTimeout),
+		parallel:       cmp.Or(req.DialogsParallel, snap.dialogsParallel, DefaultDialogsParallel),
+		readTimeout:    cmp.Or(readTimeout, snap.dialogsReadTimeout, DefaultDialogsReadTimeout),
 		overallTimeout: cmp.Or(overallTimeout, DefaultDialogsTimeout),
 	}, nil
 }
 
 func (s *server) dialogs(req Request) Response {
 	start := time.Now()
-	rules, err := dialog.CompileRules(mergeDialogRules(s.dialogRules, req.DialogRules))
+	rules, err := dialog.CompileRules(mergeDialogRules(s.live.Load().dialogRules, req.DialogRules))
 	if err != nil {
 		return Response{Error: err.Error()}
 	}

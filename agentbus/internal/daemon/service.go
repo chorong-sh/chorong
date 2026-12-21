@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chorong-sh/chorong/agentbus/internal/config"
 	"github.com/chorong-sh/chorong/agentbus/internal/mailbox"
 	"github.com/chorong-sh/chorong/agentbus/internal/registry"
 	"github.com/chorong-sh/chorong/pkg/hubcall"
@@ -25,25 +26,43 @@ const SendOnlyService = "send-only"
 const serviceProbeTimeout = 2 * time.Second
 
 func configureServices(reg *registry.Registry, box *mailbox.Mailbox, cfg Config) {
-	if len(cfg.Services) == 0 {
+	applyServicesConfig(reg, box, cfg.Services, cfg.Machine, cfg.ServiceUnitLiveness, cfg.ServiceCgroup, cfg.ServicePeerUID)
+}
+
+func (s *server) applyServices(services []config.ServiceConfig) {
+	applyServicesConfig(s.reg, s.box, services, s.serviceMachine, s.serviceUnitLiveness, s.serviceCgroup, s.servicePeerUID)
+}
+
+func applyServicesConfig(
+	reg *registry.Registry,
+	box *mailbox.Mailbox,
+	services []config.ServiceConfig,
+	machineName string,
+	unitLiveness func(ctx context.Context, unit string) string,
+	cgroupFn func(pid int) (string, error),
+	peerUIDFn func(pid int) (uid int, ok bool),
+) {
+	machine := cmp.Or(machineName, hubcall.LocalMachine)
+	probe := unitLiveness
+	if probe == nil {
+		probe = probeSystemdUnit
+	}
+	if len(services) == 0 {
+		reg.SetServices(nil, machine, probe)
+		box.SetServiceResolver(nil)
 		return
 	}
-	svcs := make([]registry.Service, len(cfg.Services))
-	for i, s := range cfg.Services {
+	svcs := make([]registry.Service, len(services))
+	for i, s := range services {
 		svcs[i] = registry.Service{
 			Name:  s.Name,
 			Units: s.Units,
 			When:  s.When,
 		}
 	}
-	machine := cmp.Or(cfg.Machine, hubcall.LocalMachine)
-	probe := cfg.ServiceUnitLiveness
-	if probe == nil {
-		probe = probeSystemdUnit
-	}
 	reg.SetServices(svcs, machine, probe)
 
-	readCgroup := cfg.ServiceCgroup
+	readCgroup := cgroupFn
 	if readCgroup == nil {
 		readCgroup = readProcCgroup
 	}
@@ -53,8 +72,8 @@ func configureServices(reg *registry.Registry, box *mailbox.Mailbox, cfg Config)
 			return mailbox.ServiceIdentity{}, false
 		}
 		uid, hasUID := peer.UID, peer.HasUID
-		if cfg.ServicePeerUID != nil {
-			uid, hasUID = cfg.ServicePeerUID(peer.PID)
+		if peerUIDFn != nil {
+			uid, hasUID = peerUIDFn(peer.PID)
 		}
 		if !hasUID || uid != daemonUID {
 			return mailbox.ServiceIdentity{}, false

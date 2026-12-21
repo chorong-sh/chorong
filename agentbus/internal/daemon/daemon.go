@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -191,6 +192,13 @@ type Config struct {
 	// Ready, when not nil, is closed once Serve has bound its sockets and is
 	// ready to accept connections.
 	Ready chan<- struct{}
+	// Reload, when not nil, re-reads and validates configuration and returns
+	// the prepared LiveConfig and ReloadResult. On any error, nothing is
+	// applied and the daemon keeps its previous config.
+	Reload func(ctx context.Context) (LiveConfig, ReloadResult, error)
+	// ReloadSignals, when not nil, triggers a config reload whenever signaled
+	// (such as from SIGHUP).
+	ReloadSignals <-chan struct{}
 }
 
 // ProtocolVersion is the request format a hub-socket client must speak.
@@ -360,6 +368,8 @@ type Response struct {
 	DialogsResult *DialogsResult `json:"dialogsResult,omitempty"`
 	// Revision is the running daemon's VCS revision, returned by op ping.
 	Revision string `json:"revision,omitempty"`
+	// Reload is the answer to op reload-config.
+	Reload *ReloadResult `json:"reload,omitempty"`
 }
 
 // Serve listens on dirs.SocketPath until ctx is cancelled. It creates
@@ -409,27 +419,41 @@ func Serve(ctx context.Context, dirs paths.Dirs, cfg Config) (err error) {
 	if err := lg.Append(eventlog.Event{
 		Event:  eventlog.EventStart,
 		Actor:  "daemon",
-		Detail: "listening; lease_takeover=" + string(srv.timing.Takeover),
+		Detail: "listening; lease_takeover=" + string(srv.live.Load().timing.Takeover),
 	}); err != nil {
 		return fmt.Errorf("log start: %w", err)
 	}
 	started = true
 
-	ticks, stopTicks := tickerOr(cfg.LeaseTicks, srv.timing.Interval)
-	defer stopTicks()
 	sockTicks, stopSockTicks := tickerOr(cfg.SocketTicks, time.Minute)
 	defer stopSockTicks()
 	// The polls and lease checks end, and are waited for, before Serve
 	// logs stop, so an inventory poll cut short by shutdown does not
 	// write the state dir after Serve returns.
 	var watching sync.WaitGroup
-	defer watching.Wait()
+	var reloadWG sync.WaitGroup
 	watchCtx, stopWatching := context.WithCancel(ctx)
-	defer stopWatching()
-	startWatchers(watchCtx, &watching, srv, cfg, ticks, sockTicks, socks, func() {
+	if cfg.LeaseTicks == nil {
+		srv.leaseIntervalCh = make(chan time.Duration, 1)
+	}
+	srv.initManagedLoops(watchCtx, cfg)
+	defer func() {
+		stopWatching()
+		reloadWG.Wait()
+		srv.stopManagedLoops()
+		watching.Wait()
+	}()
+	startWatchers(watchCtx, &watching, srv, cfg, cfg.LeaseTicks, sockTicks, socks, func() {
 		stopDetail = "socket rebound"
 		cancel()
 	})
+	if cfg.ReloadSignals != nil {
+		reloadWG.Add(1)
+		go func() {
+			defer reloadWG.Done()
+			srv.watchReloadSignals(watchCtx, cfg.ReloadSignals)
+		}()
+	}
 	if cfg.Ready != nil {
 		close(cfg.Ready)
 	}
@@ -479,9 +503,10 @@ func hubListener(socks []socketFile) net.Listener {
 }
 
 // startWatchers runs the polls, the lease check, the socket-inode check,
-// the job heartbeat, reconcile, and ask gate checks, the dialog relay, and,
-// when configured, the hibernation policy, until ctx ends.
-func startWatchers(ctx context.Context, watching *sync.WaitGroup, srv *server, cfg Config, ticks, sockTicks <-chan time.Time, socks []socketFile, lost func()) {
+// and the job heartbeat, reconcile, and ask gate checks until ctx ends.
+// The dialog relay and hibernation policy run under managed loops so they can
+// be reconfigured on a live config reload.
+func startWatchers(ctx context.Context, watching *sync.WaitGroup, srv *server, cfg Config, leaseTicks, sockTicks <-chan time.Time, socks []socketFile, lost func()) {
 	watching.Add(5)
 	go func() {
 		defer watching.Done()
@@ -493,7 +518,7 @@ func startWatchers(ctx context.Context, watching *sync.WaitGroup, srv *server, c
 	}()
 	go func() {
 		defer watching.Done()
-		srv.watchLeases(ctx, ticks)
+		srv.watchLeases(ctx, leaseTicks)
 	}()
 	go func() {
 		defer watching.Done()
@@ -504,29 +529,6 @@ func startWatchers(ctx context.Context, watching *sync.WaitGroup, srv *server, c
 		defer stopJobTicks()
 		defer watching.Done()
 		srv.watchJobs(ctx, jobTicks, cfg.JobHook, cfg.JobDecider, statusPublisher(cfg))
-	}()
-	if cfg.DialogNotifier != nil {
-		if _, isNop := cfg.DialogNotifier.(notify.Nop); !isNop {
-			watcher := srv.newDialogWatcher(cfg)
-			relayTicks, stopRelay := tickerOr(cfg.DialogRelayTicks, defaultDialogRelayInterval)
-			watching.Add(1)
-			go func() {
-				defer stopRelay()
-				defer watching.Done()
-				watcher.watch(ctx, relayTicks)
-			}()
-		}
-	}
-	if cfg.HibernatePolicy == nil {
-		return
-	}
-	pol := srv.newPolicy(cfg.HibernatePolicy)
-	policyTicks, stop := tickerOr(cfg.PolicyTicks, cmp.Or(cfg.PolicyInterval, time.Minute))
-	watching.Add(1)
-	go func() {
-		defer stop()
-		defer watching.Done()
-		pol.Watch(ctx, policyTicks)
 	}()
 }
 
@@ -562,15 +564,15 @@ func newServer(ctx context.Context, stateDir string, cfg Config, lg *eventlog.Lo
 	queue.SetPolicy(cfg.JobPolicy)
 	srv := &server{
 		ctx: ctx, reg: reg, box: box, log: lg, leases: leases, jobs: queue,
-		adapters: cfg.Adapters, timing: cfg.LeaseTiming.WithDefaults(),
-		leaseNotify: slices.Clone(cfg.LeaseNotify), notify: cfg.Notify,
-		clock: cfg.Now, dialogRules: cfg.DialogRules,
-		dialogsParallel: cfg.DialogsParallel, dialogsReadTimeout: cfg.DialogsReadTimeout,
-		wakeTimeout: cfg.WakeTimeout, wakeModelByName: slices.Clone(cfg.WakeModelByName),
-		hibernateExempt: slices.Clone(cfg.HibernateExempt),
-		restartLaunch:   slices.Clone(cfg.RestartLaunch), restartPrompt: cfg.RestartPrompt,
+		adapters:             cfg.Adapters,
+		live:                 newLivePointer(snapshotFromConfig(cfg)),
+		reloadMu:             new(sync.Mutex),
+		reloadFn:             cfg.Reload,
+		clock:                cfg.Now,
 		restartPanesOverride: cfg.RestartPanes, restartClockOverride: cfg.RestartClock,
 		restartProcsOverride: cfg.RestartProcs, restartCwdOverride: cfg.RestartCwd,
+		serviceMachine: cfg.Machine, serviceCgroup: cfg.ServiceCgroup,
+		servicePeerUID: cfg.ServicePeerUID, serviceUnitLiveness: cfg.ServiceUnitLiveness,
 		revision: cmp.Or(cfg.Revision, version.ReadInfo().Revision()),
 	}
 	queue.SetLeaser(jobLeases{srv})
@@ -664,30 +666,33 @@ func openState(dir string, cfg Config, lg *eventlog.Log) (*registry.Registry, *m
 }
 
 type server struct {
-	ctx         context.Context
-	reg         *registry.Registry
-	box         *mailbox.Mailbox
-	log         *eventlog.Log
-	leases      *lease.Table
-	jobs        *jobs.Store
-	adapters    []adapter.Adapter
-	hubCaller   func(string) (string, error)
-	timing      lease.Timing
-	leaseNotify []string
-	notify      func(text string)
+	ctx       context.Context
+	reg       *registry.Registry
+	box       *mailbox.Mailbox
+	log       *eventlog.Log
+	leases    *lease.Table
+	jobs      *jobs.Store
+	adapters  []adapter.Adapter
+	hubCaller func(string) (string, error)
+	live      *atomic.Pointer[liveSnapshot]
+	reloadMu  *sync.Mutex
+	reloadFn  func(ctx context.Context) (LiveConfig, ReloadResult, error)
 	// leaseCache is the lease hook's cache of "you hold it" answers on
 	// this machine. A change that can take that answer away drops it.
 	leaseCache leasecache.Cache
 	// clock is the Config's Now. Nil uses time.Now.
 	clock                func() time.Time
-	dialogRules          []config.DialogRule
-	dialogsParallel      int
-	dialogsReadTimeout   time.Duration
-	wakeTimeout          time.Duration
-	wakeModelByName      []config.WakeModelRule
-	hibernateExempt      []string
-	restartLaunch        []config.RestartLaunchRule
-	restartPrompt        string
+	leaseIntervalCh      chan time.Duration
+	dialogLoop           *managedLoop
+	dialogWatcher        *dialogWatcher
+	dialogRelayTicks     <-chan time.Time
+	dialogRelayLog       func(format string, args ...any)
+	policyLoop           *managedLoop
+	policyTicks          <-chan time.Time
+	serviceMachine       string
+	serviceCgroup        func(pid int) (string, error)
+	servicePeerUID       func(pid int) (uid int, ok bool)
+	serviceUnitLiveness  func(ctx context.Context, unit string) string
 	restartPanesOverride hibernate.RestartPanes
 	restartClockOverride hibernate.Clock
 	restartProcsOverride func(context.Context) ([]procinfo.Process, error)
@@ -828,6 +833,8 @@ func (s *server) dispatch(req Request, pid int) Response {
 	switch req.Op {
 	case "ping":
 		return Response{OK: true, Revision: s.revision}
+	case "reload-config":
+		return s.handleReloadConfig()
 	case "transport-status":
 		return s.transportStatus()
 	case "register":
@@ -990,7 +997,7 @@ func (s *server) leaseOp(req Request, args lease.Args) Response {
 	case "lease-status":
 		r, err := s.leases.Status(args)
 		if err == nil {
-			r.Takeover = s.timing.Takeover
+			r.Takeover = s.live.Load().timing.Takeover
 			r.Now = s.now().UTC().Format(time.RFC3339)
 			s.fillHolderPanes(r.Leases)
 		}
@@ -1184,12 +1191,10 @@ func (s *server) wake(caller string, args lease.Args, r lease.Reply) {
 	switch r.Granted {
 	case "":
 	case lease.UserHolder:
-		if s.notify != nil {
-			if needsAdopt {
-				s.notify(lease.HandOnNeedsAdoptNote(args.Checkout, caller, r.Lease.BackupRef))
-			} else {
-				s.notify(lease.PausedNote(args.Checkout))
-			}
+		if needsAdopt {
+			s.notifyUser(lease.HandOnNeedsAdoptNote(args.Checkout, caller, r.Lease.BackupRef))
+		} else {
+			s.notifyUser(lease.PausedNote(args.Checkout))
 		}
 	default:
 		text := lease.WakeText(args.Checkout, *r.Lease.Holder, args.Branch)
@@ -1250,13 +1255,33 @@ func (s *server) pane(handle string) lease.Pane {
 }
 
 // watchLeases runs the soft-deadline checks on each tick until ctx ends.
+// When ticks is nil, it uses a ticker sized to the current LeaseTiming.Interval
+// and resets it whenever a config reload changes lease_check_interval.
 func (s *server) watchLeases(ctx context.Context, ticks <-chan time.Time) {
+	if ticks != nil {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+				s.checkLeases()
+			}
+		}
+	}
+	curInterval := s.live.Load().timing.Interval
+	ticker := time.NewTicker(curInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticks:
+		case <-ticker.C:
 			s.checkLeases()
+		case next := <-s.leaseIntervalCh:
+			if next > 0 && next != curInterval {
+				ticker.Reset(next)
+				curInterval = next
+			}
 		}
 	}
 }
@@ -1268,11 +1293,12 @@ func (s *server) watchLeases(ctx context.Context, ticks <-chan time.Time) {
 // lease_takeover "log" the table never asks for a takeover; it logs a
 // lease_would_take_over event once per holder instead.
 func (s *server) checkLeases() {
+	timing := s.live.Load().timing
 	for _, w := range s.leases.Watched() {
 		if s.ctx.Err() != nil {
 			return
 		}
-		d, err := s.leases.Observe(w, s.pane(w.Holder), s.timing)
+		d, err := s.leases.Observe(w, s.pane(w.Holder), timing)
 		if err != nil {
 			continue
 		}
@@ -1316,9 +1342,7 @@ func (s *server) finishTakeOver(checkout string, tk lease.Takeover) {
 	if tk.To != "" && tk.To != lease.UserHolder {
 		_, _ = s.box.Post(s.ctx, "agentbus", tk.To, lease.AdoptWakeText(checkout, tk.From, tk.BackupRef))
 	}
-	if s.notify != nil {
-		s.notify(lease.NeedsAdoptNote(tk))
-	}
+	s.notifyUser(lease.NeedsAdoptNote(tk))
 	if tk.Notify != "" {
 		s.notifyLeaseWatchers(tk.Notify)
 	}
@@ -1327,10 +1351,11 @@ func (s *server) finishTakeOver(checkout string, tk lease.Takeover) {
 // notifyLeaseWatchers sends a takeover or would-take-over alert to each
 // configured lease_notify bus target. Failures are logged by the mailbox.
 func (s *server) notifyLeaseWatchers(text string) {
-	if text == "" || len(s.leaseNotify) == 0 {
+	targets := s.live.Load().leaseNotify
+	if text == "" || len(targets) == 0 {
 		return
 	}
-	for _, to := range s.leaseNotify {
+	for _, to := range targets {
 		_, _ = s.box.Post(s.ctx, "agentbus", to, text)
 	}
 }

@@ -36,6 +36,7 @@ var identityCommands = map[string]bool{
 // localCommands run on this machine even in hub mode.
 var localCommands = map[string]bool{
 	"daemon":        true,
+	"reload-config": true,
 	"install-hooks": true,
 	"service":       true,
 	// lease reads lease_checkouts and git here; it refuses hub mode itself.

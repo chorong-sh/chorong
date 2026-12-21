@@ -89,8 +89,9 @@ func (m *Mailbox) SetWaker(w Waker) {
 }
 
 // SetWakeModel configures the default wake model and per-name rules.
-// Call it before the mailbox is used.
 func (m *Mailbox) SetWakeModel(defaultModel string, byName []config.WakeModelRule) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.wakeModel = defaultModel
 	m.wakeModelByName = slices.Clone(byName)
 }
@@ -369,15 +370,19 @@ func (m *Mailbox) resolveWakeModel(rec hibernate.Record, override string) string
 	if override != "" {
 		return override
 	}
+	m.mu.Lock()
+	rules := slices.Clone(m.wakeModelByName)
+	defaultModel := m.wakeModel
+	m.mu.Unlock()
 	keys := append([]string{rec.Handle}, m.reg.NamesOf(rec.Handle)...)
 	keys = append(keys, rec.Names...)
-	for _, rule := range m.wakeModelByName {
+	for _, rule := range rules {
 		re := procinfo.Glob(rule.Pattern, true)
 		if slices.ContainsFunc(keys, re.MatchString) {
 			return rule.Model
 		}
 	}
-	return m.wakeModel
+	return defaultModel
 }
 
 func wakeModelDetail(used, orig string) string {

@@ -152,7 +152,7 @@ func TestPausedHoldIsNeverCheckedInOnOrTakenOver(t *testing.T) {
 	for _, mode := range []lease.TakeoverMode{lease.TakeoverLog, lease.TakeoverOn} {
 		t.Run(string(mode), func(t *testing.T) {
 			w := newCheckinWorld(t, false).withPanes()
-			w.srv.timing.Takeover = mode
+			w.srv.updateLive(func(s *liveSnapshot) { s.timing.Takeover = mode })
 			if _, err := w.srv.leases.Release(ciAlice, lease.Args{Checkout: ciKey}, func(string) bool { return false }); err != nil {
 				t.Fatal(err)
 			}
@@ -218,7 +218,7 @@ func TestAdoptCallerErrorsWhenHerdrUnreachable(t *testing.T) {
 
 func TestUserTakeoverUnblocksOverdueAndGoneLeases(t *testing.T) {
 	w := newCheckinWorld(t, false).withPanes()
-	w.srv.timing.Takeover = lease.TakeoverLog
+	w.srv.updateLive(func(s *liveSnapshot) { s.timing.Takeover = lease.TakeoverLog })
 	// Agent pane cannot run lease takeover.
 	if resp := w.call("lease-takeover", "p2", lease.Args{}); resp.OK || !strings.Contains(resp.Error, "runs an agent") {
 		t.Fatalf("takeover from agent pane = %+v", resp)

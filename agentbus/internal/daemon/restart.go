@@ -111,7 +111,7 @@ func (s *server) restartAgent(req Request) Response {
 		}
 	}
 
-	rules, err := dialog.CompileRules(mergeDialogRules(s.dialogRules, args.DialogRules))
+	rules, err := dialog.CompileRules(mergeDialogRules(s.live.Load().dialogRules, args.DialogRules))
 	if err != nil {
 		return Response{Error: err.Error()}
 	}
@@ -469,9 +469,10 @@ func (s *server) resolveRestartLaunch(tgt restartTarget, args RestartArgs) (stri
 	keys := make([]string, 0, 2+len(tgt.names))
 	keys = append(keys, tgt.name, tgt.handle)
 	keys = append(keys, tgt.names...)
-	flags := hibernate.ResolveLaunchFlags(s.restartLaunch, keys...)
-	model := hibernate.ResolveFreshModel(args.Model, s.wakeModelByName, rec, keys...)
-	prompt := hibernate.FormatRestartPrompt(s.restartPrompt, tgt.name)
+	snap := s.live.Load()
+	flags := hibernate.ResolveLaunchFlags(snap.restartLaunch, keys...)
+	model := hibernate.ResolveFreshModel(args.Model, snap.wakeModelByName, rec, keys...)
+	prompt := hibernate.FormatRestartPrompt(snap.restartPrompt, tgt.name)
 	return hibernate.FreshCommand(rec, flags, model, prompt)
 }
 
@@ -531,7 +532,7 @@ func (s *server) checkRestartPark(tgt restartTarget, panes hibernate.RestartPane
 		Handle:      tgt.handle,
 		Names:       tgt.names,
 		Leases:      st.Leases,
-		Exempt:      s.hibernateExempt,
+		Exempt:      s.live.Load().hibernateExempt,
 		DialogRules: rules,
 		Local:       tgt.machine == hubcall.LocalMachine,
 		Procs:       s.restartProcs(),
@@ -594,7 +595,7 @@ func (s *server) relaunchAndWait(tgt restartTarget, args RestartArgs, panes hibe
 		return "", "relaunch", err
 	}
 
-	timeout := s.wakeTimeout
+	timeout := s.live.Load().wakeTimeout
 	if timeout <= 0 {
 		timeout = hibernate.DefaultWakeTimeout
 	}

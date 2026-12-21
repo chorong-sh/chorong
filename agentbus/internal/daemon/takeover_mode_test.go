@@ -15,7 +15,7 @@ import (
 
 // logOnly switches the world's daemon to lease_takeover = "log".
 func (w *checkinWorld) logOnly() *checkinWorld {
-	w.srv.timing.Takeover = lease.TakeoverLog
+	w.srv.updateLive(func(s *liveSnapshot) { s.timing.Takeover = lease.TakeoverLog })
 	return w
 }
 
@@ -78,7 +78,7 @@ func TestLogOnlyDoesNotCarryOutAPendingTakeover(t *testing.T) {
 	w := newCheckinWorld(t, true)
 	// A run with takeover on decided it and stopped before carrying it
 	// out: mark it decided without taking over.
-	if _, err := w.srv.leases.Observe(lease.Watch{Checkout: ciKey, Holder: ciAlice}, lease.PaneGone, w.srv.timing); err != nil {
+	if _, err := w.srv.leases.Observe(lease.Watch{Checkout: ciKey, Holder: ciAlice}, lease.PaneGone, w.srv.live.Load().timing); err != nil {
 		t.Fatal(err)
 	}
 	w.logOnly()
@@ -168,8 +168,10 @@ func TestLeaseNotifyLogOnlyGoneRepeatsOnlyAfterInterval(t *testing.T) {
 	w.register(t, "p1", ciAlice, "ops/alice")
 	w.register(t, "p2", ciBob, "ops/bob")
 	w.register(t, "p9", coord, "ops/coord")
-	w.srv.leaseNotify = []string{"ops/coord"}
-	w.srv.timing.NotifyRepeat = time.Hour
+	w.srv.updateLive(func(s *liveSnapshot) {
+		s.leaseNotify = []string{"ops/coord"}
+		s.timing.NotifyRepeat = time.Hour
+	})
 
 	// Pane gone before deadline: one notice sent.
 	w.at(-30, adapter.StateGone)
@@ -202,7 +204,7 @@ func TestLeaseNotifyIdlePastBidReportsOverdue(t *testing.T) {
 	const coord = "herdr:local/default/w1:p9"
 	w.register(t, "p1", ciAlice, "ops/alice")
 	w.register(t, "p9", coord, "ops/coord")
-	w.srv.leaseNotify = []string{"ops/coord"}
+	w.srv.updateLive(func(s *liveSnapshot) { s.leaseNotify = []string{"ops/coord"} })
 
 	for _, m := range []int{0, 2, 5} {
 		w.at(m, adapter.StateIdle)
@@ -233,7 +235,7 @@ func TestLeaseNotifyOnRealTakeoverSendsToEachRecipient(t *testing.T) {
 	w.register(t, "p1", ciAlice, "ops/alice")
 	w.register(t, "p8", coord1, "ops/coord1")
 	w.register(t, "p9", coord2, "ops/coord2")
-	w.srv.leaseNotify = []string{"ops/coord1", "ops/coord2"}
+	w.srv.updateLive(func(s *liveSnapshot) { s.leaseNotify = []string{"ops/coord1", "ops/coord2"} })
 
 	for _, m := range []int{0, 2, 5} {
 		w.at(m, adapter.StateIdle)
