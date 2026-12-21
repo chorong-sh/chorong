@@ -20,12 +20,13 @@ import (
 
 // laneStartInput is what runStart already resolved before lanes apply.
 type laneStartInput struct {
-	st      *store.Store
-	cfg     *config.Config
-	it      source.Item
-	src     config.Source
-	caller  string
-	machine string // --machine, a lane name or a lane machine. Empty picks a lane.
+	st        *store.Store
+	cfg       *config.Config
+	it        source.Item
+	src       config.Source
+	caller    string
+	callerBus string
+	machine   string // --machine, a lane name or a lane machine. Empty picks a lane.
 }
 
 // laneChoice is the lane start uses and the gate result Start sees.
@@ -99,7 +100,7 @@ func runLaneStart(ctx context.Context, cmd *cobra.Command, in laneStartInput, op
 		Machine:  choice.view.lane.Machine,
 		Wake:     promptWaker(in.cfg, exec),
 
-		CallerBus: resolveCallerBus(ctx, in.cfg, exec),
+		CallerBus: resolveCallerBus(ctx, in.cfg, exec, in.callerBus),
 		Sleep:     startSleep,
 	}
 	if !choice.view.lane.Remote() {

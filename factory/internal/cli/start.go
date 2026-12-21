@@ -60,6 +60,7 @@ func newStartCmd(ctx context.Context) *cobra.Command {
 	cmd.Flags().StringVar(&model, "model", "", "shorthand for --agent-arg=--model --agent-arg=MODEL")
 	cmd.Flags().StringVar(&machine, "machine", "", "lane name or lane herdr machine to start on (needs [[lane]] config)")
 	addCallerFlag(cmd)
+	addCallerBusFlag(cmd)
 	return cmd
 }
 
@@ -118,6 +119,10 @@ func runStart(ctx context.Context, cmd *cobra.Command, id string, flags startFla
 	if err != nil {
 		return err
 	}
+	callerBus, err := resolveCallerBusOverride(cmd, cfg)
+	if err != nil {
+		return err
+	}
 	if err := checkMachineFlag(cmd, cfg, flags.machine); err != nil {
 		return err
 	}
@@ -143,7 +148,7 @@ func runStart(ctx context.Context, cmd *cobra.Command, id string, flags startFla
 		AgentArgsSet:       overrideSet,
 		JSON:               flags.asJSON,
 	}
-	in := laneStartInput{st: st, cfg: cfg, it: it, src: srcCfg, caller: caller, machine: flags.machine}
+	in := laneStartInput{st: st, cfg: cfg, it: it, src: srcCfg, caller: caller, callerBus: callerBus, machine: flags.machine}
 	if cfg.HasLanes() {
 		return runLaneStart(ctx, cmd, in, opts)
 	}
@@ -197,7 +202,7 @@ func startLocal(ctx context.Context, cmd *cobra.Command, in laneStartInput, opts
 
 		LeaseStatus:    gate.LeaseReader(agentbus.NewClient(exec, "agentbus")),
 		Wake:           promptWaker(cfg, exec),
-		CallerBus:      resolveCallerBus(ctx, cfg, exec),
+		CallerBus:      resolveCallerBus(ctx, cfg, exec, in.callerBus),
 		Sleep:          startSleep,
 		WorktreeAdd:    gate.GitWorktreeAdd(exec),
 		WorktreeRemove: gate.GitWorktreeRemove(exec),

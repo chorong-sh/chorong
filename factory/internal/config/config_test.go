@@ -1295,6 +1295,44 @@ func TestLoadCaller(t *testing.T) {
 	}
 }
 
+func TestLoadCallerBus(t *testing.T) {
+	tests := []struct {
+		name    string
+		line    string
+		want    string
+		wantErr string
+	}{
+		{name: "unset", want: ""},
+		{name: "set", line: `caller_bus = "pm/coord"`, want: "pm/coord"},
+		{name: "trimmed", line: `caller_bus = "  pm/coord  "`, want: "pm/coord"},
+		{name: "empty", line: `caller_bus = ""`, wantErr: `defaults field "caller_bus": expected a non-empty agentbus name`},
+		{name: "spaces", line: `caller_bus = "   "`, wantErr: `defaults field "caller_bus": expected a non-empty agentbus name`},
+		{name: "tabs and spaces", line: `caller_bus = " \t "`, wantErr: `defaults field "caller_bus": expected a non-empty agentbus name`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := []string{"[defaults]"}
+			if tc.line != "" {
+				lines = append(lines, tc.line)
+			}
+			doc := tomlDoc(append(lines, githubLines()...))
+			cfg, err := newFake(t).load(doc)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Load() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.Defaults.CallerBus != tc.want {
+				t.Fatalf("CallerBus = %q, want %q", cfg.Defaults.CallerBus, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadSyncMaxAge(t *testing.T) {
 	top := newFake(t)
 	cfg, err := top.load("[sync]\nmax_age = \"15m\"\n" + tomlDoc(githubLines()))
@@ -1413,6 +1451,7 @@ func TestLoadBuiltinDefaults(t *testing.T) {
 		cfg.Defaults.AgentKind != "claude" ||
 		!cfg.Defaults.DryRun ||
 		cfg.Defaults.Caller != "" ||
+		cfg.Defaults.CallerBus != "" ||
 		!reflect.DeepEqual(cfg.Defaults.ExcludeLabels, wantLabels) ||
 		!reflect.DeepEqual(cfg.Defaults.HumanLabels, wantHuman) ||
 		!reflect.DeepEqual(cfg.Defaults.SkipTypes, wantSkip) {

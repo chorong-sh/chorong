@@ -327,7 +327,7 @@ start_prompt_append = [
 
 `{caller}` is who started the run, so the agent can report back. `start`, `tick`, and `run` take `--caller NAME`. Otherwise factory uses `[defaults] caller`. Otherwise it uses the pane id read from `HERDR_PANE_ID` when the config was loaded. It does not read that variable again. An omitted or blank `[defaults] caller` is not used. When the flag, that config value, and the pane id are all empty, `{caller}` expands to an empty string and factory logs a warning that names the placeholder. It does not substitute a hostname or the word `unknown`. An empty `--caller` is an error.
 
-`{caller}` is a herdr pane id, which only means something on the caller's machine. A worker on a remote lane cannot reach it. `{caller_bus}` is the caller's agentbus name, or its handle `herdr:MACHINE/SESSION/PANE` when it has no registered name, as printed by `agentbus whoami`, run in the caller's environment. `{report_back}` is a ready-made instruction: `agentbus send CALLER_BUS "<message>"` when `{caller_bus}` is set (agentbus delivers across machines and wakes a hibernated caller), else `herdr agent prompt CALLER "<message>"`. factory runs `agentbus whoami` only when some `start_prompt` uses `{caller_bus}` or `{report_back}`. Without agentbus both fall back as above, `{caller_bus}` expanding to empty. Another agentbus failure does the same and logs a warning that names it. When a start goes to a remote lane and the prompt uses `{caller}` without `{caller_bus}` or `{report_back}`, the plan ends with `warning: start_prompt reports back with {caller}, ...`.
+`{caller}` is a herdr pane id, which only means something on the caller's machine. A worker on a remote lane cannot reach it. `{caller_bus}` is the caller's agentbus name or handle: `--caller-bus` on `start` and `tick` wins, then `[defaults] caller_bus`, then the name or handle `herdr:MACHINE/SESSION/PANE` printed by `agentbus whoami` in the caller's environment. An empty or whitespace-only `--caller-bus` flag or `[defaults] caller_bus` value is rejected. `{report_back}` is a ready-made instruction: `agentbus send CALLER_BUS "<message>"` when `{caller_bus}` is set (agentbus delivers across machines and wakes a hibernated caller), else `herdr agent prompt CALLER "<message>"`. When `--caller-bus` or `[defaults] caller_bus` is set, factory skips `agentbus whoami` (useful for callers without an agentbus identity such as systemd timers, cron, or scripts). Otherwise factory runs `agentbus whoami` only when some `start_prompt` uses `{caller_bus}` or `{report_back}`. Without agentbus both fall back as above, `{caller_bus}` expanding to empty. Another agentbus failure does the same and logs a warning that names it. When a start goes to a remote lane and the prompt uses `{caller}` without `{caller_bus}` or `{report_back}`, the plan ends with `warning: start_prompt reports back with {caller}, ...`.
 
 [examples/jira-monorepo.toml](../examples/jira-monorepo.toml) tells the agent to branch from `origin/{base}`, then run `/implement-jira-ticket {id}`. It also sets `require_labels` to `agent-ready` and two `workspace_rule` entries (one `parent`, one `label`). [examples/github-repo.toml](../examples/github-repo.toml) sets `start_prompt` to `/gh-issue-resolver {url}` and does not set `workspace`, so the workspace label is the repo name (`yourrepo` for `you/yourrepo`).
 
@@ -998,6 +998,7 @@ Flags:
       --agent-arg stringArray    agent argument after -- (repeatable; overrides rules)
       --apply                    claim the item and start the agent (implied when dry_run is false)
       --caller string            identifier substituted for {caller} (else config caller, else the herdr pane id)
+      --caller-bus string        agentbus name or handle substituted for {caller_bus} and {report_back} (else config caller_bus, else agentbus whoami)
       --fix-pass                 start a fix pass for an item with an active claim or open PR; skips max_in_flight and open-children checks while still enforcing holds, max_workers, ownership, and live-tab checks
       --force                    skip queue checks and the start gate; still refuse closed/done, untrusted, non-leaf, blocked, foreign ownership, in-progress, and existing tab
       --force-taking-ownership   take over an item assigned to someone else, already in progress, or claimed on another machine
@@ -1070,12 +1071,13 @@ Usage:
   factory tick [flags]
 
 Flags:
-      --all             show every source, not only the one whose cwd holds the current directory
-      --apply           claim the top item and start the agent (implied when dry_run is false)
-      --caller string   identifier substituted for {caller} (else config caller, else the herdr pane id)
-      --enqueue         print a start-item job (JSON line) per ready item to stdout instead of starting one; summary goes to stderr
-  -h, --help            help for tick
-      --source string   limit to this source key (kind:name, for example jira:acme)
+      --all                 show every source, not only the one whose cwd holds the current directory
+      --apply               claim the top item and start the agent (implied when dry_run is false)
+      --caller string       identifier substituted for {caller} (else config caller, else the herdr pane id)
+      --caller-bus string   agentbus name or handle substituted for {caller_bus} and {report_back} (else config caller_bus, else agentbus whoami)
+      --enqueue             print a start-item job (JSON line) per ready item to stdout instead of starting one; summary goes to stderr
+  -h, --help                help for tick
+      --source string       limit to this source key (kind:name, for example jira:acme)
 
 Global Flags:
       --config string      path to config file

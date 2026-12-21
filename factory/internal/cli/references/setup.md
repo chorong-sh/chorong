@@ -74,7 +74,7 @@ Review and adjust the generated TOML sections (see `factory.example.toml` and `e
 
 ### `[defaults]` and `[sync]`
 - Keep `dry_run = true` in `[defaults]` until end-to-end checks pass (`start` and `tick` then require `--apply`).
-- Common `[defaults]` keys: `max_in_flight`, `min_start_interval`, `full_sync_every`, `exclude_labels`, `human_labels`, `skip_types`, `caller`, `wake_before_prompt` (`"auto"` or `"off"`), `start_prompt_append`.
+- Common `[defaults]` keys: `max_in_flight`, `min_start_interval`, `full_sync_every`, `exclude_labels`, `human_labels`, `skip_types`, `caller`, `caller_bus`, `wake_before_prompt` (`"auto"` or `"off"`), `start_prompt_append`.
 - Optional `[sync] max_age = "15m"` enables auto-refreshing stale sources on `next`, `show`, `doctor`, `priorities`, and `close` (default `0` never auto-syncs).
 
 ### `[claim]` (and per-source `[source.claim]`)

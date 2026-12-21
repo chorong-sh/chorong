@@ -14,10 +14,17 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/config"
 )
 
-const callerFlagHelp = "identifier substituted for {caller} (else config caller, else the herdr pane id)"
+const (
+	callerFlagHelp    = "identifier substituted for {caller} (else config caller, else the herdr pane id)"
+	callerBusFlagHelp = "agentbus name or handle substituted for {caller_bus} and {report_back} (else config caller_bus, else agentbus whoami)"
+)
 
 func addCallerFlag(cmd *cobra.Command) {
 	cmd.Flags().String("caller", "", callerFlagHelp)
+}
+
+func addCallerBusFlag(cmd *cobra.Command) {
+	cmd.Flags().String("caller-bus", "", callerBusFlagHelp)
 }
 
 // resolveCaller picks the {caller} value for this command.
@@ -47,12 +54,42 @@ func resolveCaller(cmd *cobra.Command, cfg *config.Config) (string, error) {
 	return cfg.CallerPaneID, nil
 }
 
+// resolveCallerBusOverride reads an explicit {caller_bus} value from
+// --caller-bus or [defaults] caller_bus. Empty means unset (fall back to
+// `agentbus whoami`). An empty or whitespace-only --caller-bus flag is a
+// usage error.
+func resolveCallerBusOverride(cmd *cobra.Command, cfg *config.Config) (string, error) {
+	if cmd == nil {
+		return "", errors.New("caller-bus: expected a command, found nil")
+	}
+	if cfg == nil {
+		return "", errors.New("caller-bus: expected a config, found nil")
+	}
+	if cmd.Flags().Changed("caller-bus") {
+		value, err := cmd.Flags().GetString("caller-bus")
+		if err != nil {
+			return "", fmt.Errorf("read --caller-bus flag: %w", err)
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return "", usageError{err: fmt.Errorf("%s: expected a non-empty caller-bus, found empty", cmd.Name())}
+		}
+		return trimmed, nil
+	}
+	return cfg.Defaults.CallerBus, nil
+}
+
 // resolveCallerBus is the caller's agentbus name or handle, for
-// {caller_bus} and {report_back}. It runs `agentbus whoami` only when some
-// start_prompt uses one of them. A missing agentbus is empty, so
-// {report_back} falls back to a herdr prompt to {caller}. Any other
-// agentbus failure is also empty, with a warning that names it.
-func resolveCallerBus(ctx context.Context, cfg *config.Config, exec executor.Executor) string {
+// {caller_bus} and {report_back}. When override is set (from --caller-bus or
+// [defaults] caller_bus), it is returned without running `agentbus whoami`.
+// Otherwise it runs `agentbus whoami` only when some start_prompt uses one of
+// them. A missing agentbus is empty, so {report_back} falls back to a herdr
+// prompt to {caller}. Any other agentbus failure is also empty, with a warning
+// that names it.
+func resolveCallerBus(ctx context.Context, cfg *config.Config, exec executor.Executor, override string) string {
+	if override != "" {
+		return override
+	}
 	if cfg == nil || exec == nil || !usesCallerBus(cfg) {
 		return ""
 	}

@@ -378,6 +378,7 @@ type Defaults struct {
 	AgentArgs        []string      `toml:"agent_args"`         // After -- on herdr agent start. Empty means none.
 	DryRun           bool          `toml:"dry_run"`            // Default true.
 	Caller           string        `toml:"caller"`             // Optional {caller} name. Empty means unset.
+	CallerBus        string        `toml:"caller_bus"`         // Optional {caller_bus} agentbus name or handle. Empty means unset.
 	// WakeBeforePrompt is WakeAuto (the default) or WakeOff. Auto runs
 	// `agentbus wake --if-hibernated` before each prompt when agentbus is installed.
 	WakeBeforePrompt string `toml:"wake_before_prompt"`
@@ -1027,6 +1028,7 @@ type rawDefaults struct {
 	AgentArgs        []string `toml:"agent_args"`
 	DryRun           *bool    `toml:"dry_run"`
 	Caller           *string  `toml:"caller"`
+	CallerBus        *string  `toml:"caller_bus"`
 	WakeBeforePrompt *string  `toml:"wake_before_prompt"`
 
 	AgentReadyTimeout *string `toml:"agent_ready_timeout"`
@@ -1352,6 +1354,13 @@ func (raw rawDefaults) toDefaults() (Defaults, error) {
 		return Defaults{}, err
 	}
 	raw.applyFields(&d)
+	if raw.CallerBus != nil {
+		trimmed := strings.TrimSpace(*raw.CallerBus)
+		if trimmed == "" {
+			return Defaults{}, fmt.Errorf(`defaults field "caller_bus": expected a non-empty agentbus name, found %q`, *raw.CallerBus)
+		}
+		d.CallerBus = trimmed
+	}
 	d.WakeBeforePrompt, err = parseWake(raw.WakeBeforePrompt)
 	if err != nil {
 		return Defaults{}, err

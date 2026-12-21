@@ -58,6 +58,7 @@ func newTickCmd(ctx context.Context) *cobra.Command {
 	cmd.Flags().BoolVar(&enqueue, "enqueue", false, "print a start-item job (JSON line) per ready item to stdout instead of starting one; summary goes to stderr")
 	addScopeFlags(cmd, &scope)
 	addCallerFlag(cmd)
+	addCallerBusFlag(cmd)
 	return cmd
 }
 
@@ -203,6 +204,10 @@ func runEngine(ctx context.Context, cmd *cobra.Command, apply, singleton bool, s
 	if err != nil {
 		return err
 	}
+	callerBus, err := resolveCallerBusOverride(cmd, cfg)
+	if err != nil {
+		return err
+	}
 	if singleton {
 		lock, skipped, lerr := acquireFactoryLock(cmd, only)
 		if lerr != nil {
@@ -228,7 +233,7 @@ func runEngine(ctx context.Context, cmd *cobra.Command, apply, singleton bool, s
 			err = errors.Join(err, fmt.Errorf("close store: %w", cerr))
 		}
 	}()
-	eng, err := buildEngine(ctx, cmd, cfg, st, apply, caller, singleton)
+	eng, err := buildEngine(ctx, cmd, cfg, st, apply, caller, callerBus, singleton)
 	if err != nil {
 		return err
 	}
@@ -356,7 +361,7 @@ func laneMachine(exec executor.Executor) func(string) (tick.LaneMachine, error) 
 	}
 }
 
-func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st *store.Store, apply bool, caller string, needsCallerBus bool) (*tick.Engine, error) {
+func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st *store.Store, apply bool, caller, callerBusOverride string, needsCallerBus bool) (*tick.Engine, error) {
 	deps, err := sourceDeps()
 	if err != nil {
 		return nil, err
@@ -385,7 +390,7 @@ func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st
 	}
 	callerBus := ""
 	if needsCallerBus {
-		callerBus = resolveCallerBus(ctx, cfg, deps.Exec)
+		callerBus = resolveCallerBus(ctx, cfg, deps.Exec, callerBusOverride)
 	}
 	return &tick.Engine{
 		Store:          st,

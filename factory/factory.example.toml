@@ -14,6 +14,7 @@ agent_kind         = "claude"
 # agent_args       = ["--model", "opus"] # after -- on herdr agent start
 dry_run            = true # tick/start need --apply unless false
 # caller           = "coordinator" # {caller}; else the herdr pane id from startup
+# caller_bus       = "coordinator" # {caller_bus} / {report_back}; else agentbus whoami
 # start_prompt_append = [
 #   "Send questions to your coordinator ({report_back}) instead of asking the user directly.",
 # ]
