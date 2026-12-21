@@ -34,7 +34,8 @@ func ownerModel(t *testing.T, f *herdrtest.Fake, item *decide.Item) *Model {
 	item.Question, item.Owner, item.Kind, item.State = "ship it?", "ada", decide.KindRelay, decide.StateOpen
 	mustCreate(t, led, item)
 	b := &LocalBackend{
-		Dir: dir,
+		Dir:    dir,
+		BusRun: func(context.Context, []string) ([]byte, error) { return []byte("[]"), nil },
 		Herdr: func(ctx context.Context, machine string, args []string) (string, error) {
 			bin := "herdr"
 			if f != nil {
@@ -305,5 +306,81 @@ func TestItemViewFooterHidesOwnerTabHintWithoutTab(t *testing.T) {
 				t.Fatalf("footer unexpectedly contains owner tab hint: %q", got)
 			}
 		})
+	}
+}
+
+func TestItemViewAgentbusOwnerTab(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, rows string
+		wantTab    bool
+	}{
+		{name: "live local", rows: `[{"name":"ada","liveness":"alive","handle":"herdr:local/session/w3:p7"}]`, wantTab: true},
+		{name: "unlisted", rows: `[{"name":"other","liveness":"alive","handle":"herdr:local/session/w3:p7"}]`},
+		{name: "dead", rows: `[{"name":"ada","liveness":"dead","handle":"herdr:local/session/w3:p7"}]`},
+		{name: "unknown liveness", rows: `[{"name":"ada","liveness":"unknown","handle":"herdr:local/session/w3:p7"}]`},
+		{name: "remote", rows: `[{"name":"ada","liveness":"alive","handle":"herdr:mac/session/w3:p7"}]`},
+		{name: "non-herdr", rows: `[{"name":"ada","liveness":"alive","handle":"paseo:local/session/w3:p7"}]`},
+		{name: "malformed", rows: `[{"name":"ada","liveness":"alive","handle":"herdr:local/w3:p7"}]`},
+		{name: "pane gone", rows: `[{"name":"ada","liveness":"alive","handle":"herdr:local/session/w3:p9"}]`},
+		{name: "bad bus response", rows: `invalid JSON`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeOwnerHerdr(t)
+			m := ownerModel(t, f, &decide.Item{NotifyPane: "agentbus:ada"})
+			m.width = 200
+			var calls int
+			m.backend.(*LocalBackend).BusRun = func(_ context.Context, args []string) ([]byte, error) {
+				if !slices.Equal(args, []string{"list", "--json"}) {
+					t.Fatalf("unexpected bus command: %q", args)
+				}
+				calls++
+				return []byte(tc.rows), nil
+			}
+			openOwner(t, m, f)
+			if got := strings.Contains(footer(t, m), "go to agent's tab"); got != tc.wantTab {
+				t.Fatalf("footer owner-tab hint = %v, want %v", got, tc.wantTab)
+			}
+
+			jumpOwner(t, m)
+			var focus []string
+			for _, arg := range f.Argv() {
+				if strings.Contains(arg, " focus ") {
+					focus = append(focus, arg)
+				}
+			}
+			wantStatus := "no tab for this agent"
+			var wantFocus []string
+			if tc.wantTab {
+				wantStatus = "focused experimental / review"
+				wantFocus = []string{"workspace focus w3", "tab focus w3:t2"}
+			}
+			if !slices.Equal(focus, wantFocus) || !strings.Contains(footer(t, m), wantStatus) || calls != 2 {
+				t.Fatalf("focus = %q, footer = %q, bus lookups = %d", focus, footer(t, m), calls)
+			}
+		})
+	}
+}
+
+func TestItemViewAgentbusOwnerRechecksBeforeFocus(t *testing.T) {
+	t.Parallel()
+	f := fakeOwnerHerdr(t)
+	m := ownerModel(t, f, &decide.Item{NotifyPane: "agentbus:ada"})
+	m.width = 200
+	rows := `[{"name":"ada","liveness":"alive","handle":"herdr:local/session/w3:p7"}]`
+	m.backend.(*LocalBackend).BusRun = func(context.Context, []string) ([]byte, error) {
+		return []byte(rows), nil
+	}
+	openOwner(t, m, f)
+	if !m.ownerHasTab() {
+		t.Fatal("live owner has no tab")
+	}
+	rows = `[{"name":"ada","liveness":"dead","handle":"herdr:local/session/w3:p7"}]`
+	jumpOwner(t, m)
+	if m.ownerHasTab() || !strings.Contains(footer(t, m), "no tab for this agent") {
+		t.Fatalf("footer for dead owner = %q", footer(t, m))
+	}
+	if argv := f.Argv(); len(argv) != 0 {
+		t.Fatalf("herdr ran for a dead owner: %q", argv)
 	}
 }
