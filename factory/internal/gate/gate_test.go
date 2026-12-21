@@ -1220,4 +1220,37 @@ func TestCheckSkipMaxInFlightAndCapExclusion(t *testing.T) {
 			t.Fatalf("Notes = %#v", got.Notes)
 		}
 	})
+
+	t.Run("cap_excludes_done_claims excludes done claims without open PR", func(t *testing.T) {
+		in := base
+		in.CapExcludesDoneClaims = true
+		in.ItemDone = func(src, id string) bool { return src == "jira:acme" && (id == "PRJ-1" || id == "PRJ-2") }
+		in.ActiveClaims = []store.Claim{
+			{Source: "jira:acme", ID: "PRJ-1", State: store.Started},
+		}
+		got := Check(context.Background(), in, "/src", d)
+		if !got.OK || got.InFlight != 0 || got.Claims != 1 || got.OpenPRs != 0 || got.Overlap != 0 || !slices.Equal(got.ExcludedDoneClaims, []string{"PRJ-1"}) {
+			t.Fatalf("Check() = %+v, want OK with 0 inFlight and excludedDoneClaims [PRJ-1]", got)
+		}
+
+		// Adding a done claim with an open PR reaches max_in_flight = 1 and refuses.
+		in.ActiveClaims = append(in.ActiveClaims, store.Claim{Source: "jira:acme", ID: "PRJ-2", State: store.HandedOff})
+		in.Pulls = []gh.PR{
+			{Repo: "acme/widgets", Number: 2, URL: "https://github.com/acme/widgets/pull/2", Title: "fix [PRJ-2]", Head: "prj-2"},
+		}
+		got = Check(context.Background(), in, "/src", d)
+		if got.OK || got.InFlight != 1 || !slices.Equal(got.ExcludedDoneClaims, []string{"PRJ-1"}) {
+			t.Fatalf("Check() = %+v, want refusal with 1 inFlight and excludedDoneClaims [PRJ-1]", got)
+		}
+		wantReason := "in flight: 1 (claims 2, PRs 1, overlap 1, excluded done 1) of max 1"
+		if !slices.Equal(got.Reasons, []string{wantReason}) {
+			t.Fatalf("Reasons = %v, want [%q]", got.Reasons, wantReason)
+		}
+
+		// CheckGlobal uses the same count and reports ExcludedDoneClaims.
+		glob := CheckGlobal(in, d)
+		if glob.OK || glob.InFlight != 1 || !slices.Equal(glob.ExcludedDoneClaims, []string{"PRJ-1"}) || !slices.Equal(glob.Reasons, []string{wantReason}) {
+			t.Fatalf("CheckGlobal() = %+v", glob)
+		}
+	})
 }

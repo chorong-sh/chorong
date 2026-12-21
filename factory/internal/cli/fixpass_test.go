@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -379,6 +380,135 @@ cap_excludes_claims_with_pr = true
 		t.Fatalf("gate json = %+v", got)
 	}
 	assertGateCalls(t, mock, cwds["jira:acme"])
+}
+
+func TestGateJSONExcludedDoneClaims(t *testing.T) {
+	cfgPath, cwds := writeGateConfig(t, `
+[defaults]
+max_in_flight = 1
+
+[gate]
+cap_excludes_done_claims = true
+`, gateSrc{name: "acme"})
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		if err := st.UpsertItems(ctx, "jira:acme", []source.Item{
+			{Source: "jira:acme", ID: "PRJ-1", Title: "Done no PR", State: "Done", Done: true},
+			{Source: "jira:acme", ID: "PRJ-2", Title: "Done with open PR", State: "Done", Done: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []store.Claim{
+			{Source: "jira:acme", ID: "PRJ-1", ClaimedAt: at, Machine: "laptop", State: store.Started, UpdatedAt: at},
+			{Source: "jira:acme", ID: "PRJ-2", ClaimedAt: at.Add(time.Minute), Machine: "laptop", State: store.HandedOff, UpdatedAt: at},
+		} {
+			if err := st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	open := `{
+	  "data": {"search": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [{
+	    "number": 22,
+	    "title": "fix [PRJ-2]",
+	    "url": "https://github.com/acme/widgets/pull/22",
+	    "isDraft": false,
+	    "merged": false,
+	    "mergedAt": null,
+	    "createdAt": "2026-01-01T00:00:00Z",
+	    "closedAt": null,
+	    "headRefName": "prj-2",
+	    "repository": {"nameWithOwner": "acme/widgets"},
+	    "closingIssuesReferences": {"nodes": []}
+	  }]}}
+	}`
+	mock := executor.NewMockExecutor()
+	mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+	mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabsJSON(tabSpec{id: "w1:t1", label: "idle", status: "idle"}), 0).Once().Build()
+	mock.ExpectCommandWithArgs("herdr", "pane", "list").WillSucceed(emptyPanes, 0).Once().Build()
+	mock.ExpectCommand("gh").WillSucceed(open, 0).Once().Build()
+	mock.ExpectCommand("git").WillSucceed("", 0).Once().Build()
+	useExec(t, mock)
+
+	stdout, stderr, code := runCmd(t, "gate", "--json", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	var got struct {
+		OK                 bool     `json:"ok"`
+		Reasons            []string `json:"reasons"`
+		InFlight           int      `json:"inFlight"`
+		Claims             int      `json:"claims"`
+		OpenPRs            int      `json:"openPRs"`
+		Overlap            int      `json:"overlap"`
+		ExcludedClaims     int      `json:"excludedClaims"`
+		ExcludedDoneClaims []string `json:"excludedDoneClaims"`
+		MaxInFlight        int      `json:"maxInFlight"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	wantReason := "in flight: 1 (claims 2, PRs 1, overlap 1, excluded done 1) of max 1"
+	if got.OK || got.InFlight != 1 || got.Claims != 2 || got.OpenPRs != 1 || got.Overlap != 1 || got.ExcludedClaims != 0 ||
+		!slices.Equal(got.ExcludedDoneClaims, []string{"PRJ-1"}) || !slices.Equal(got.Reasons, []string{wantReason}) || got.MaxInFlight != 1 {
+		t.Fatalf("gate json = %+v", got)
+	}
+	assertGateCalls(t, mock, cwds["jira:acme"])
+}
+
+func TestStartUsesCapExcludesDoneClaims(t *testing.T) {
+	cfgPath, cwd := writeStartConfig(t, `
+[defaults]
+max_in_flight = 1
+
+[gate]
+cap_excludes_done_claims = true
+`, "")
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		if err := st.UpsertItems(ctx, "jira:acme", []source.Item{
+			{Source: "jira:acme", ID: "PRJ-1", Title: "Done item", URL: "https://example.test/browse/PRJ-1", Type: "Task", State: "Done", Done: true},
+			{Source: "jira:acme", ID: "PRJ-2", Title: "Ready item", URL: "https://example.test/browse/PRJ-2", Type: "Task", State: "To Do"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncState(ctx, "jira:acme", day1, day1); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: at,
+			Machine: "laptop", State: store.Started, UpdatedAt: at,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	src := &fake.Source{
+		SourceName: "jira:acme",
+		Account:    "ada",
+		Items: map[string]source.Item{
+			"PRJ-2": {Source: "jira:acme", ID: "PRJ-2", Title: "Ready item", State: "To Do"},
+		},
+	}
+	useSources(t, map[string]*fake.Source{"acme": src})
+
+	mock := startMockFull(t, rankWorkspaces, emptyTabs, emptyPanes, false, cwd, nil)
+	stdout, stderr, code := runCmd(t, "start", "PRJ-2", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("start exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "blocked") {
+		t.Fatalf("start unexpectedly blocked:\n%s", stdout)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestStartFixPassOpenChildren(t *testing.T) {

@@ -205,6 +205,49 @@ func (s *Store) ItemCount(ctx context.Context, sourceName string) (int, error) {
 	return n, nil
 }
 
+// DoneItemLookup returns a lookup function reporting whether each claim's item
+// is marked done in the local mirror. An item missing from the mirror returns
+// false.
+func (s *Store) DoneItemLookup(ctx context.Context, claims []Claim) (func(source, id string) bool, error) {
+	type itemKey struct {
+		source string
+		id     string
+	}
+	if len(claims) == 0 {
+		return func(string, string) bool { return false }, nil
+	}
+	done := make(map[itemKey]bool, len(claims))
+	for _, c := range claims {
+		if c.Source == "" {
+			return nil, errors.New("done item lookup: expected a non-empty source, found empty")
+		}
+		if c.ID == "" {
+			return nil, errors.New("done item lookup: expected a non-empty id, found empty")
+		}
+		k := itemKey{source: c.Source, id: c.ID}
+		if _, seen := done[k]; seen {
+			continue
+		}
+		var v int
+		err := s.db.QueryRowContext(ctx, `SELECT done FROM items WHERE source = ? AND id = ?`, c.Source, c.ID).Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			done[k] = false
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("done item lookup %s/%s: %w", c.Source, c.ID, err)
+		}
+		b, err := intToBool("items.done", c.Source, c.ID, v)
+		if err != nil {
+			return nil, err
+		}
+		done[k] = b
+	}
+	return func(sourceName, id string) bool {
+		return done[itemKey{source: sourceName, id: id}]
+	}, nil
+}
+
 func fillKeepIDs(ctx context.Context, tx *sql.Tx, keep map[string]bool) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS keep_ids (id TEXT PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("keep ids: %w", err)

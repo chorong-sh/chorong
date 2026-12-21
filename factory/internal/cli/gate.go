@@ -100,6 +100,10 @@ func gateInputs(ctx context.Context, st *store.Store, cfg *config.Config, only s
 	if err != nil {
 		return gate.Inputs{}, config.Defaults{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := gateItemDone(ctx, st, cfg, claims)
+	if err != nil {
+		return gate.Inputs{}, config.Defaults{}, err
+	}
 	started, minInterval, sourceStarts, err := gateStartCheck(ctx, st, cfg, only)
 	if err != nil {
 		return gate.Inputs{}, config.Defaults{}, err //nolint:wrapcheck // propagate context cancellation
@@ -157,7 +161,16 @@ func gateInputs(ctx context.Context, st *store.Store, cfg *config.Config, only s
 		MaxWorkers:              worker.MaxWorkers,
 		Worktree:                worker.Worktree,
 		CapExcludesClaimsWithPR: cfg.Gate.CapExcludesClaimsWithPR,
+		CapExcludesDoneClaims:   cfg.Gate.CapExcludesDoneClaims,
+		ItemDone:                itemDone,
 	}, defaults, nil
+}
+
+func gateItemDone(ctx context.Context, st *store.Store, cfg *config.Config, claims []store.Claim) (func(source, id string) bool, error) {
+	if !cfg.Gate.CapExcludesDoneClaims {
+		return nil, nil
+	}
+	return st.DoneItemLookup(ctx, claims) //nolint:wrapcheck // propagate context cancellation
 }
 
 // gateWorker resolves the target source key and effective worker settings for
@@ -257,6 +270,10 @@ func runLaneGate(ctx context.Context, cmd *cobra.Command, cfg *config.Config, on
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := gateItemDone(ctx, st, cfg, claims)
+	if err != nil {
+		return err
+	}
 	started, minInterval, sourceStarts, err := gateStartCheck(ctx, st, cfg, only)
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation
@@ -283,7 +300,7 @@ func runLaneGate(ctx context.Context, cmd *cobra.Command, cfg *config.Config, on
 	if err != nil {
 		return fmt.Errorf("gh open prs: %w", err)
 	}
-	global := gate.CheckGlobal(globalInputs(cfg, env.localTabs, claims, prs, started, sourceStarts), defaults)
+	global := gate.CheckGlobal(globalInputs(cfg, env.localTabs, claims, prs, started, sourceStarts, itemDone), defaults)
 	results := make([]gate.LaneResult, 0, len(cfg.Lanes))
 	for _, lane := range cfg.Lanes {
 		view, err := env.check(ctx, lane)

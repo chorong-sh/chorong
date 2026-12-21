@@ -60,6 +60,10 @@ func (e *Engine) gate(ctx context.Context, at time.Time, first candidate, panes 
 	if err != nil {
 		return gate.Result{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := e.gateItemDone(ctx, claims)
+	if err != nil {
+		return gate.Result{}, err
+	}
 	started, err := e.Store.LastStartedAt(ctx, first.key)
 	if err != nil {
 		return gate.Result{}, err //nolint:wrapcheck // propagate context cancellation
@@ -93,6 +97,8 @@ func (e *Engine) gate(ctx context.Context, at time.Time, first candidate, panes 
 		MaxWorkers:              first.cfg.Worker.MaxWorkers,
 		Worktree:                first.cfg.Worker.Worktree,
 		CapExcludesClaimsWithPR: e.Config.Gate.CapExcludesClaimsWithPR,
+		CapExcludesDoneClaims:   e.Config.Gate.CapExcludesDoneClaims,
+		ItemDone:                itemDone,
 	}, first.cfg.Cwd, defaults)
 	for _, note := range res.Notes {
 		slog.Info("gate note", "note", note)
@@ -105,6 +111,13 @@ func (e *Engine) gate(ctx context.Context, at time.Time, first candidate, panes 
 	default:
 		return gate.Result{}, fmt.Errorf("gate: expected OK or reasons, found ok=%t reasons=%d", res.OK, len(res.Reasons))
 	}
+}
+
+func (e *Engine) gateItemDone(ctx context.Context, claims []store.Claim) (func(source, id string) bool, error) {
+	if !e.Config.Gate.CapExcludesDoneClaims {
+		return nil, nil
+	}
+	return e.Store.DoneItemLookup(ctx, claims) //nolint:wrapcheck // propagate context cancellation
 }
 
 func (e *Engine) startRanked(ctx context.Context, at time.Time, ranked []candidate, res gate.Result) error {

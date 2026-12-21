@@ -85,6 +85,10 @@ func (e *Engine) pickLanes(ctx context.Context, at time.Time, ranked []candidate
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := e.gateItemDone(ctx, claims)
+	if err != nil {
+		return err
+	}
 	var started time.Time
 	defaults := e.Config.Defaults
 	var lastBySource map[string]time.Time
@@ -115,6 +119,8 @@ func (e *Engine) pickLanes(ctx context.Context, at time.Time, ranked []candidate
 		LastStartedAt:           started,
 		Now:                     at,
 		CapExcludesClaimsWithPR: e.Config.Gate.CapExcludesClaimsWithPR,
+		CapExcludesDoneClaims:   e.Config.Gate.CapExcludesDoneClaims,
+		ItemDone:                itemDone,
 	}, defaults)
 	if !global.OK {
 		e.checkStuck(ctx, at, tabs, workspaces, nil, nil)

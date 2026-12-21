@@ -103,6 +103,14 @@ type Inputs struct {
 	// CapExcludesClaimsWithPR excludes claims that already have a PR from the
 	// max_in_flight count and reports them in Result.ExcludedClaims.
 	CapExcludesClaimsWithPR bool
+	// CapExcludesDoneClaims excludes active claims whose item in the local
+	// mirror is done and that match no open pull request from the max_in_flight
+	// count, reporting their IDs in Result.ExcludedDoneClaims.
+	CapExcludesDoneClaims bool
+	// ItemDone reports whether (source, id) is marked done in the local mirror.
+	// Required when CapExcludesDoneClaims is true and an active claim matches
+	// no open pull request.
+	ItemDone func(source, id string) bool
 	// SkipMaxInFlight skips only the max_in_flight refusal (used by start --fix-pass).
 	// Flight counts are still populated on Result and a note names the skipped check.
 	SkipMaxInFlight bool
@@ -132,8 +140,12 @@ type Result struct {
 	OpenPRs int `json:"openPRs"`
 	// Overlap is how many open pull requests are the same work as a claim.
 	Overlap int `json:"overlap"`
-	// ExcludedClaims is how many active claims were excluded from InFlight.
+	// ExcludedClaims is how many active claims were excluded from InFlight
+	// by cap_excludes_claims_with_pr.
 	ExcludedClaims int `json:"excludedClaims"`
+	// ExcludedDoneClaims lists the IDs of active claims excluded from InFlight
+	// by cap_excludes_done_claims.
+	ExcludedDoneClaims []string `json:"excludedDoneClaims,omitempty"`
 	// MaxInFlight is the WIP limit InFlight was compared with.
 	MaxInFlight int `json:"maxInFlight"`
 	// Notes are facts that did not refuse the start, for example a lease
@@ -243,7 +255,11 @@ func minStartCheck(in Inputs, d config.Defaults) ([]string, []string) {
 }
 
 func applyFlight(reasons, notes []string, in Inputs, d config.Defaults) ([]string, []string, Flight, bool) {
-	flight, err := countInFlight(in.ActiveClaims, in.Pulls, in.PRTitlePattern, in.CapExcludesClaimsWithPR)
+	flight, err := countInFlight(in.ActiveClaims, in.Pulls, in.PRTitlePattern, flightOptions{
+		excludeWithPR: in.CapExcludesClaimsWithPR,
+		excludeDone:   in.CapExcludesDoneClaims,
+		itemDone:      in.ItemDone,
+	})
 	if err != nil {
 		return append(reasons, err.Error()), notes, Flight{}, false
 	}
@@ -272,6 +288,7 @@ func finishFlight(res Result, flight Flight, counted bool, limit int) Result {
 	res.OpenPRs = flight.OpenPRs
 	res.Overlap = flight.Overlap
 	res.ExcludedClaims = flight.ExcludedClaims
+	res.ExcludedDoneClaims = flight.ExcludedDoneClaims
 	return res
 }
 

@@ -1512,3 +1512,47 @@ func TestTickStaleBlockerRefreshesMirrorAndAdvances(t *testing.T) {
 		}
 	})
 }
+
+func TestTickGateCapExcludesDoneClaims(t *testing.T) {
+	ctx := context.Background()
+	doneItem := readyItem("PRJ-1", "Already done")
+	doneItem.State = "Done"
+	doneItem.Done = true
+	openItem := readyItem("PRJ-2", "Ready next")
+	env := newTickEnv(t, []source.Item{doneItem, openItem}, false, false)
+	env.eng.Config.Defaults.MaxInFlight = 1
+	if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{doneItem, openItem}); err != nil {
+		t.Fatal(err)
+	}
+	seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+	cand := candidate{key: "jira:acme", cfg: env.eng.Config.Sources[0], item: openItem}
+
+	// Option off: done claim counts against max_in_flight = 1 and refuses.
+	resOff, err := env.eng.gate(ctx, env.now, cand, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resOff.OK || resOff.InFlight != 1 {
+		t.Fatalf("gate(off) = %+v, want refusal with 1 inFlight", resOff)
+	}
+
+	// Option on: done claim with no open PR is excluded and gate passes.
+	env.eng.Config.Gate.CapExcludesDoneClaims = true
+	resOn, err := env.eng.gate(ctx, env.now, cand, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resOn.OK || resOn.InFlight != 0 || !slices.Equal(resOn.ExcludedDoneClaims, []string{"PRJ-1"}) {
+		t.Fatalf("gate(on) = %+v, want OK with 0 inFlight and excludedDoneClaims [PRJ-1]", resOn)
+	}
+
+	// Done claim with a matching open PR still counts and refuses.
+	resWithPR, err := env.eng.gate(ctx, env.now, cand, nil, []gh.PR{pullRequest("fix [PRJ-1]", false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resWithPR.OK || resWithPR.InFlight != 1 || len(resWithPR.ExcludedDoneClaims) != 0 {
+		t.Fatalf("gate(on, open PR) = %+v, want refusal with 1 inFlight and no excludedDoneClaims", resWithPR)
+	}
+}

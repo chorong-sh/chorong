@@ -244,6 +244,9 @@ func TestLoadGate(t *testing.T) {
 	if cfg.Gate.CapExcludesClaimsWithPR {
 		t.Fatalf("CapExcludesClaimsWithPR = true, want default false")
 	}
+	if cfg.Gate.CapExcludesDoneClaims {
+		t.Fatalf("CapExcludesDoneClaims = true, want default false")
+	}
 }
 
 func TestLoadGateCapExcludesClaimsWithPR(t *testing.T) {
@@ -258,6 +261,21 @@ func TestLoadGateCapExcludesClaimsWithPR(t *testing.T) {
 	}
 	if !cfg.Gate.CapExcludesClaimsWithPR {
 		t.Fatalf("CapExcludesClaimsWithPR = false, want true")
+	}
+}
+
+func TestLoadGateCapExcludesDoneClaims(t *testing.T) {
+	fs := newFake(t)
+	doc := tomlDoc(append([]string{
+		"[gate]",
+		"cap_excludes_done_claims = true",
+	}, githubLines()...))
+	cfg, err := fs.load(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Gate.CapExcludesDoneClaims {
+		t.Fatalf("CapExcludesDoneClaims = false, want true")
 	}
 }
 

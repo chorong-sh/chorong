@@ -226,6 +226,10 @@ func startGate(ctx context.Context, st *store.Store, snap ready.Snapshot, src co
 	if err != nil {
 		return gate.Result{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := gateItemDone(ctx, st, cfg, claims)
+	if err != nil {
+		return gate.Result{}, err
+	}
 	started, err := st.LastStartedAt(ctx, srcKey)
 	if err != nil {
 		return gate.Result{}, err //nolint:wrapcheck // propagate context cancellation
@@ -266,6 +270,8 @@ func startGate(ctx context.Context, st *store.Store, snap ready.Snapshot, src co
 		MaxWorkers:              src.Worker.MaxWorkers,
 		Worktree:                src.Worker.Worktree,
 		CapExcludesClaimsWithPR: cfg.Gate.CapExcludesClaimsWithPR,
+		CapExcludesDoneClaims:   cfg.Gate.CapExcludesDoneClaims,
+		ItemDone:                itemDone,
 		SkipMaxInFlight:         fixPass,
 	}, src.Cwd, defaults), nil
 }

@@ -131,6 +131,10 @@ func chooseLane(ctx context.Context, env laneEnv, in laneStartInput, routed []co
 	if err != nil {
 		return laneChoice{}, err //nolint:wrapcheck // propagate context cancellation
 	}
+	itemDone, err := gateItemDone(ctx, in.st, in.cfg, claims)
+	if err != nil {
+		return laneChoice{}, err
+	}
 	started, err := in.st.LastStartedAt(ctx, in.it.Source)
 	if err != nil {
 		return laneChoice{}, err //nolint:wrapcheck // propagate context cancellation
@@ -138,7 +142,7 @@ func chooseLane(ctx context.Context, env laneEnv, in laneStartInput, routed []co
 	defaults := in.cfg.Defaults
 	defaults.MinStartInterval = in.src.EffectiveMinStartInterval(in.cfg.Defaults.MinStartInterval)
 	env.claims = claims
-	globalIn := globalInputs(in.cfg, env.localTabs, claims, pulls, started, nil)
+	globalIn := globalInputs(in.cfg, env.localTabs, claims, pulls, started, nil, itemDone)
 	globalIn.SkipMaxInFlight = opts.FixPass
 	global := gate.CheckGlobal(globalIn, defaults)
 	var lines []string
@@ -164,14 +168,15 @@ func chooseLane(ctx context.Context, env laneEnv, in laneStartInput, routed []co
 	}
 	reasons := append(append([]string{}, global.Reasons...), lines...)
 	return laneChoice{view: *shown, gateRes: gate.Result{
-		OK:             false,
-		Reasons:        reasons,
-		InFlight:       global.InFlight,
-		Claims:         global.Claims,
-		OpenPRs:        global.OpenPRs,
-		Overlap:        global.Overlap,
-		ExcludedClaims: global.ExcludedClaims,
-		MaxInFlight:    global.MaxInFlight,
-		Notes:          global.Notes,
+		OK:                 false,
+		Reasons:            reasons,
+		InFlight:           global.InFlight,
+		Claims:             global.Claims,
+		OpenPRs:            global.OpenPRs,
+		Overlap:            global.Overlap,
+		ExcludedClaims:     global.ExcludedClaims,
+		ExcludedDoneClaims: global.ExcludedDoneClaims,
+		MaxInFlight:        global.MaxInFlight,
+		Notes:              global.Notes,
 	}}, nil
 }

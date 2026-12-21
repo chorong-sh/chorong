@@ -248,6 +248,7 @@ type Gate struct {
 	HoldTabs                []string       `toml:"hold_tabs"`                   // Tab labels that hold until the tab is missing or done.
 	HoldTTL                 *time.Duration `toml:"-"`                           // Nil means no age check. A stale hold still refuses.
 	CapExcludesClaimsWithPR bool           `toml:"cap_excludes_claims_with_pr"` // Exclude claims that already have a PR from max_in_flight.
+	CapExcludesDoneClaims   bool           `toml:"cap_excludes_done_claims"`    // Exclude done claims without an open PR from max_in_flight.
 	// DefaultHoldFile is ~/.local/state/factory/hold when HoldFiles is empty.
 	// Load sets it. XDG_STATE_HOME is not consulted.
 	DefaultHoldFile string `toml:"-"`
@@ -968,6 +969,7 @@ type rawGate struct {
 	HoldTabs                []string `toml:"hold_tabs"`
 	HoldTTL                 *string  `toml:"hold_ttl"`
 	CapExcludesClaimsWithPR bool     `toml:"cap_excludes_claims_with_pr"`
+	CapExcludesDoneClaims   bool     `toml:"cap_excludes_done_claims"`
 }
 
 type rawLease struct {
@@ -1166,6 +1168,7 @@ func (raw rawConfig) toConfig() (*Config, error) {
 			HoldTabs:                copyStrings(raw.Gate.HoldTabs),
 			HoldTTL:                 holdTTL,
 			CapExcludesClaimsWithPR: raw.Gate.CapExcludesClaimsWithPR,
+			CapExcludesDoneClaims:   raw.Gate.CapExcludesDoneClaims,
 		},
 		Lease:             raw.Lease.toLease(),
 		Output:            outputCfg,

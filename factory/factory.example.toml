@@ -45,6 +45,7 @@ dry_run            = true # tick/start need --apply unless false
 # hold_tabs = [] # tab labels that hold until missing or done
 # hold_ttl = "12h" # unset = no age check; a stale hold still refuses
 # cap_excludes_claims_with_pr = false # when true, active claims with a PR do not count toward max_in_flight
+# cap_excludes_done_claims = false    # when true, active claims whose mirrored item is done and match no open PR do not count toward max_in_flight
 
 # [worker]
 # spawner     = "agentbus" # "agentbus" (default), "subagent", or "herdr"

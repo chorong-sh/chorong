@@ -1532,3 +1532,50 @@ func TestRefreshClaimPreservesClaimedAtAndPRs(t *testing.T) {
 		t.Fatalf("RefreshClaim did not update metadata: %+v", got)
 	}
 }
+
+func TestDoneItemLookup(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	if err := s.UpsertItems(ctx, "jira:acme", []source.Item{
+		{Source: "jira:acme", ID: "PRJ-1", Title: "Done", State: "Done", Done: true},
+		{Source: "jira:acme", ID: "PRJ-2", Title: "Open", State: "In Progress", Done: false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertItems(ctx, "jira:other", []source.Item{
+		{Source: "jira:other", ID: "PRJ-1", Title: "Open elsewhere", State: "To Do", Done: false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyLookup, err := s.DoneItemLookup(ctx, nil)
+	if err != nil {
+		t.Fatalf("DoneItemLookup(nil) error = %v", err)
+	}
+	if emptyLookup("jira:acme", "PRJ-1") {
+		t.Fatal("emptyLookup(PRJ-1) = true, want false")
+	}
+
+	claims := []store.Claim{
+		{Source: "jira:acme", ID: "PRJ-1"},
+		{Source: "jira:acme", ID: "PRJ-2"},
+		{Source: "jira:acme", ID: "PRJ-3"}, // missing from mirror
+		{Source: "jira:other", ID: "PRJ-1"},
+	}
+	lookup, err := s.DoneItemLookup(ctx, claims)
+	if err != nil {
+		t.Fatalf("DoneItemLookup() error = %v", err)
+	}
+	if !lookup("jira:acme", "PRJ-1") {
+		t.Fatal("lookup(jira:acme, PRJ-1) = false, want true")
+	}
+	if lookup("jira:acme", "PRJ-2") {
+		t.Fatal("lookup(jira:acme, PRJ-2) = true, want false")
+	}
+	if lookup("jira:acme", "PRJ-3") {
+		t.Fatal("lookup(jira:acme, PRJ-3) = true, want false for missing item")
+	}
+	if lookup("jira:other", "PRJ-1") {
+		t.Fatal("lookup(jira:other, PRJ-1) = true, want false for different source")
+	}
+}
