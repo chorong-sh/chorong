@@ -526,6 +526,30 @@ func (t *Table) Release(caller string, a Args, gone func(handle string) bool) (R
 	})
 }
 
+// HandOn passes a needs-adopt lease on to the first waiter whose pane
+// is not gone, keeping StateNeedsAdopt and BackupRef, or leaves it
+// unassigned when nobody live is waiting. Refuses if caller is not the
+// holder or the lease is not needs-adopt. gone runs under the table
+// lock, so it must answer from what the caller already knows.
+func (t *Table) HandOn(caller string, a Args, gone func(handle string) bool) (Reply, error) {
+	if err := checkCaller(caller); err != nil {
+		return Reply{}, err
+	}
+	if gone == nil {
+		gone = func(string) bool { return false }
+	}
+	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
+		if rec.Holder == nil || rec.Holder.Handle != caller {
+			return Reply{}, nil, notHolder(rec, caller, "release", a.Checkout)
+		}
+		if rec.State != StateNeedsAdopt {
+			return Reply{}, nil, fmt.Errorf("cannot hand on %s: lease is %s, not needs-adopt", a.Checkout, rec.State)
+		}
+		r, events := handOnNeedsAdopt(eventlog.EventLeaseRelease, caller, rec, now, gone)
+		return r, events, nil
+	})
+}
+
 // handOnNeedsAdopt passes a needs-adopt checkout on to the first waiter
 // whose pane is not gone, keeping StateNeedsAdopt and BackupRef. With
 // nobody live waiting, it stays needs-adopt with no holder.

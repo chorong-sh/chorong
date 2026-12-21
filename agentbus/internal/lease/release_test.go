@@ -264,3 +264,69 @@ func TestNeedsAdoptReleaseAndLeaveHandOnWithoutLosingBackupRef(t *testing.T) {
 		t.Fatalf("missing hand-on events: release=%v leave=%v", sawRelease, sawLeave)
 	}
 }
+
+func TestHandOnRequiresNeedsAdoptAndHolder(t *testing.T) {
+	dir := t.TempDir()
+	tbl := openTable(t, dir, &clock{now: t0()})
+	mustClaim(t, tbl, alice, Args{For: "40m"})
+	mustClaim(t, tbl, bob, Args{For: "20m"})
+
+	// Refuses a held lease without mutating it.
+	if _, err := tbl.HandOn(alice, Args{Checkout: key}, noneGone); err == nil || !strings.Contains(err.Error(), "not needs-adopt") {
+		t.Fatalf("HandOn on held = %v, want not needs-adopt error", err)
+	}
+	if st, err := tbl.Status(Args{Checkout: key}); err != nil || st.Leases[0].State != StateHeld || st.Leases[0].Holder.Handle != alice {
+		t.Fatalf("status after refused HandOn on held = %+v, %v", st, err)
+	}
+
+	// Move to needs-adopt held by bob via takeover.
+	mustClaim(t, tbl, carol, Args{For: "10m"})
+	tk, err := tbl.TakeOver(Watch{Checkout: key, Holder: alice}, "pane gone", noneGone)
+	if err != nil || !tk.Done || tk.To != bob {
+		t.Fatalf("takeover = %+v, %v", tk, err)
+	}
+
+	// Non-holder is refused.
+	if _, err := tbl.HandOn(carol, Args{Checkout: key}, noneGone); err == nil || !strings.Contains(err.Error(), "only the holder") {
+		t.Fatalf("HandOn by non-holder = %v, want only the holder error", err)
+	}
+
+	// Holder hands on to carol, keeping needs-adopt and backup ref, logging EventLeaseRelease.
+	r, err := tbl.HandOn(bob, Args{Checkout: key}, noneGone)
+	if err != nil {
+		t.Fatalf("HandOn by holder: %v", err)
+	}
+	if r.Result != ResultReleased || r.Granted != carol || r.Lease.State != StateNeedsAdopt || r.Lease.Holder.Handle != carol || r.Lease.BackupRef != tk.BackupRef {
+		t.Fatalf("HandOn reply = %+v, lease = %+v", r, r.Lease)
+	}
+
+	// Carol hands on with nobody waiting -> unassigned needs-adopt.
+	r2, err := tbl.HandOn(carol, Args{Checkout: key}, noneGone)
+	if err != nil {
+		t.Fatalf("HandOn with no waiter: %v", err)
+	}
+	if r2.Result != ResultReleased || r2.Granted != "" || r2.Lease.State != StateNeedsAdopt || r2.Lease.Holder != nil || r2.Lease.BackupRef != tk.BackupRef {
+		t.Fatalf("HandOn unassigned reply = %+v, lease = %+v", r2, r2.Lease)
+	}
+
+	lines, err := eventlog.Open(dir).Read(eventlog.Filter{Name: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawBob, sawCarol bool
+	for _, line := range lines {
+		ev, err := eventlog.Parse(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Event == eventlog.EventLeaseRelease && ev.Actor == bob && strings.Contains(ev.Detail, "needs-adopt") {
+			sawBob = true
+		}
+		if ev.Event == eventlog.EventLeaseRelease && ev.Actor == carol && strings.Contains(ev.Detail, "nobody waiting") {
+			sawCarol = true
+		}
+	}
+	if !sawBob || !sawCarol {
+		t.Fatalf("missing EventLeaseRelease hand-on events: bob=%v carol=%v", sawBob, sawCarol)
+	}
+}

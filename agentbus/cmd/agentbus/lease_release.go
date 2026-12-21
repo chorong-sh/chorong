@@ -6,40 +6,82 @@ import (
 	"io"
 
 	"github.com/chorong-sh/chorong/agentbus/internal/checkout"
+	"github.com/chorong-sh/chorong/agentbus/internal/daemon"
 	"github.com/chorong-sh/chorong/agentbus/internal/lease"
 )
 
+const oldDaemonHandOnMsg = "running daemon is older than this CLI and does not support handing on a needs-adopt lease; restart it with 'agentbus service restart' (the lease stays needs-adopt)"
+
 // leaseRelease runs release's git steps here, on the checkout's machine,
-// between telling the daemon the release began and that it is done. When
-// the lease is needs-adopt, it skips the clean check and git steps and
-// hands the lease on still needs-adopt. Otherwise a dirty or
-// mid-operation tree is refused and aborted; a failed switch puts the
-// lease back to held; a failed pull is reported and the release goes
-// ahead.
+// between telling the daemon the release began and that it is done. It
+// reads lease-status first so a needs-adopt lease takes the dedicated
+// lease-hand-on op without sending lease-release-begin or lease-release
+// to an older daemon that would drop needs-adopt. For non-needs-adopt
+// leases, the clean check runs before lease-release-begin; a failed
+// switch puts the lease back to held; a failed pull is reported and the
+// release goes ahead.
 func leaseRelease(ctx context.Context, f leaseFlags, largs lease.Args, env []string, stdout, stderr io.Writer) int {
 	root := checkoutRoot(largs.Checkout)
 	call := leaseCaller(ctx, "release", &largs, env, stderr)
+	status, ok := call("lease-status")
+	if !ok {
+		return 1
+	}
+	state := leaseStatusState(status)
+	if state == lease.StateNeedsAdopt {
+		return handOnNeedsAdopt(ctx, f, &largs, env, stdout, stderr)
+	}
+	checkedClean := false
+	if state != lease.StateFree && state != lease.StatePaused {
+		if !cleanTree("release", root, env, stderr) {
+			return 1
+		}
+		checkedClean = true
+	}
 	begun, ok := call("lease-release-begin")
 	if !ok {
 		return 1
 	}
 	if begun.Lease != nil && begun.Lease.State == lease.StateNeedsAdopt {
-		return handOnNeedsAdopt(call, f, &largs, stdout)
+		return handOnNeedsAdopt(ctx, f, &largs, env, stdout, stderr)
 	}
-	if !cleanTree("release", root, env, stderr) {
+	if !checkedClean && !cleanTree("release", root, env, stderr) {
 		call("lease-release-abort")
 		return 1
 	}
 	return handBack(handOff{sub: "release", verb: "released", abortOp: "lease-release-abort", doneOp: "lease-release"}, call, f, &largs, env, stdout, stderr)
 }
 
+func leaseStatusState(r *lease.Reply) lease.State {
+	if r == nil {
+		return ""
+	}
+	if len(r.Leases) > 0 {
+		return r.Leases[0].State
+	}
+	if r.Lease != nil {
+		return r.Lease.State
+	}
+	return ""
+}
+
 // handOnNeedsAdopt passes a needs-adopt lease on without running any git
-// or clean checks.
-func handOnNeedsAdopt(call func(op string) (*lease.Reply, bool), f leaseFlags, largs *lease.Args, stdout io.Writer) int {
-	r, ok := call("lease-release")
-	if !ok {
+// or clean checks. It sends lease-hand-on so a daemon that predates
+// needs-adopt hand-on rejects the op without mutating the lease.
+func handOnNeedsAdopt(ctx context.Context, f leaseFlags, largs *lease.Args, env []string, stdout, stderr io.Writer) int {
+	resp, code := callDaemon(ctx, env, daemon.Request{Op: "lease-hand-on", Env: env, Lease: largs}, stderr)
+	if code != 0 {
 		return 1
 	}
+	if !resp.OK || resp.Lease == nil {
+		if resp.Error == "unknown op" {
+			fmt.Fprintf(stderr, "agentbus lease release: %s\n", oldDaemonHandOnMsg)
+			return 1
+		}
+		fmt.Fprintf(stderr, "agentbus lease release: %s\n", resp.Error)
+		return 1
+	}
+	r := resp.Lease
 	if f.jsonOut {
 		writeJSON(stdout, struct {
 			*lease.Reply

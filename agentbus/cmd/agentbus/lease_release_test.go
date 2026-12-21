@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/chorong-sh/chorong/agentbus/internal/daemon"
 	"github.com/chorong-sh/chorong/agentbus/internal/eventlog"
+	"github.com/chorong-sh/chorong/agentbus/internal/lease"
 )
 
 func (w *leaseWorld) git(t *testing.T, dir string, args ...string) string {
@@ -390,5 +395,127 @@ func TestLeaseReleaseAndLeaveHandOnNeedsAdoptWithDirtyTree(t *testing.T) {
 		if !strings.Contains(events, want) {
 			t.Errorf("events missing %q:\n%s", want, events)
 		}
+	}
+}
+
+// installPreHandOnDaemon installs hooks on w simulating a daemon built
+// before needs-adopt hand-on: lease-release-begin unconditionally sets
+// releasing, lease-release-abort turns releasing into held, lease-release
+// frees or grants held without preserving needs-adopt, and lease-hand-on
+// returns "unknown op".
+func (w *leaseWorld) installPreHandOnDaemon(status lease.Status, statusOverride *lease.State) (*lease.Status, *[]string) {
+	cur := status
+	var ops []string
+	w.hooks.ensureDaemon = func([]string, io.Writer) int { return 0 }
+	w.hooks.dialDaemon = func(_ context.Context, _ string, req daemon.Request) (daemon.Response, error) {
+		ops = append(ops, req.Op)
+		switch req.Op {
+		case "lease-status":
+			reported := cur
+			if statusOverride != nil {
+				reported.State = *statusOverride
+			}
+			return daemon.Response{OK: true, Lease: &lease.Reply{Result: lease.ResultStatus, Leases: []lease.Status{reported}}}, nil
+		case "lease-release-begin":
+			cur.State = lease.StateReleasing
+			snap := cur
+			return daemon.Response{OK: true, Lease: &lease.Reply{Result: lease.ResultReleasing, Lease: &snap}}, nil
+		case "lease-release-abort":
+			if cur.State == lease.StateReleasing {
+				cur.State = lease.StateHeld
+			}
+			snap := cur
+			return daemon.Response{OK: true, Lease: &lease.Reply{Result: lease.ResultHeld, Lease: &snap}}, nil
+		case "lease-release":
+			if len(cur.Queue) > 0 {
+				next := cur.Queue[0]
+				cur.Queue = cur.Queue[1:]
+				cur.State = lease.StateHeld
+				cur.Holder = &lease.HolderView{Handle: next.Handle}
+			} else {
+				cur.State = lease.StateFree
+				cur.Holder = nil
+			}
+			snap := cur
+			return daemon.Response{OK: true, Lease: &lease.Reply{Result: lease.ResultReleased, Lease: &snap}}, nil
+		default:
+			return daemon.Response{Error: "unknown op"}, nil
+		}
+	}
+	return &cur, &ops
+}
+
+func TestLeaseReleaseNeedsAdoptAgainstOlderDaemonLeavesNeedsAdopt(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		queue []lease.WaiterView
+	}{
+		{name: "with waiter queued", queue: []lease.WaiterView{{Handle: leaseBob, For: "20m"}}},
+		{name: "with nobody waiting"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newLeaseWorld(t)
+			leftover := filepath.Join(w.repo, "note.txt")
+			writeFile(t, leftover, []byte("leftover\n"))
+
+			key := "local:" + w.repo
+			const backupRef = "refs/lease-backup/20261110T090000Z-prev"
+			cur, ops := w.installPreHandOnDaemon(lease.Status{
+				Checkout:  key,
+				State:     lease.StateNeedsAdopt,
+				Holder:    &lease.HolderView{Handle: leaseAlice},
+				Queue:     tc.queue,
+				BackupRef: backupRef,
+			}, nil)
+
+			code, stdout, stderr := w.lease(t, "p1", "release")
+			if code != 1 || stdout != "" {
+				t.Fatalf("release against older daemon = %d\nstdout %q\nstderr %q", code, stdout, stderr)
+			}
+			for _, want := range []string{"older than this CLI", "agentbus service restart", "needs-adopt"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr missing %q:\n%s", want, stderr)
+				}
+			}
+			if cur.State != lease.StateNeedsAdopt || cur.Holder == nil || cur.Holder.Handle != leaseAlice || cur.BackupRef != backupRef {
+				t.Fatalf("daemon lease mutated = %+v, want needs-adopt held by %s with backup %s", *cur, leaseAlice, backupRef)
+			}
+			if slices.Contains(*ops, "lease-release-begin") || slices.Contains(*ops, "lease-release") || slices.Contains(*ops, "lease-release-abort") {
+				t.Fatalf("CLI sent mutating release ops to older daemon: %v", *ops)
+			}
+			if data, err := os.ReadFile(leftover); err != nil || string(data) != "leftover\n" {
+				t.Fatalf("leftover after refused release = %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestLeaseReleaseRaceDirtyTreeAgainstOlderDaemonLeavesNeedsAdopt(t *testing.T) {
+	t.Parallel()
+	w := newLeaseWorld(t)
+	leftover := filepath.Join(w.repo, "note.txt")
+	writeFile(t, leftover, []byte("leftover\n"))
+
+	// Status read sees held right before the checkout became needs-adopt on
+	// an older daemon; the clean check must refuse before lease-release-begin.
+	stale := lease.StateHeld
+	cur, ops := w.installPreHandOnDaemon(lease.Status{
+		Checkout: "local:" + w.repo,
+		State:    lease.StateNeedsAdopt,
+		Holder:   &lease.HolderView{Handle: leaseAlice},
+	}, &stale)
+
+	code, _, stderr := w.lease(t, "p1", "release")
+	if code != 1 || !strings.Contains(stderr, "not clean") {
+		t.Fatalf("dirty race release = %d %q", code, stderr)
+	}
+	if cur.State != lease.StateNeedsAdopt {
+		t.Fatalf("daemon lease state = %s, want needs-adopt", cur.State)
+	}
+	if slices.Contains(*ops, "lease-release-begin") || slices.Contains(*ops, "lease-release-abort") {
+		t.Fatalf("CLI sent begin/abort on dirty tree: %v", *ops)
 	}
 }

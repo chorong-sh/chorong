@@ -1027,6 +1027,8 @@ func (s *server) leaseOp(req Request, args lease.Args) Response {
 		r, err = s.leases.AbortRelease(caller, args)
 	case "lease-release":
 		r, err = s.releaseLease(caller, args)
+	case "lease-hand-on":
+		r, err = s.handOnLease(caller, args)
 	default:
 		return Response{Error: "unknown op"}
 	}
@@ -1132,6 +1134,22 @@ func (s *server) releaseLease(caller string, args lease.Args) (lease.Reply, erro
 	r, err := s.leases.Release(caller, args, func(handle string) bool { return gone[handle] })
 	if err != nil {
 		return lease.Reply{}, fmt.Errorf("release: %w", err)
+	}
+	s.dropCache(args.Checkout)
+	s.wake(caller, args, r)
+	return r, nil
+}
+
+// handOnLease passes a needs-adopt lease on still needs-adopt and wakes
+// the next live waiter.
+func (s *server) handOnLease(caller string, args lease.Args) (lease.Reply, error) {
+	gone, err := s.goneWaiters(args.Checkout)
+	if err != nil {
+		return lease.Reply{}, err
+	}
+	r, err := s.leases.HandOn(caller, args, func(handle string) bool { return gone[handle] })
+	if err != nil {
+		return lease.Reply{}, err //nolint:wrapcheck // the table's errors are the reply
 	}
 	s.dropCache(args.Checkout)
 	s.wake(caller, args, r)

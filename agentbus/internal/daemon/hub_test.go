@@ -114,7 +114,7 @@ func TestHubRefusesARemoteCallersLeaseOnAnotherMachine(t *testing.T) {
 	}
 	for _, op := range []string{
 		"lease-claim", "lease-extend", "lease-leave",
-		"lease-release-begin", "lease-release-abort", "lease-release",
+		"lease-release-begin", "lease-release-abort", "lease-release", "lease-hand-on",
 		"lease-adopt-begin", "lease-adopt",
 		"lease-pause", "lease-unshare", "lease-resume-begin", "lease-resume-abort", "lease-resume",
 	} {
