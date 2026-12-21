@@ -14,13 +14,15 @@ import (
 
 // fakeLease is a scripted agentbus lease. It never runs agentbus.
 type fakeLease struct {
-	mu         sync.Mutex
-	guarded    bool
-	guardedErr error
-	status     LeaseStatus
-	statusErr  error
-	guardedN   int
-	statusN    int
+	mu               sync.Mutex
+	guarded          bool
+	guardedErr       error
+	status           LeaseStatus
+	statusErr        error
+	guardedN         int
+	statusN          int
+	guardedCheckouts []string
+	statusCheckouts  []string
 	// all is the hub's `lease status --all` table.
 	all    []LeaseStatus
 	allErr error
@@ -34,17 +36,19 @@ func (f *fakeLease) All(context.Context) ([]LeaseStatus, error) {
 	return f.all, f.allErr
 }
 
-func (f *fakeLease) Guarded(context.Context, string) (bool, error) {
+func (f *fakeLease) Guarded(_ context.Context, checkout string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.guardedN++
+	f.guardedCheckouts = append(f.guardedCheckouts, checkout)
 	return f.guarded, f.guardedErr
 }
 
-func (f *fakeLease) Status(context.Context, string) (LeaseStatus, error) {
+func (f *fakeLease) Status(_ context.Context, checkout string) (LeaseStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statusN++
+	f.statusCheckouts = append(f.statusCheckouts, checkout)
 	return f.status, f.statusErr
 }
 

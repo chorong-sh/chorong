@@ -655,3 +655,148 @@ func TestParallelDispatchGateTimeoutExternalHolderAndRemoteLease(t *testing.T) {
 		_ = store
 	})
 }
+
+func TestRunDryRunParallelResolvesCheckoutFromOpenTabsCwd(t *testing.T) {
+	outsideDir := t.TempDir()
+	t.Chdir(outsideDir)
+
+	t.Run("free clean checkout passes gate like live send", func(t *testing.T) {
+		checkout := gitRepo(t)
+		cfg, store := parallelCfg(t, 2, "")
+		cfg.DryRun = true
+		cfg.OpenTabsCwd = map[string]string{config.LocalMachine: checkout}
+		lease := &fakeLease{guarded: true, status: LeaseStatus{Checkout: "local:" + checkout, State: "free"}}
+		h := newConcurrentHerdr()
+		h.setStatus("w2:p1", "idle")
+		h.setStatus("w2:p2", "idle")
+		prs := []scan.PR{numberedEligiblePR(1), numberedEligiblePR(2)}
+		ctx := WithProbes(context.Background(), Probes{Lease: lease})
+
+		dryDoc, err := Run(ctx, h, store, cfg, Request{Doc: scan.Document{PRs: prs}}, fixtureNow)
+		if err != nil {
+			t.Fatalf("dry Run() error = %v", err)
+		}
+		if len(dryDoc.Results) != 2 {
+			t.Fatalf("dry results len = %d, want 2: %+v", len(dryDoc.Results), dryDoc.Results)
+		}
+		for i, r := range dryDoc.Results {
+			if r.Action != ActionWouldDispatch || r.Detail != "" || r.GateSignal != "" {
+				t.Fatalf("dry result[%d] = %+v, want clean would_dispatch without gate busy detail", i, r)
+			}
+		}
+		if lease.guardedN != 1 || lease.statusN != 1 {
+			t.Fatalf("lease calls = guarded:%d status:%d, want 1/1 (cached per checkout)", lease.guardedN, lease.statusN)
+		}
+		if !slices.Equal(lease.guardedCheckouts, []string{checkout}) || !slices.Equal(lease.statusCheckouts, []string{checkout}) {
+			t.Fatalf("lease checkouts = guarded:%v status:%v, want [%s]", lease.guardedCheckouts, lease.statusCheckouts, checkout)
+		}
+
+		// Confirm live send with the same config also passes the gate.
+		liveCfg := cfg
+		liveCfg.DryRun = false
+		liveDoc, err := Run(ctx, h, store, liveCfg, Request{Doc: scan.Document{PRs: prs}}, fixtureNow)
+		if err != nil {
+			t.Fatalf("live Run() error = %v", err)
+		}
+		for i, r := range liveDoc.Results {
+			if r.Action != ActionDispatched {
+				t.Fatalf("live result[%d] = %+v, want dispatched", i, r)
+			}
+		}
+	})
+
+	t.Run("held lease on dirty checkout reports lease hold", func(t *testing.T) {
+		checkout := gitRepo(t)
+		writeTestFile(t, filepath.Join(checkout, "a.txt"), "dirty by holder\n")
+		cfg, store := parallelCfg(t, 2, "")
+		cfg.DryRun = true
+		cfg.OpenTabsCwd = map[string]string{config.LocalMachine: checkout}
+		lease := &fakeLease{
+			guarded: true,
+			status: LeaseStatus{
+				Checkout: "local:" + checkout,
+				State:    "held",
+				Holder:   &LeaseHolder{Handle: "herdr:local/default/w9:p9", Name: "pm/other"},
+			},
+		}
+		ctx := WithProbes(context.Background(), Probes{Lease: lease})
+
+		doc, err := Run(ctx, newConcurrentHerdr(), store, cfg, Request{
+			Doc: scan.Document{PRs: []scan.PR{numberedEligiblePR(1)}},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("dry Run() error = %v", err)
+		}
+		if len(doc.Results) != 1 {
+			t.Fatalf("results = %+v, want 1", doc.Results)
+		}
+		r := doc.Results[0]
+		if r.Action != ActionWouldDispatch || r.GateSignal != SignalLease || !strings.Contains(r.Detail, "checkout "+checkout) || !strings.Contains(r.Detail, "lease held by pm/other") {
+			t.Fatalf("result = %+v, want would_dispatch with lease hold on %s", r, checkout)
+		}
+	})
+
+	t.Run("free lease on dirty checkout reports dirty tree", func(t *testing.T) {
+		checkout := gitRepo(t)
+		writeTestFile(t, filepath.Join(checkout, "a.txt"), "dirty\n")
+		cfg, store := parallelCfg(t, 2, "")
+		cfg.DryRun = true
+		cfg.OpenTabsCwd = map[string]string{config.LocalMachine: checkout}
+		lease := &fakeLease{guarded: true, status: LeaseStatus{Checkout: "local:" + checkout, State: "free"}}
+		ctx := WithProbes(context.Background(), Probes{Lease: lease})
+
+		doc, err := Run(ctx, newConcurrentHerdr(), store, cfg, Request{
+			Doc: scan.Document{PRs: []scan.PR{numberedEligiblePR(1)}},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("dry Run() error = %v", err)
+		}
+		if len(doc.Results) != 1 || doc.Results[0].Action != ActionWouldDispatch || doc.Results[0].Detail != "dirty tree: 1 files" {
+			t.Fatalf("results = %+v, want would_dispatch with dirty tree detail", doc.Results)
+		}
+	})
+}
+
+func TestRunDryRunResolvesRepoCheckoutFromCWD(t *testing.T) {
+	checkout := gitRepo(t)
+	runGit(t, checkout, "remote", "add", "origin", "git@github.com:acme/widgets.git")
+	t.Chdir(checkout)
+
+	wantCheckout, err := filepath.EvalSymlinks(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Defaults()
+	cfg.DryRun = true
+	cfg.Checkout = ""
+	cfg.GateLease = "auto"
+	store := FileStore{Path: filepath.Join(t.TempDir(), "state.json")}
+	lease := &fakeLease{
+		guarded: true,
+		status: LeaseStatus{
+			Checkout: "local:" + wantCheckout,
+			State:    "held",
+			Holder:   &LeaseHolder{Handle: "herdr:local/default/w9:p9", Name: "pm/other"},
+		},
+	}
+	h := &scriptHerdr{lists: [][]herdr.Agent{{idleAgent("w2:pC", "w2:tC")}}}
+	ctx := WithProbes(context.Background(), Probes{Lease: lease})
+
+	doc, err := Run(ctx, h, store, cfg, Request{
+		Doc: scan.Document{PRs: []scan.PR{fixtureEligiblePR()}},
+	}, fixtureNow)
+	if err != nil {
+		t.Fatalf("dry Run() error = %v", err)
+	}
+	if len(doc.Results) != 1 {
+		t.Fatalf("results = %+v, want 1", doc.Results)
+	}
+	r := doc.Results[0]
+	if r.Action != ActionWouldDispatch || r.GateSignal != SignalLease || !strings.Contains(r.Detail, "lease held by pm/other") {
+		t.Fatalf("result = %+v, want would_dispatch annotated with resolved repo lease hold", r)
+	}
+	if !slices.Equal(lease.guardedCheckouts, []string{wantCheckout}) {
+		t.Fatalf("guarded checkouts = %v, want [%s]", lease.guardedCheckouts, wantCheckout)
+	}
+}

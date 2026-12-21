@@ -1302,43 +1302,79 @@ func renderPromptBody(cfg config.Config, req Request, pr scan.PR) string {
 }
 
 func annotateGate(ctx context.Context, h Herdr, cfg config.Config, req Request, doc *Document) error {
-	res, err := GateCheck(ctx, h, cfg, req.RunnerPane, MatchedTabs(req.Doc))
-	if err != nil {
-		return fmt.Errorf("gate: %w", err)
+	matched := MatchedTabs(req.Doc)
+	type gateEntry struct {
+		res        Result
+		busy       string
+		busySignal string
 	}
-	if res.BlockedLeaseHolder != nil {
-		doc.BlockedLeaseHolder = res.BlockedLeaseHolder
-	}
-	busy := ""
-	busySignal := ""
-	if len(res.Busy) > 0 {
-		b := res.Busy[0]
-		busySignal = b.Signal
-		busy = "gate currently busy: pane " + scan.TabKey(b.Machine, b.PaneID)
-		if b.PaneID == "" {
-			busy = "gate currently busy: " + holdName(b)
+	cache := make(map[string]gateEntry)
+	check := func(repo string) (gateEntry, error) {
+		gCfg := cfg
+		key := cfg.GateMachine()
+		if key == "" {
+			gCfg = gateConfig(cfg, repo)
+			key = gCfg.Checkout
 		}
-		if extraSignal(b) {
-			busy += fmt.Sprintf(" (%s %s)", b.Signal, b.Detail)
+		if entry, ok := cache[key]; ok {
+			return entry, nil
 		}
+		res, err := GateCheck(ctx, h, gCfg, req.RunnerPane, matched)
+		if err != nil {
+			return gateEntry{}, fmt.Errorf("gate: %w", err)
+		}
+		if res.BlockedLeaseHolder != nil && doc.BlockedLeaseHolder == nil {
+			doc.BlockedLeaseHolder = res.BlockedLeaseHolder
+		}
+		busy, busySignal := gateBusyDetail(res.Busy)
+		entry := gateEntry{res: res, busy: busy, busySignal: busySignal}
+		cache[key] = entry
+		return entry, nil
 	}
+
+	checked := false
 	for i := range doc.Results {
 		item := &doc.Results[i]
 		if item.Action != ActionWouldDispatch {
 			continue
 		}
-		reason := res.Reason
-		if cfg.GateMachine() == "" {
-			reason = dirtyTreeReason(ctx, gateConfig(cfg, item.Repo).Checkout)
+		checked = true
+		entry, err := check(item.Repo)
+		if err != nil {
+			return err
 		}
-		if reason != "" {
-			item.Detail = reason
-		} else if busy != "" {
-			item.Detail = busy
-			item.GateSignal = busySignal
+		if entry.res.Reason != "" {
+			item.Detail = entry.res.Reason
+		} else if entry.busy != "" {
+			item.Detail = entry.busy
+			item.GateSignal = entry.busySignal
+		}
+	}
+	if !checked {
+		repo := ""
+		if len(doc.Results) > 0 {
+			repo = doc.Results[0].Repo
+		}
+		if _, err := check(repo); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func gateBusyDetail(busy []Busy) (string, string) {
+	if len(busy) == 0 {
+		return "", ""
+	}
+	b := busy[0]
+	detail := "gate currently busy: pane " + scan.TabKey(b.Machine, b.PaneID)
+	if b.PaneID == "" {
+		detail = "gate currently busy: " + holdName(b)
+	}
+	if extraSignal(b) {
+		detail += fmt.Sprintf(" (%s %s)", b.Signal, b.Detail)
+	}
+	return detail, b.Signal
 }
 
 func loadState(store StateStore) (State, error) {
