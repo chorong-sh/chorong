@@ -88,6 +88,7 @@ quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at
                      [--offset N] [--target N] [--amber N] [--every D] [--checkpoints HH:MM,...] [--tz Area/City]
 quotapace plan set   --profile P --window W [--reset "Thu 15:00"] [--tz Area/City] [--rate R] [--offset O] [--amber N]
                      [--split DAY,NIGHT,WEEKEND [--day HH:MM-HH:MM]]
+quotapace plan roll  --profile P --window W [--dry-run] [--quiet] [--notify-cmd CMD]
 quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
 quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
 quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]
@@ -152,6 +153,20 @@ Windows and durations take whole days (`7d`), a Go duration (`5h`,
   weekends. The line still ends at the same percent at the reset; it is
   flat on hours whose share is 0. `status`, `report`, `dashboard`,
   `check`, and `gate` all compare against the bent line.
+- **`plan roll`**: restarts a plan after its window resets using the
+  previous plan's `target`, `amber`, `checkpoints`/`every`, and `tz`
+  and the first post-reset reading's own `resetsAt`. It never guesses
+  a reset time and never changes a number; changing any number stays a
+  separate `plan start` or `plan set` run. Before a reset, it does
+  nothing and exits `0` (silently with `--quiet`, suitable for a
+  timer). It fails closed (exit `70`) and runs `--notify-cmd` (or
+  `$QUOTAPACE_NOTIFY_CMD`) with the reason on standard input when the
+  previous plan is missing, the first post-reset reading is missing,
+  or the previous plan's numbers are invalid. Before each roll, it
+  saves a backup of `plans.json` under `profiles/<profile>/backups/`
+  and appends an entry with the old and new `resetsAt` to
+  `profiles/<profile>/rolls.jsonl`. `--dry-run` prints the plan it
+  would start and changes nothing.
 - **`doctor`**: besides the standard checks, `quotapace doctor` verifies
   that the data directory is writable (or can be created) and reports
   schedule/reset disagreements.
@@ -356,6 +371,8 @@ Data lives under `$XDG_DATA_HOME/quotapace`, or
 | :--- | :--- |
 | `profiles/<profile>/readings.jsonl` | append-only readings, one JSON per line |
 | `profiles/<profile>/plans.json` | offset, active plans, closed plans |
+| `profiles/<profile>/rolls.jsonl` | append-only plan roll log with old and new `resetsAt` |
+| `profiles/<profile>/backups/plans-*.json` | pre-roll backups of `plans.json` |
 | `check.json` | the state `check` last notified |
 
 ## Standard CLI protocol

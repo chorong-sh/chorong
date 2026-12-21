@@ -9,6 +9,7 @@
 //	quotapace record --profile P --window 7d --percent 27 --resets-in 6d5h
 //	quotapace plan start --profile P --window 7d [--baseline 27 --at T]
 //	quotapace plan set --profile P --window 7d [--reset "Thu 15:00"] [--tz Area/City] --rate R [--offset O]
+//	quotapace plan roll --profile P --window 7d [--dry-run] [--quiet] [--notify-cmd CMD]
 //	quotapace status [--profile P] [--json]
 //	quotapace report [--profile P] [--window W] [--json]
 //	quotapace check [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD]
@@ -52,6 +53,7 @@ const usage = `usage: quotapace [dashboard] [--profile P] [--window W] [--recent
        quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at T | --resets-in D]
                             [--offset N] [--target N] [--amber N] [--every D] [--checkpoints HH:MM,...] [--tz Area/City]
        quotapace plan set --profile P --window W [--reset "Thu 15:00"] [--tz Area/City] [--rate R] [--offset O] [--amber N] [--split D,N,W [--day HH:MM-HH:MM]]
+       quotapace plan roll --profile P --window W [--dry-run] [--quiet] [--notify-cmd CMD]
        quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
        quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
        quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]
@@ -155,15 +157,17 @@ func dispatchCollect(args []string, store quotapace.Store, e env) (int, error) {
 
 func dispatchPlan(args []string, store quotapace.Store, e env) error {
 	if len(args) < 1 {
-		return fmt.Errorf("%w: plan needs start or set subcommand", errUsage)
+		return fmt.Errorf("%w: plan needs start, set, or roll subcommand", errUsage)
 	}
 	switch args[0] {
 	case "start":
 		return runPlanStart(args[1:], store, e)
 	case "set":
 		return runPlanSet(args[1:], store, e)
+	case "roll":
+		return runPlanRoll(args[1:], store, e)
 	default:
-		return fmt.Errorf("%w: unknown plan subcommand %q (want start or set)", errUsage, args[0])
+		return fmt.Errorf("%w: unknown plan subcommand %q (want start, set, or roll)", errUsage, args[0])
 	}
 }
 

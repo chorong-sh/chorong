@@ -16,6 +16,7 @@ Common commands:
 - `quotapace record --profile remote --stdin`
 - `quotapace plan start --profile P --window 7d`
 - `quotapace plan set --profile P --window 7d --reset "Thu 15:00" --tz America/Los_Angeles --rate 0.55 --offset 8`
+- `quotapace plan roll --profile P --window 7d [--dry-run] [--quiet] [--notify-cmd CMD]`
 - `quotapace status [--profile P] [--json]`
 - `quotapace report [--profile P] [--window W] [--json]`
 - `quotapace check [--profile P]`
