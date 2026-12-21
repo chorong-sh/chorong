@@ -671,6 +671,153 @@ func TestAgyComposerParsingAndPlaceholders(t *testing.T) {
 	}
 }
 
+func TestAgyModePlaceholdersAndMutedGrayStyle(t *testing.T) {
+	const (
+		agyPrompt     = "\x1b[0m\x1b[38;5;12m>\x1b[0m"
+		autoModeHint  = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
+		planModeHint  = "Plan mode: read-only planning (shift+tab to cycle)"
+		defaultHint   = "Type your message or @path/to/file"
+		liveAutoLine  = agyPrompt + " \x1b[0m\x1b[38;5;8m" + autoModeHint + "\x1b[0m"
+		typedAutoLine = agyPrompt + " " + autoModeHint
+	)
+	tests := []struct {
+		name         string
+		screen       string
+		placeholders []string
+		wantEmpty    bool
+		wantDraft    string
+	}{
+		{
+			name:         "live agy Auto mode 38;5;8 placeholder",
+			screen:       agyIdleScreen(liveAutoLine),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "default-foreground typed copy of Auto mode string is draft",
+			screen:       agyIdleScreen(typedAutoLine),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " " + autoModeHint,
+		},
+		{
+			name:         "normal colored Auto mode string is draft",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[38;5;15m" + autoModeHint + "\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " " + autoModeHint,
+		},
+		{
+			name:         "standard bright-black 90 Auto mode placeholder",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[90m" + autoModeHint + "\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "colon-separated 38:5:8 Auto mode placeholder",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[38:5:8m" + autoModeHint + "\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "reverse cursor on first char with 38;5;8 rest",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[7mA\x1b[0m\x1b[38;5;8muto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "mixed 38;5;8 and default foreground 39 is draft",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[38;5;8mAuto mode:\x1b[39m edits & safe commands auto-approved (shift+tab to cycle)\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " " + autoModeHint,
+		},
+		{
+			name:         "mixed 90 and standard foreground color 31 is draft",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[90mAuto mode:\x1b[31m edits & safe commands auto-approved (shift+tab to cycle)\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " " + autoModeHint,
+		},
+		{
+			name:         "sibling agy mode banner in 38;5;8",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[0m\x1b[38;5;8m" + planModeHint + "\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "sibling agy mode banner typed in default foreground is draft",
+			screen:       agyIdleScreen(agyPrompt + " " + planModeHint),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " " + planModeHint,
+		},
+		{
+			name:         "built-in Type your message placeholder in 38;5;8 without extra config",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[0m\x1b[38;5;8m" + defaultHint + "\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "plain text Auto mode placeholder without ANSI",
+			screen:       agyIdleScreen("> " + autoModeHint),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name:         "muted gray 38;5;8 non-placeholder text is still draft",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[38;5;8mplease review this\x1b[0m"),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    false,
+			wantDraft:    " please review this",
+		},
+		{
+			name:         "configured extra placeholder in 38;5;8 is treated as empty",
+			screen:       agyIdleScreen(agyPrompt + " \x1b[38;5;8mCustom agy hint\x1b[0m"),
+			placeholders: EffectivePlaceholders([]string{"Custom agy hint"}),
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+		{
+			name: "live Auto mode placeholder with background tasks footer",
+			screen: agyBackgroundTasksScreen([]string{
+				"  ● [03:32:44] cron (every 30 minutes) running",
+			}, liveAutoLine),
+			placeholders: DefaultComposerPlaceholders,
+			wantEmpty:    true,
+			wantDraft:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			empty, ok := AgyComposerEmpty(tt.screen, tt.placeholders)
+			if empty != tt.wantEmpty || !ok {
+				t.Fatalf("AgyComposerEmpty = %v, %v; want %v, true", empty, ok, tt.wantEmpty)
+			}
+			draft, draftOK := AgyComposerDraftText(tt.screen, tt.placeholders)
+			if draft != tt.wantDraft || !draftOK {
+				t.Fatalf("AgyComposerDraftText = %q, %v; want %q, true", draft, draftOK, tt.wantDraft)
+			}
+		})
+	}
+
+	t.Run("agy mode placeholder is not a claude placeholder", func(t *testing.T) {
+		screen := claudeIdleScreen("❯ \x1b[38;5;8m" + autoModeHint + "\x1b[0m")
+		empty, ok := ClaudeComposerEmpty(screen, DefaultComposerPlaceholders)
+		if empty || !ok {
+			t.Fatalf("ClaudeComposerEmpty = %v, %v; want false, true", empty, ok)
+		}
+	})
+}
+
 func TestAgyComposerBackgroundTasks(t *testing.T) {
 	placeholders := EffectivePlaceholders([]string{"Type your message or @path/to/file"})
 	twoTasks := []string{

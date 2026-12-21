@@ -301,6 +301,8 @@ func TestComposerEmpty(t *testing.T) {
 		{name: "dim placeholder plus normal typed text", kind: "claude", focused: "false", screen: claudeScreen("❯ \x1b[2mOnce fixed, resend your message\x1b[0mhello"), reason: adapter.HoldDraft},
 		{name: "normal typed text", kind: "claude", focused: "false", screen: claudeScreen("❯ \x1b[0mhello"), reason: adapter.HoldDraft},
 		{name: "agy empty and focused", kind: "agy", focused: "true", screen: agyScreen("\x1b[0m\x1b[38;5;12m>\x1b[0m"), empty: true},
+		{name: "agy auto mode 38;5;8 placeholder", kind: "agy", focused: "false", screen: agyScreen("\x1b[0m\x1b[38;5;12m>\x1b[0m \x1b[0m\x1b[38;5;8mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[0m"), empty: true},
+		{name: "agy auto mode typed in default foreground", kind: "agy", focused: "false", screen: agyScreen("\x1b[0m\x1b[38;5;12m>\x1b[0m Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"), reason: adapter.HoldDraft},
 		{name: "agy draft", kind: "agy", focused: "false", screen: agyScreen("\x1b[0m\x1b[38;5;12m> \x1b[0mplease hold on"), reason: adapter.HoldDraft},
 		{name: "agy multiline draft", kind: "agy", focused: "false", screen: agyScreen("> first line", "  second line"), reason: adapter.HoldDraft},
 		{name: "agy shell mode draft", kind: "agy", focused: "false", screen: agyScreen("!git status"), reason: adapter.HoldDraft},

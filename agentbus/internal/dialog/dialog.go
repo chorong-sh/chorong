@@ -33,6 +33,15 @@ const PostErrorResendPlaceholder = "Resend your message to try again"
 
 const claudeQueuedPlaceholder = "Press up to edit queued messages"
 
+// agyDefaultPlaceholders are Antigravity CLI's built-in empty-composer
+// placeholder hints.
+var agyDefaultPlaceholders = []string{
+	"Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+	"Type your message or @path/to/file",
+}
+
+const agyModeCycleSuffix = "(shift+tab to cycle)"
+
 // DefaultComposerPlaceholders are the known post-error and idle
 // placeholder suggestions treated as empty.
 var DefaultComposerPlaceholders = []string{
@@ -402,6 +411,9 @@ func matchPlaceholderOnly(rawLines, plainLines []string, marker string, placehol
 	if !ok && marker == PromptMarker && normalizePlaceholder(line) == normalizePlaceholder(claudeQueuedPlaceholder) {
 		matched, ok = claudeQueuedPlaceholder, true
 	}
+	if !ok && marker == AgyPromptMarker {
+		matched, ok = matchAgyPlaceholderText(line)
+	}
 	if !ok {
 		return "", false
 	}
@@ -409,6 +421,21 @@ func matchPlaceholderOnly(rawLines, plainLines []string, marker string, placehol
 		return "", false
 	}
 	return matched, true
+}
+
+func matchAgyPlaceholderText(line string) (string, bool) {
+	if matched, ok := matchPlaceholderText(line, agyDefaultPlaceholders); ok {
+		return matched, true
+	}
+	trimmed := strings.TrimFunc(line, unicode.IsSpace)
+	lower := strings.ToLower(trimmed)
+	if prefix, ok := strings.CutSuffix(lower, agyModeCycleSuffix); ok {
+		last, _ := utf8.DecodeLastRuneInString(prefix)
+		if unicode.IsSpace(last) && strings.TrimSpace(prefix) != "" {
+			return trimmed, true
+		}
+	}
+	return "", false
 }
 
 func matchPlaceholderText(line string, placeholders []string) (string, bool) {
@@ -432,25 +459,35 @@ func normalizePlaceholder(s string) string {
 	return strings.ToLower(s)
 }
 
+type sgrState struct {
+	dim        bool
+	mutedFG    bool
+	inverse    bool
+	nonDefault bool
+}
+
+func (s sgrState) muted() bool {
+	return s.dim || s.mutedFG
+}
+
 // rawLinePlaceholderStyleOK reports whether a single non-blank composer line
 // is eligible to match a placeholder: either no ANSI style info is present on
-// the text, or every visible rune is rendered in dim/faint style (allowing a
-// single leading reverse-video cursor cell when the rest of the line is dim).
+// the text, or every visible rune is rendered in dim/faint (SGR 2) or muted
+// gray foreground (SGR 38;5;8 / 90) style (allowing a single leading
+// reverse-video cursor cell when the rest of the line is muted).
 func rawLinePlaceholderStyleOK(raw, marker string, stripPrompt bool) bool {
-	dim := false
-	inverse := false
-	nonDefault := false
+	var state sgrState
 	afterPrompt := !stripPrompt
 	hasTextStyle := false
 	visibleCount := 0
-	dimCount := 0
-	allDim := true
+	mutedCount := 0
+	allMuted := true
 
 	for i := 0; i < len(raw); {
 		if raw[i] == '\x1b' {
 			next := skipEscape(raw, i)
 			if params, ok := sgrParams(raw[i:next]); ok {
-				applySGR(params, &dim, &inverse, &nonDefault)
+				applySGR(params, &state)
 				if afterPrompt {
 					hasTextStyle = true
 				}
@@ -460,7 +497,7 @@ func rawLinePlaceholderStyleOK(raw, marker string, stripPrompt bool) bool {
 		}
 		if !afterPrompt && strings.HasPrefix(raw[i:], marker) {
 			afterPrompt = true
-			if nonDefault {
+			if state.nonDefault {
 				hasTextStyle = true
 			}
 			i += len(marker)
@@ -472,10 +509,10 @@ func rawLinePlaceholderStyleOK(raw, marker string, stripPrompt bool) bool {
 			continue
 		}
 		visibleCount++
-		if dim {
-			dimCount++
-		} else if visibleCount != 1 || !inverse {
-			allDim = false
+		if state.muted() {
+			mutedCount++
+		} else if visibleCount != 1 || !state.inverse {
+			allMuted = false
 		}
 	}
 	if visibleCount == 0 {
@@ -484,7 +521,7 @@ func rawLinePlaceholderStyleOK(raw, marker string, stripPrompt bool) bool {
 	if !hasTextStyle {
 		return true
 	}
-	return allDim && dimCount > 0
+	return allMuted && mutedCount > 0
 }
 
 func sgrParams(seq string) (string, bool) {
@@ -501,18 +538,25 @@ func sgrParams(seq string) (string, bool) {
 	return params, true
 }
 
-func applySGR(params string, dim, inverse, nonDefault *bool) {
+func applySGR(params string, state *sgrState) {
 	if params == "" {
-		*dim = false
-		*inverse = false
-		*nonDefault = false
+		*state = sgrState{}
 		return
 	}
 	parts := strings.Split(params, ";")
 	for i := 0; i < len(parts); i++ {
 		tok := parts[i]
 		if strings.ContainsRune(tok, ':') {
-			*nonDefault = true
+			state.nonDefault = true
+			sub := strings.Split(tok, ":")
+			if sub[0] == "38" {
+				if len(sub) == 3 && sub[1] == "5" {
+					v, err := strconv.Atoi(sub[2])
+					state.mutedFG = err == nil && v == 8
+				} else {
+					state.mutedFG = false
+				}
+			}
 			continue
 		}
 		code := 0
@@ -525,21 +569,46 @@ func applySGR(params string, dim, inverse, nonDefault *bool) {
 		}
 		switch code {
 		case 0:
-			*dim = false
-			*inverse = false
-			*nonDefault = false
+			*state = sgrState{}
 		case 2:
-			*dim = true
-			*nonDefault = true
+			state.dim = true
+			state.nonDefault = true
 		case 7:
-			*inverse = true
-			*nonDefault = true
+			state.inverse = true
+			state.nonDefault = true
 		case 22:
-			*dim = false
+			state.dim = false
 		case 27:
-			*inverse = false
-		case 38, 48, 58:
-			*nonDefault = true
+			state.inverse = false
+		case 30, 31, 32, 33, 34, 35, 36, 37, 39, 91, 92, 93, 94, 95, 96, 97:
+			state.mutedFG = false
+			state.nonDefault = true
+		case 90:
+			state.mutedFG = true
+			state.nonDefault = true
+		case 38:
+			state.nonDefault = true
+			if i+1 < len(parts) {
+				switch parts[i+1] {
+				case "5":
+					muted := false
+					if i+2 < len(parts) {
+						v, err := strconv.Atoi(parts[i+2])
+						muted = err == nil && v == 8
+					}
+					state.mutedFG = muted
+					i += 2
+				case "2":
+					state.mutedFG = false
+					i += 4
+				default:
+					state.mutedFG = false
+				}
+			} else {
+				state.mutedFG = false
+			}
+		case 48, 58:
+			state.nonDefault = true
 			if i+1 < len(parts) {
 				switch parts[i+1] {
 				case "5":
@@ -549,7 +618,7 @@ func applySGR(params string, dim, inverse, nonDefault *bool) {
 				}
 			}
 		default:
-			*nonDefault = true
+			state.nonDefault = true
 		}
 	}
 }
