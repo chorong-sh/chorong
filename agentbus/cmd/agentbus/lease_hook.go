@@ -86,9 +86,12 @@ func leaseHook(ctx context.Context, args, env []string, stdin io.Reader, stdout,
 		warn("%s", err)
 		return 0
 	}
-	checks := make([]lease.Args, len(roots))
+	checks := make([]hookCheckItem, len(roots))
 	for i, root := range roots {
-		checks[i] = lease.Args{Checkout: machine + ":" + root.root, Hook: true, Tool: tool, Target: root.target}
+		checks[i] = hookCheckItem{
+			args: lease.Args{Checkout: machine + ":" + root.root, Hook: true, Tool: tool, Target: root.target},
+			note: root.note,
+		}
 	}
 	// In hub mode the whole decision, reaching the hub included, is
 	// bounded by leaseHookTimeout.
@@ -113,13 +116,21 @@ type hookTarget struct {
 	path string
 	// git is the git command, such as "git switch"; empty for a file.
 	git string
+	// note explains why this path was charged (for example, an
+	// unresolved cd target) and is appended to a deny reason when set.
+	note string
 }
 
-// guardedRoot is a guarded checkout's top-level and the short target of
-// the tool call in it: the file path relative to root, or the git
-// command.
+// guardedRoot is a guarded checkout's top-level, the short target of
+// the tool call in it (the file path relative to root, or the git
+// command), and any extra deny-reason note.
 type guardedRoot struct {
-	root, target string
+	root, target, note string
+}
+
+type hookCheckItem struct {
+	args lease.Args
+	note string
 }
 
 // guardedRoots returns the guarded checkouts that targets are in, from
@@ -140,7 +151,7 @@ func guardedRoots(targets []hookTarget, guarded, env []string, warn func(string,
 		if short == "" {
 			short = relTarget(root, target.path)
 		}
-		roots = append(roots, guardedRoot{root: root, target: short})
+		roots = append(roots, guardedRoot{root: root, target: short, note: target.note})
 	}
 	return roots
 }
@@ -160,7 +171,7 @@ func relTarget(root, path string) string {
 // may not change. route runs once, at the first checkout the cache does
 // not answer. A checkout the daemon cannot decide is warned about and
 // allowed.
-func hookDecide(ctx context.Context, env []string, checks []lease.Args, route func(context.Context) (context.Context, error), warn func(string, ...any)) (string, bool) {
+func hookDecide(ctx context.Context, env []string, checks []hookCheckItem, route func(context.Context) (context.Context, error), warn func(string, ...any)) (string, bool) {
 	dirs, err := paths.FromEnv(env)
 	if err != nil {
 		warn("%s", err)
@@ -169,7 +180,8 @@ func hookDecide(ctx context.Context, env []string, checks []lease.Args, route fu
 	cache := leasecache.Cache{Dir: dirs.LeaseCacheDir()}
 	pane := cachePane(env)
 	var routed context.Context
-	for _, args := range checks {
+	for _, item := range checks {
+		args := item.args
 		key := args.Checkout
 		if cache.Allowed(key, pane) {
 			continue
@@ -191,7 +203,11 @@ func hookDecide(ctx context.Context, env []string, checks []lease.Args, route fu
 			_ = cache.Put(key, pane, started)
 			continue
 		}
-		return denyReason(*r.Lease, r.Caller, replyNow(r)), true
+		reason := denyReason(*r.Lease, r.Caller, replyNow(r))
+		if item.note != "" {
+			reason += " (" + item.note + ")"
+		}
+		return reason, true
 	}
 	return "", false
 }
@@ -296,7 +312,11 @@ func hookTargets(raw []byte, env []string) (hookFormat, string, []hookTarget) {
 func gitTargets(command, cwd string, env []string) []hookTarget {
 	var targets []hookTarget
 	for _, c := range gitChangeList(command, cwd, envGet(env, "HOME")) {
-		targets = append(targets, hookTarget{path: c.dir, git: "git " + c.sub})
+		var note string
+		if c.unresolved.target != "" {
+			note = fmt.Sprintf("%s target %s is not resolvable; counted in %s; use a literal path", c.unresolved.cmd, c.unresolved.target, c.dir)
+		}
+		targets = append(targets, hookTarget{path: c.dir, git: "git " + c.sub, note: note})
 	}
 	return targets
 }

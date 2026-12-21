@@ -37,10 +37,19 @@ func gitChangeDirs(command, cwd, home string) []string {
 	return out
 }
 
-// gitChange is a state-changing git command: the directory it runs in
-// and its subcommand, such as switch.
+// gitChange is a state-changing git command: the directory it runs in,
+// its subcommand (such as switch), and any unresolved cd/pushd target
+// that caused it to fall back to dir.
 type gitChange struct {
-	dir, sub string
+	dir, sub   string
+	unresolved unresolvedCD
+}
+
+// unresolvedCD records a cd or pushd whose target could not be resolved
+// statically.
+type unresolvedCD struct {
+	cmd    string
+	target string
 }
 
 // gitChangeList is gitChangeDirs with each command's subcommand, in the
@@ -60,37 +69,63 @@ func gitChangeList(command, cwd, home string) []gitChange {
 // cwd, and reports the state-changing git commands.
 func scanCommands(script, cwd, home string, add func(gitChange)) {
 	dir, moved, exact := cwd, false, true
+	var unres unresolvedCD
 	prevSep := sepNone
+	subAdd := func(curDir string, u unresolvedCD) func(gitChange) {
+		if u.target == "" {
+			return add
+		}
+		return func(c gitChange) {
+			if c.unresolved.target == "" && (c.dir == curDir || c.dir == cwd) {
+				c.unresolved = u
+			}
+			add(c)
+		}
+	}
 	for _, cmd := range splitCommands(script) {
 		words := stripPrefixes(cmd.words)
 		if len(words) > 0 {
 			switch name := filepath.Base(words[0]); name {
 			case "cd", "pushd":
-				if target, abs, ok := cdTarget(words[1:], dir, home); ok {
+				if target, abs, bad := cdTarget(words[1:], dir, home); bad == "" {
 					dir = target
 					exact = prevSep != sepPipe && (abs || exact)
+					if exact {
+						unres = unresolvedCD{}
+					}
 				} else {
 					exact = false
+					unres = unresolvedCD{cmd: name, target: bad}
 				}
 				moved = true
 			case "sh", "bash", "zsh":
 				if i := slices.Index(words, "-c"); i > 0 && i+1 < len(words) {
-					scanCommands(words[i+1], dir, home, add)
+					wrapped := subAdd(dir, unres)
+					scanCommands(words[i+1], dir, home, wrapped)
 					if moved && !exact {
-						scanCommands(words[i+1], cwd, home, add)
+						scanCommands(words[i+1], cwd, home, wrapped)
 					}
 				}
 			case "eval":
-				scanCommands(strings.Join(words[1:], " "), dir, home, add)
+				wrapped := subAdd(dir, unres)
+				scanCommands(strings.Join(words[1:], " "), dir, home, wrapped)
 				if moved && !exact {
-					scanCommands(strings.Join(words[1:], " "), cwd, home, add)
+					scanCommands(strings.Join(words[1:], " "), cwd, home, wrapped)
 				}
 			case "git":
-				if target, sub, ok := gitTarget(words[1:], dir, home); ok {
-					add(gitChange{target, sub})
+				if target, sub, usedDir, ok := gitTarget(words[1:], dir, home); ok {
+					var u unresolvedCD
+					if usedDir {
+						u = unres
+					}
+					add(gitChange{dir: target, sub: sub, unresolved: u})
 					if moved && !exact {
-						if again, _, _ := gitTarget(words[1:], cwd, home); again != "" {
-							add(gitChange{again, sub})
+						if again, _, againUsedDir, _ := gitTarget(words[1:], cwd, home); again != "" {
+							var au unresolvedCD
+							if againUsedDir {
+								au = unres
+							}
+							add(gitChange{dir: again, sub: sub, unresolved: au})
 						}
 					}
 				}
@@ -148,49 +183,93 @@ func isAssignment(w string) bool {
 }
 
 // cdTarget is where cd args moves from dir, whether the target is
-// independent of dir (absolute or home), and whether it can be told.
-func cdTarget(args []string, dir, home string) (string, bool, bool) {
+// independent of dir (absolute or home), and the raw unresolved target
+// when it cannot be resolved statically (empty on success).
+func cdTarget(args []string, dir, home string) (string, bool, string) {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return home, true, home != ""
-	}
-	target := args[0]
-	switch {
-	case target == "-" || strings.ContainsAny(target, "$`"):
-		return "", false, false
-	case target == "~" || strings.HasPrefix(target, "~/"):
 		if home == "" {
-			return "", false, false
+			return "", false, "$HOME"
 		}
-		target = home + target[1:]
+		return home, true, ""
 	}
-	return joinDir(dir, target), filepath.IsAbs(target), true
+	raw := args[0]
+	if raw == "-" {
+		return "", false, raw
+	}
+	target, ok := expandHome(raw, home)
+	if !ok {
+		return "", false, raw
+	}
+	return joinDir(dir, target), filepath.IsAbs(target), ""
+}
+
+// expandHome expands a leading ~, $HOME, or ${HOME} using home, and
+// rejects targets that still contain shell variable or command
+// substitution characters.
+func expandHome(target, home string) (string, bool) {
+	for _, prefix := range []string{"~", "$HOME", "${HOME}"} {
+		if target == prefix {
+			if home == "" {
+				return "", false
+			}
+			return home, true
+		}
+		if strings.HasPrefix(target, prefix+"/") {
+			if home == "" {
+				return "", false
+			}
+			rest := target[len(prefix):]
+			if strings.ContainsAny(rest, "$`") {
+				return "", false
+			}
+			return home + rest, true
+		}
+	}
+	if strings.ContainsAny(target, "$`") {
+		return "", false
+	}
+	return target, true
 }
 
 // gitTarget is the directory a git command with args runs in from dir,
-// and its subcommand, when it changes the checkout.
-func gitTarget(args []string, dir, home string) (string, string, bool) {
+// its subcommand, whether the directory depended on dir, and whether it
+// changes the checkout.
+func gitTarget(args []string, dir, home string) (string, string, bool, bool) {
 	workDir := dir
+	usedDir := true
+	workUsedDir := true
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		opt, value, hasValue := strings.Cut(args[0], "=")
 		switch opt {
 		case "-C":
 			if !hasValue {
 				if len(args) < 2 {
-					return "", "", false
+					return "", "", false, false
 				}
 				value, args = args[1], args[1:]
+			}
+			if filepath.IsAbs(value) {
+				usedDir = false
+				workUsedDir = false
 			}
 			dir = joinDir(dir, value)
 			workDir = joinDir(workDir, value)
 		case "--work-tree", "--git-dir":
 			if !hasValue {
 				if len(args) < 2 {
-					return "", "", false
+					return "", "", false, false
 				}
 				value, args = args[1], args[1:]
+			}
+			if filepath.IsAbs(value) {
+				usedDir = false
 			}
 			dir = joinDir(dir, value)
 		case "-c", "--namespace", "--config-env", "--exec-path", "--super-prefix":
@@ -201,26 +280,27 @@ func gitTarget(args []string, dir, home string) (string, string, bool) {
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return "", "", false
+		return "", "", false, false
 	}
 	sub, subArgs := args[0], args[1:]
 	if sub == "worktree" && len(subArgs) > 0 && subArgs[0] == "add" {
-		if dst, ok := worktreeAddTarget(subArgs[1:], workDir, home); ok {
-			return dst, sub, true
+		if dst, dstAbs, ok := worktreeAddTarget(subArgs[1:], workDir, home); ok {
+			return dst, sub, workUsedDir && !dstAbs, true
 		}
-		return dir, sub, true
+		return dir, sub, usedDir, true
 	}
 	if !gitChanges(sub, subArgs) {
-		return "", "", false
+		return "", "", false, false
 	}
-	return dir, sub, true
+	return dir, sub, usedDir, true
 }
 
 // worktreeAddTarget returns the resolved destination path of a safe
 // `git worktree add` (no -f, --force, or -B, and no unresolvable path),
-// or ("", false) when the command must still be charged to the repo's
-// working directory.
-func worktreeAddTarget(args []string, dir, home string) (string, bool) {
+// whether that destination was independent of dir, and true; or
+// ("", false, false) when the command must still be charged to the
+// repo's working directory.
+func worktreeAddTarget(args []string, dir, home string) (string, bool, bool) {
 	var dst string
 	endOpts := false
 	for i := 0; i < len(args); i++ {
@@ -233,12 +313,12 @@ func worktreeAddTarget(args []string, dir, home string) (string, bool) {
 			opt, _, hasEq := strings.Cut(arg, "=")
 			switch opt {
 			case "--force":
-				return "", false
+				return "", false, false
 			case "--reason":
 				if !hasEq {
 					i++
 					if i >= len(args) {
-						return "", false
+						return "", false, false
 					}
 				}
 			case "--detach", "--no-detach", "--checkout", "--no-checkout",
@@ -247,13 +327,13 @@ func worktreeAddTarget(args []string, dir, home string) (string, bool) {
 				"--guess-remote", "--no-guess-remote",
 				"--relative-paths", "--no-relative-paths", "--no-force":
 			default:
-				return "", false
+				return "", false, false
 			}
 			continue
 		}
 		if !endOpts && strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			if !parseWorktreeShortOpts(arg[1:], &i, len(args)) {
-				return "", false
+				return "", false, false
 			}
 			continue
 		}
@@ -261,16 +341,14 @@ func worktreeAddTarget(args []string, dir, home string) (string, bool) {
 			dst = arg
 		}
 	}
-	if dst == "" || strings.ContainsAny(dst, "$`") {
-		return "", false
+	if dst == "" {
+		return "", false, false
 	}
-	if dst == "~" || strings.HasPrefix(dst, "~/") {
-		if home == "" {
-			return "", false
-		}
-		dst = home + dst[1:]
+	dst, ok := expandHome(dst, home)
+	if !ok {
+		return "", false, false
 	}
-	return joinDir(dir, dst), true
+	return joinDir(dir, dst), filepath.IsAbs(dst), true
 }
 
 func parseWorktreeShortOpts(flags string, i *int, n int) bool {

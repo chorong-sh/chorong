@@ -495,7 +495,12 @@ What it checks:
   `&&` (no `|`, `||`, `;`, newline, `&`, or `(...)` in between, including
   inside `(cd ... && git ...)`) counts only in the `cd` target; after
   `;`, newlines, `||`, pipes, or a subshell boundary it counts in both
-  the `cd` target and the starting directory. Read-only git (`status`,
+  the `cd` target and the starting directory. Literal `~`, `$HOME`, and
+  `${HOME}` prefixes on `cd`/`pushd` targets resolve against `HOME`;
+  when a `cd`/`pushd` target cannot be resolved statically (such as a
+  shell variable or `cd -`), the command falls back to the prior
+  directory and the deny reason names the unresolved target and suggests
+  a literal path. Read-only git (`status`,
   `log`, `diff`, `show`, `fetch`, `clone`, ...) and any other program
   pass.
 

@@ -238,6 +238,88 @@ func TestLeaseHookBash(t *testing.T) {
 	assertAllowed(t, "commit outside the checkout", decision, reason)
 }
 
+func TestLeaseHookUnresolvedCDAndHomeTarget(t *testing.T) {
+	t.Parallel()
+	w := newLeaseWorld(t)
+	stop := startDaemon(t, w.dirs, w.cfg)
+	defer stop()
+	elsewhere := t.TempDir()
+
+	// Unresolvable variable target falls back to cwd and explains why.
+	decision, reason, _ := w.bash(t, "p2", "S=/tmp/x; cd $S && git commit -m msg", w.repo)
+	assertDenied(t, "cd $S", decision, reason)
+	wantNote := "cd target $S is not resolvable; counted in " + w.repo + "; use a literal path"
+	if !strings.Contains(reason, wantNote) {
+		t.Fatalf("cd $S reason = %q, want %q", reason, wantNote)
+	}
+
+	// pushd with an unresolvable variable target names pushd and the target.
+	decision, reason, _ = w.bash(t, "p2", "pushd $S && git commit -m msg", w.repo)
+	assertDenied(t, "pushd $S", decision, reason)
+	wantPushd := "pushd target $S is not resolvable; counted in " + w.repo + "; use a literal path"
+	if !strings.Contains(reason, wantPushd) {
+		t.Fatalf("pushd $S reason = %q, want %q", reason, wantPushd)
+	}
+
+	// Literal $HOME/... and ${HOME}/... outside the guarded checkout resolve statically and are allowed.
+	calls := w.countChecks()
+	for _, cmd := range []string{
+		`cd "$HOME/x" && git commit -m msg`,
+		`cd "${HOME}/x" && git commit -m msg`,
+		`cd ~/x && git commit -m msg`,
+		`cd "$HOME" && git commit -m msg`,
+	} {
+		decision, reason, _ = w.bash(t, "p2", cmd, w.repo)
+		assertAllowed(t, cmd, decision, reason)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("$HOME outside-checkout commands made %d daemon calls", n)
+	}
+
+	// Literal $HOME/... pointing INTO the guarded checkout is resolved and denied without an unresolved note.
+	homeParent := append([]string{"HOME=" + filepath.Dir(w.repo)}, w.as("p2")...)
+	inHomeCmd := `cd "$HOME/` + filepath.Base(w.repo) + `" && git commit -m msg`
+	decision, reason, _ = w.hook(t, homeParent, "Bash", map[string]any{"command": inHomeCmd}, elsewhere)
+	assertDenied(t, "cd $HOME/<repo>", decision, reason)
+	if strings.Contains(reason, "not resolvable") {
+		t.Fatalf("cd $HOME/<repo> reason = %q, should not say not resolvable", reason)
+	}
+
+	// $HOME/... with an additional variable or unset HOME is not resolvable.
+	decision, reason, _ = w.bash(t, "p2", `cd "$HOME/$SUB" && git commit -m msg`, w.repo)
+	assertDenied(t, "cd $HOME/$SUB", decision, reason)
+	if want := "cd target $HOME/$SUB is not resolvable; counted in " + w.repo + "; use a literal path"; !strings.Contains(reason, want) {
+		t.Fatalf("cd $HOME/$SUB reason = %q, want %q", reason, want)
+	}
+	noHome := append([]string{"HOME="}, w.as("p2")...)
+	decision, reason, _ = w.hook(t, noHome, "Bash", map[string]any{"command": `cd "$HOME/x" && git commit -m msg`}, w.repo)
+	assertDenied(t, "cd $HOME/x without HOME", decision, reason)
+	if want := "cd target $HOME/x is not resolvable; counted in " + w.repo + "; use a literal path"; !strings.Contains(reason, want) {
+		t.Fatalf("cd $HOME/x without HOME reason = %q, want %q", reason, want)
+	}
+
+	// Literal cd with ; and explicit git -C do not emit an unresolved-cd note.
+	decision, reason, _ = w.bash(t, "p2", "cd "+elsewhere+"; git commit -m msg", w.repo)
+	assertDenied(t, "cd literal;", decision, reason)
+	if strings.Contains(reason, "not resolvable") {
+		t.Fatalf("cd literal; reason = %q, should not say not resolvable", reason)
+	}
+	decision, reason, _ = w.bash(t, "p2", "cd $S && git -C "+w.repo+" commit -m msg", elsewhere)
+	assertDenied(t, "cd $S && git -C <repo>", decision, reason)
+	if strings.Contains(reason, "not resolvable") {
+		t.Fatalf("cd $S && git -C <repo> reason = %q, should not say not resolvable", reason)
+	}
+
+	// Antigravity run_command gets the same behavior.
+	decision, reason, _ = w.agyHook(t, w.as("p2"), "run_command", map[string]any{"CommandLine": "cd $S && git commit -m msg"}, w.repo)
+	assertDenied(t, "agy cd $S", decision, reason)
+	if !strings.Contains(reason, wantNote) {
+		t.Fatalf("agy cd $S reason = %q, want %q", reason, wantNote)
+	}
+	decision, reason, _ = w.agyHook(t, w.as("p2"), "run_command", map[string]any{"CommandLine": `cd "$HOME/x" && git commit -m msg`}, w.repo)
+	assertAllowed(t, "agy cd $HOME/x", decision, reason)
+}
+
 func TestLeaseHookFailsOpenWhenTheDaemonIsDown(t *testing.T) {
 	t.Parallel()
 	w := newLeaseWorld(t)

@@ -66,6 +66,8 @@ func TestGitChangeDirs(t *testing.T) {
 		{"git worktree add ../wt -f", []string{"/start"}},
 		{"git worktree add ../wt -B main", []string{"/start"}},
 		{"git worktree add $WT", []string{"/start"}},
+		{"git worktree add \"$HOME/wt\"", []string{"/home/u/wt"}},
+		{"git worktree add \"${HOME}/wt\"", []string{"/home/u/wt"}},
 		{"git worktree remove ../wt", []string{"/start"}},
 		{"git worktree prune", []string{"/start"}},
 		{"git worktree move ../wt ../wt2", []string{"/start"}},
@@ -108,6 +110,13 @@ func TestGitChangeDirs(t *testing.T) {
 		{"cd /repo && false || git checkout x", []string{"/repo", "/start"}},
 		{"cd sub && git commit", []string{"/start/sub"}},
 		{"cd ~/src/repo && git commit", []string{"/home/u/src/repo"}},
+		{"cd \"$HOME/src/repo\" && git commit", []string{"/home/u/src/repo"}},
+		{"cd $HOME/src/repo && git commit", []string{"/home/u/src/repo"}},
+		{"cd \"$HOME\" && git commit", []string{"/home/u"}},
+		{"cd \"${HOME}/src/repo\" && git commit", []string{"/home/u/src/repo"}},
+		{"cd \"${HOME}\" && git commit", []string{"/home/u"}},
+		{"cd \"$HOME/$SUB\" && git commit", []string{"/start"}},
+		{"cd \"$HOME_OTHER/x\" && git commit", []string{"/start"}},
 		{"cd && git commit", []string{"/home/u"}},
 		{"cd /a && cd b && git commit", []string{"/a/b"}},
 		{"cd /a; cd b && git commit", []string{"/a/b", "/start"}},
@@ -141,5 +150,84 @@ func TestGitChangeDirs(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("gitChangeDirs(%q) = %q, want %q", tt.cmd, got, tt.want)
 		}
+	}
+}
+
+func TestGitChangeListUnresolvedCD(t *testing.T) {
+	t.Parallel()
+	const cwd = "/start"
+	for _, tt := range []struct {
+		name string
+		cmd  string
+		home string
+		want []gitChange
+	}{
+		{
+			name: "variable cd target",
+			cmd:  "S=/tmp/x; cd $S && git commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "cd", target: "$S"}}},
+		},
+		{
+			name: "pushd variable target",
+			cmd:  "pushd $S && git commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "pushd", target: "$S"}}},
+		},
+		{
+			name: "literal $HOME target resolves",
+			cmd:  `cd "$HOME/x" && git commit -m msg`,
+			home: "/home/u",
+			want: []gitChange{{dir: "/home/u/x", sub: "commit"}},
+		},
+		{
+			name: "$HOME target with empty HOME is unresolved",
+			cmd:  `cd "$HOME/x" && git commit -m msg`,
+			home: "",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "cd", target: "$HOME/x"}}},
+		},
+		{
+			name: "$HOME with trailing variable is unresolved",
+			cmd:  `cd "$HOME/$SUB" && git commit -m msg`,
+			home: "/home/u",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "cd", target: "$HOME/$SUB"}}},
+		},
+		{
+			name: "cd dash is unresolved",
+			cmd:  "cd - && git commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "cd", target: "-"}}},
+		},
+		{
+			name: "later absolute cd clears unresolved",
+			cmd:  "cd $S && cd /other && git commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/other", sub: "commit"}},
+		},
+		{
+			name: "explicit absolute git -C ignores unresolved cd",
+			cmd:  "cd $S && git -C /other commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/other", sub: "commit"}},
+		},
+		{
+			name: "literal cd with semicolon has no unresolved target",
+			cmd:  "cd /outside; git commit -m msg",
+			home: "/home/u",
+			want: []gitChange{{dir: "/outside", sub: "commit"}, {dir: "/start", sub: "commit"}},
+		},
+		{
+			name: "unresolved cd propagates into bash -c",
+			cmd:  "cd $S && bash -c 'git commit -m msg'",
+			home: "/home/u",
+			want: []gitChange{{dir: "/start", sub: "commit", unresolved: unresolvedCD{cmd: "cd", target: "$S"}}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := gitChangeList(tt.cmd, cwd, tt.home)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("gitChangeList(%q) = %+v, want %+v", tt.cmd, got, tt.want)
+			}
+		})
 	}
 }
