@@ -23,7 +23,9 @@ import (
 // Settle syncs, finishes merged work, and stops. It does not start an agent.
 // An empty ids list uses the same merged-pull-request window as tick and every
 // active claim. Ids search merged pull requests by the item key in the title,
-// with no merged-after date. An id with no merged pull request is an error.
+// with no merged-after date. An id with no merged pull request is an error
+// unless the item is already done and has no open pull request, in which case
+// its active claims are released without tracker writes.
 func (e *Engine) Settle(ctx context.Context, ids []string) error {
 	if err := e.validate(ctx); err != nil {
 		return err
@@ -108,6 +110,19 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]stru
 	order := make([]string, 0, len(claims))
 	grouped := map[string]*settleTarget{}
 	var release []store.Claim
+	var openPRs []gh.PR
+	openLoaded := false
+	loadOpen := func() ([]gh.PR, error) {
+		if !openLoaded {
+			var err error
+			openPRs, err = e.Pulls.OpenByMe(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("tick: open pull requests: %w", err)
+			}
+			openLoaded = true
+		}
+		return openPRs, nil
+	}
 	for _, claim := range claims {
 		matched, cfg, it, err := e.claimSettled(ctx, claim, prs)
 		if errors.Is(err, config.ErrSourceNotFound) {
@@ -119,6 +134,19 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]stru
 		}
 		if !matched {
 			if it.Done {
+				if claim.OutputMode != config.OutputModeMerge {
+					open, err := loadOpen()
+					if err != nil {
+						return nil, err
+					}
+					hasOpen, err := hasOpenPR(open, it, cfg, []store.Claim{claim})
+					if err != nil {
+						return nil, err
+					}
+					if hasOpen {
+						continue
+					}
+				}
 				release = append(release, claim)
 			}
 			continue
@@ -132,7 +160,7 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]stru
 		}
 		target.claims = append(target.claims, claim)
 	}
-	if err := e.releaseDoneClaims(ctx, release); err != nil {
+	if err := e.releaseDoneClaims(ctx, release, ""); err != nil {
 		return nil, err
 	}
 	return e.finishTargets(ctx, targetsInOrder(grouped, order))
@@ -140,13 +168,18 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR) (map[string]stru
 
 // releaseDoneClaims marks active claims released when the item is already done
 // and no merged pull request matched. It does not call Source.Release, so the
-// tracker item stays done.
-func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim) error {
+// tracker item stays done. When reason is non-empty, each line is printed as
+// "released <id>: <reason>".
+func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim, reason string) error {
 	for _, claim := range claims {
 		if err := e.setClaim(ctx, claim, store.Released); err != nil {
 			return err
 		}
-		if err := e.writeLine("released " + claim.ID); err != nil {
+		line := "released " + claim.ID
+		if reason != "" {
+			line += ": " + reason
+		}
+		if err := e.writeLine(line); err != nil {
 			return err
 		}
 		if claim.Worktree != "" {
@@ -168,6 +201,33 @@ func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim) er
 		}
 	}
 	return nil
+}
+
+func hasOpenPR(open []gh.PR, it source.Item, cfg config.Source, claims []store.Claim) (bool, error) {
+	byItem, err := prsForItem(open, it, cfg.PRTitlePattern)
+	if err != nil {
+		return false, err
+	}
+	if len(byItem) > 0 {
+		return true, nil
+	}
+	if len(claims) == 0 {
+		matched, err := gh.Matches(open, it.ID, nil, cfg.PRTitlePattern)
+		if err != nil {
+			return false, err //nolint:wrapcheck // internal factory error already carries context
+		}
+		return len(matched) > 0, nil
+	}
+	for _, claim := range claims {
+		matched, err := gh.Matches(open, claim.ID, claim.PRs, cfg.PRTitlePattern)
+		if err != nil {
+			return false, err //nolint:wrapcheck // internal factory error already carries context
+		}
+		if len(matched) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (e *Engine) claimSettled(ctx context.Context, claim store.Claim, prs []gh.PR) (bool, config.Source, source.Item, error) {
@@ -228,6 +288,20 @@ func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string) (ma
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
 	targets := make([]settleTarget, 0, len(ids))
+	var release []store.Claim
+	var openPRs []gh.PR
+	openLoaded := false
+	loadOpen := func(id string) ([]gh.PR, error) {
+		if !openLoaded {
+			var err error
+			openPRs, err = e.Pulls.OpenByMe(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("settle %s: open pull requests: %w", id, err)
+			}
+			openLoaded = true
+		}
+		return openPRs, nil
+	}
 	for _, id := range ids {
 		it, err := e.oneItem(ctx, id)
 		if err != nil {
@@ -261,13 +335,31 @@ func (e *Engine) settleIDs(ctx context.Context, now time.Time, ids []string) (ma
 				return nil, err
 			}
 			if len(found) == 0 {
-				return nil, fmt.Errorf("settle %s: expected a merged pull request, found none", id)
+				if !it.Done {
+					return nil, fmt.Errorf("settle %s: expected a merged pull request, found none", id)
+				}
+				open, err := loadOpen(id)
+				if err != nil {
+					return nil, err
+				}
+				hasOpen, err := hasOpenPR(open, it, cfg, itemClaims)
+				if err != nil {
+					return nil, fmt.Errorf("settle %s: %w", id, err)
+				}
+				if hasOpen {
+					return nil, fmt.Errorf("settle %s: expected a merged pull request, found none", id)
+				}
+				release = append(release, itemClaims...)
+				continue
 			}
 			if err := prlog.Record(ctx, e.Store, now, it, found); err != nil {
 				return nil, fmt.Errorf("settle %s: %w", id, err)
 			}
 		}
 		targets = append(targets, settleTarget{it: it, cfg: cfg, claims: itemClaims})
+	}
+	if err := e.releaseDoneClaims(ctx, release, "Done without a PR"); err != nil {
+		return nil, err
 	}
 	return e.finishTargets(ctx, targets)
 }

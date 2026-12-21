@@ -356,6 +356,141 @@ func TestReleaseWithoutClaim(t *testing.T) {
 	}
 }
 
+func TestReleaseDoneItemSkipsTrackerWrite(t *testing.T) {
+	t.Run("done in mirror and tracker leaves status, labels, and assignee unchanged", func(t *testing.T) {
+		cfg := writeSources(t, srcSpec{kind: "jira", name: "acme"})
+		db := filepath.Join(t.TempDir(), "factory.db")
+		src := fakeWith(bearKey, "PRJ-1")
+		if err := src.Claim(context.Background(), "PRJ-1"); err != nil {
+			t.Fatal(err)
+		}
+		doneItem := src.Items["PRJ-1"]
+		doneItem.Done = true
+		doneItem.State = "Done"
+		doneItem.Assignee = "alice"
+		doneItem.Labels = []string{"keep"}
+		src.Items["PRJ-1"] = doneItem
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedItems(t, db, doneItem)
+		seedClaim(t, db, store.Claim{
+			Source: bearKey, ID: "PRJ-1", ClaimedAt: day1, State: store.Started,
+			Detail: "working", TabID: "w1:t1", WorkspaceID: "w1", Machine: "host", UpdatedAt: day1,
+		})
+
+		stdout, stderr, code := runWriteCmd(t, cfg, db, "release", "PRJ-1")
+		assertExit(t, code, stdout, stderr, ExitOK)
+		if stderr != "" {
+			t.Fatalf("stderr = %q, want empty", stderr)
+		}
+		if stdout != "released PRJ-1: already Done (no tracker write)\n" {
+			t.Fatalf("stdout = %q, want done release message", stdout)
+		}
+		if methodCount(src, "Release") != 0 {
+			t.Fatalf("Release was called on Done item: %#v", src.Calls)
+		}
+		gotTracker := src.Items["PRJ-1"]
+		if !gotTracker.Done || gotTracker.State != "Done" || gotTracker.Assignee != "alice" || strings.Join(gotTracker.Labels, ",") != "keep" {
+			t.Fatalf("tracker item mutated = %+v", gotTracker)
+		}
+		st := reopen(t, db)
+		latest, err := st.LatestClaim(context.Background(), bearKey, "PRJ-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if latest.State != store.Released {
+			t.Fatalf("claim state = %s, want released", latest.State)
+		}
+		runs := listRuns(t, db)
+		if len(runs) != 1 || runs[0].Command != "release" || runs[0].Outcome != "ok" || !strings.Contains(runs[0].DetailJSON, "already Done") {
+			t.Fatalf("runs = %+v", runs)
+		}
+	})
+
+	t.Run("stale open mirror checks live tracker and skips write", func(t *testing.T) {
+		cfg := writeSources(t, srcSpec{kind: "jira", name: "acme"})
+		db := filepath.Join(t.TempDir(), "factory.db")
+		src := fakeWith(bearKey, "PRJ-1")
+		if err := src.Claim(context.Background(), "PRJ-1"); err != nil {
+			t.Fatal(err)
+		}
+		staleOpen := src.Items["PRJ-1"]
+		staleOpen.Done = false
+		staleOpen.State = "In Progress"
+		seedItems(t, db, staleOpen)
+
+		liveDone := staleOpen
+		liveDone.Done = true
+		liveDone.State = "Done"
+		liveDone.Assignee = "alice"
+		src.Items["PRJ-1"] = liveDone
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedClaim(t, db, store.Claim{
+			Source: bearKey, ID: "PRJ-1", ClaimedAt: day1, State: store.Started,
+			Machine: "host", UpdatedAt: day1,
+		})
+
+		stdout, stderr, code := runWriteCmd(t, cfg, db, "release", "PRJ-1")
+		assertExit(t, code, stdout, stderr, ExitOK)
+		if stderr != "" || stdout != "released PRJ-1: already Done (no tracker write)\n" {
+			t.Fatalf("stdout = %q, stderr = %q", stdout, stderr)
+		}
+		if methodCount(src, "Release") != 0 {
+			t.Fatalf("Release was called on Done item: %#v", src.Calls)
+		}
+		if got := src.Items["PRJ-1"]; !got.Done || got.State != "Done" || got.Assignee != "alice" {
+			t.Fatalf("tracker item mutated = %+v", got)
+		}
+		st := reopen(t, db)
+		latest, err := st.LatestClaim(context.Background(), bearKey, "PRJ-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if latest.State != store.Released {
+			t.Fatalf("claim state = %s, want released", latest.State)
+		}
+		mirror, err := st.Item(context.Background(), bearKey, "PRJ-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mirror.Done || mirror.State != "Done" {
+			t.Fatalf("mirror item not refreshed to Done: %+v", mirror)
+		}
+	})
+
+	t.Run("done item absent from mirror resolves live and skips write", func(t *testing.T) {
+		cfg := writeSources(t, srcSpec{kind: "jira", name: "acme"})
+		db := filepath.Join(t.TempDir(), "factory.db")
+		src := fakeWith(bearKey, "PRJ-1")
+		doneItem := src.Items["PRJ-1"]
+		doneItem.Done = true
+		doneItem.State = "Done"
+		doneItem.Assignee = "alice"
+		src.Items["PRJ-1"] = doneItem
+		src.Query = func(it source.Item) bool { return !it.Done }
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedClaim(t, db, store.Claim{
+			Source: bearKey, ID: "PRJ-1", ClaimedAt: day1, State: store.Started,
+			Machine: "host", UpdatedAt: day1,
+		})
+
+		stdout, stderr, code := runWriteCmd(t, cfg, db, "release", "PRJ-1")
+		assertExit(t, code, stdout, stderr, ExitOK)
+		if stderr != "" || stdout != "released PRJ-1: already Done (no tracker write)\n" {
+			t.Fatalf("stdout = %q, stderr = %q", stdout, stderr)
+		}
+		if methodCount(src, "Release") != 0 {
+			t.Fatalf("Release was called on Done item: %#v", src.Calls)
+		}
+		latest, err := reopen(t, db).LatestClaim(context.Background(), bearKey, "PRJ-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if latest.State != store.Released {
+			t.Fatalf("claim state = %s, want released", latest.State)
+		}
+	})
+}
+
 func TestReleaseWorktreeCleanAndDirty(t *testing.T) {
 	t.Run("clean_worktree_removed", func(t *testing.T) {
 		cfg := writeSources(t, srcSpec{kind: "jira", name: "acme"})

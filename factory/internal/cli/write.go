@@ -149,11 +149,23 @@ func runUnlink(ctx context.Context, cmd *cobra.Command, blocker, blocked string)
 
 func runRelease(ctx context.Context, cmd *cobra.Command, id string) error {
 	return runWrite(ctx, cmd, "release", func(sess *writeSession) (string, error) {
-		removed, err := sess.release(id)
-		if removed {
-			return "release " + id + "; removed from the mirror: no longer matches the source query", err
+		res, err := sess.release(id)
+		summary := "release " + id
+		if res.alreadyDone {
+			summary += ": already Done (no tracker write)"
 		}
-		return "release " + id, err
+		if res.removed {
+			summary += "; removed from the mirror: no longer matches the source query"
+		}
+		if err != nil {
+			return summary, err
+		}
+		if res.alreadyDone {
+			if _, werr := fmt.Fprintf(cmd.OutOrStdout(), "released %s: already Done (no tracker write)\n", id); werr != nil {
+				return summary, fmt.Errorf("write release output: %w", werr)
+			}
+		}
+		return summary, nil
 	})
 }
 
@@ -350,22 +362,39 @@ func (w *writeSession) edge(command, blocker, blocked string, op func(source.Sou
 	return w.refresh(left.key, blocker, blocked)
 }
 
-// release undoes the claim in the source, marks the latest active claim
-// released, and refreshes the item's mirror row. When the item no longer
-// matches the source query, for example an assignee query after the
-// assignee is cleared, the row is removed so next stops listing it.
-// It reports whether the row was removed.
-func (w *writeSession) release(id string) (bool, error) {
+type releaseResult struct {
+	alreadyDone bool
+	removed     bool
+}
+
+// release undoes the claim in the source (unless the tracker item is already
+// Done, in which case it clears the local claim without tracker writes), marks
+// the latest active claim released, and refreshes the item's mirror row. When
+// the item no longer matches the source query, for example an assignee query
+// after the assignee is cleared, the row is removed so next stops listing it.
+func (w *writeSession) release(id string) (releaseResult, error) {
 	resolved, err := w.resolve(id)
 	if err != nil {
-		return false, err
+		return releaseResult{}, err
 	}
-	if err := resolved.src.Release(w.ctx, id); err != nil {
-		return false, err //nolint:wrapcheck // propagate context cancellation
+	live := resolved.item
+	if live == nil {
+		got, err := resolved.src.Get(w.ctx, id)
+		if err != nil {
+			return releaseResult{}, err //nolint:wrapcheck // propagate context cancellation
+		}
+		live = &got
+	}
+	res := releaseResult{alreadyDone: live.Done}
+	if !live.Done {
+		if err := resolved.src.Release(w.ctx, id); err != nil {
+			return res, err //nolint:wrapcheck // propagate context cancellation
+		}
 	}
 	claimErr := w.releaseClaim(resolved.key, id)
 	removed, refreshErr := syncer.Refresh(w.ctx, w.st, resolved.key, resolved.src, id)
-	return removed, errors.Join(claimErr, refreshErr)
+	res.removed = removed
+	return res, errors.Join(claimErr, refreshErr)
 }
 
 func (w *writeSession) releaseClaim(sourceName, id string) error {
@@ -589,8 +618,9 @@ func (w *writeSession) sourceList() string {
 }
 
 type resolvedID struct {
-	key string
-	src source.Source
+	key  string
+	src  source.Source
+	item *source.Item
 }
 
 func (w *writeSession) resolve(id string) (resolvedID, error) {
@@ -628,18 +658,23 @@ func (w *writeSession) resolveLive(id string) (resolvedID, error) {
 	case 0:
 		return resolvedID{}, usageError{err: fmt.Errorf("item %s: expected one item, found none", id)}
 	case 1:
-		return w.byKey(id, matched[0])
+		return matched[0], nil
 	default:
-		return resolvedID{}, usageError{err: ambiguousItem(id, matched)}
+		names := make([]string, len(matched))
+		for i, m := range matched {
+			names[i] = m.key
+		}
+		return resolvedID{}, usageError{err: ambiguousItem(id, names)}
 	}
 }
 
-func (w *writeSession) probe(candidates []resolvedID, id string) ([]string, error) {
-	matched := make([]string, 0, 1)
+func (w *writeSession) probe(candidates []resolvedID, id string) ([]resolvedID, error) {
+	matched := make([]resolvedID, 0, 1)
 	for _, candidate := range candidates {
-		_, err := candidate.src.Get(w.ctx, id)
+		it, err := candidate.src.Get(w.ctx, id)
 		if err == nil {
-			matched = append(matched, candidate.key)
+			candidate.item = &it
+			matched = append(matched, candidate)
 			continue
 		}
 		if errors.Is(err, source.ErrNotFound) {

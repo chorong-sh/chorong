@@ -544,3 +544,129 @@ func TestSettleMergeModeWorkingTabSelfAndExternalCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestSettleDoneWithoutPRAndWithOpenPRCLI(t *testing.T) {
+	t.Run("done without PR releases claim and prints message", func(t *testing.T) {
+		cfgPath := writeNextConfig(t, nextSource{name: "acme"})
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		it := rankItem("jira:acme", "PRJ-9", "Closed without PR", "Task", "Done", "", "ada", 2, true, day1, nil)
+		src := &fake.Source{
+			SourceName: "jira:acme",
+			Account:    "ada",
+			Items:      map[string]source.Item{"PRJ-9": it},
+		}
+		useSources(t, map[string]*fake.Source{"acme": src})
+		claimedAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+		seedDB(t, dbPath, func(st *store.Store) {
+			ctx := context.Background()
+			if err := st.UpsertItems(ctx, "jira:acme", []source.Item{it}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetSyncState(ctx, "jira:acme", claimedAt, claimedAt); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertClaim(ctx, store.Claim{
+				Source: "jira:acme", ID: "PRJ-9", ClaimedAt: claimedAt, Machine: "laptop",
+				State: store.Started, Detail: "started", UpdatedAt: claimedAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		// MergedByTitle returns none, then OpenByMe returns none.
+		mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Times(2).Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-9", "--config", cfgPath, "--db", dbPath)
+		if code != ExitOK || stderr != "" {
+			t.Fatalf("settle exit = %d, stderr = %q, stdout = %q", code, stderr, stdout)
+		}
+		if stdout != "released PRJ-9: Done without a PR\n" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		if methodCount(src, "Release") != 0 || methodCount(src, "Finish") != 0 {
+			t.Fatalf("unexpected tracker write calls: %#v", src.Calls)
+		}
+		claim, err := reopen(t, dbPath).LatestClaim(context.Background(), "jira:acme", "PRJ-9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claim.State != store.Released {
+			t.Fatalf("claim state = %s, want released", claim.State)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("done with open PR is refused", func(t *testing.T) {
+		cfgPath := writeNextConfig(t, nextSource{name: "acme"})
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		it := rankItem("jira:acme", "PRJ-9", "Closed with open PR", "Task", "Done", "", "ada", 2, true, day1, nil)
+		src := &fake.Source{
+			SourceName: "jira:acme",
+			Account:    "ada",
+			Items:      map[string]source.Item{"PRJ-9": it},
+		}
+		useSources(t, map[string]*fake.Source{"acme": src})
+		claimedAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+		seedDB(t, dbPath, func(st *store.Store) {
+			ctx := context.Background()
+			if err := st.UpsertItems(ctx, "jira:acme", []source.Item{it}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetSyncState(ctx, "jira:acme", claimedAt, claimedAt); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertClaim(ctx, store.Claim{
+				Source: "jira:acme", ID: "PRJ-9", ClaimedAt: claimedAt, Machine: "laptop",
+				State: store.Started, Detail: "started", UpdatedAt: claimedAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		openPR := `{
+		  "data": {"search": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [{
+		    "number": 9,
+		    "title": "[PRJ-9] wip",
+		    "url": "https://github.com/acme/widgets/pull/9",
+		    "isDraft": true,
+		    "merged": false,
+		    "mergedAt": null,
+		    "createdAt": "2026-11-01T00:00:00Z",
+		    "closedAt": null,
+		    "headRefName": "feature",
+		    "repository": {"nameWithOwner": "acme/widgets"},
+		    "closingIssuesReferences": {"nodes": []}
+		  }]}}
+		}`
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Once().Build()
+		mock.ExpectCommand("gh").WillSucceed(openPR, 0).Once().Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-9", "--config", cfgPath, "--db", dbPath)
+		if code != ExitError || stdout != "" || !strings.Contains(stderr, "expected a merged pull request, found none") {
+			t.Fatalf("settle exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+		}
+		claim, err := reopen(t, dbPath).LatestClaim(context.Background(), "jira:acme", "PRJ-9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claim.State != store.Started {
+			t.Fatalf("claim state = %s, want started", claim.State)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

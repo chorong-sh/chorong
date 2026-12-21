@@ -1389,3 +1389,195 @@ func TestSettlePRModeLeavesWorkingTabOpenEvenWithCallerPane(t *testing.T) {
 		t.Fatalf("stdout = %q", env.out.String())
 	}
 }
+
+func TestSettleNamedIDDoneWithoutPRReleasesClaim(t *testing.T) {
+	item := readyItem("PRJ-1", "Closed with other evidence")
+	item.Done = true
+	item.State = "Done"
+	item.Assignee = "alice"
+	env := newTickEnv(t, []source.Item{item}, true, true)
+	env.herd.tabs = []herdr.Tab{{
+		ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+		AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+	}}
+	// Unrelated open PR must not block releasing PRJ-1.
+	env.pulls.open = []gh.PR{pullRequest("[PRJ-2] unrelated", false)}
+	seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "w1:t1", "w1")
+
+	if err := env.eng.Settle(context.Background(), []string{"PRJ-1"}); err != nil {
+		t.Fatalf("Settle() error = %v", err)
+	}
+	if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Released {
+		t.Fatalf("claim = %+v, want released", got)
+	}
+	if got := env.src.finishIDs(); len(got) != 0 {
+		t.Fatalf("finishes = %v, want none", got)
+	}
+	assertTrackerDone(t, env.src, "PRJ-1")
+	env.src.mu.Lock()
+	assignee := env.src.items["PRJ-1"].Assignee
+	env.src.mu.Unlock()
+	if assignee != "alice" {
+		t.Fatalf("tracker assignee = %q, want alice", assignee)
+	}
+	if got := env.herd.closedTabs(); len(got) != 0 {
+		t.Fatalf("closed = %v, want none", got)
+	}
+	if env.out.String() != "released PRJ-1: Done without a PR\n" {
+		t.Fatalf("stdout = %q, want %q", env.out.String(), "released PRJ-1: Done without a PR\n")
+	}
+}
+
+func TestSettleDoneWithOpenPRRefused(t *testing.T) {
+	t.Run("named id with matching open PR by title", func(t *testing.T) {
+		item := readyItem("PRJ-1", "Closed early")
+		item.Done = true
+		item.State = "Done"
+		env := newTickEnv(t, []source.Item{item}, true, true)
+		env.pulls.open = []gh.PR{pullRequest("[PRJ-1] wip", false)}
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if err == nil || !strings.Contains(err.Error(), "settle PRJ-1: expected a merged pull request, found none") {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Started {
+			t.Fatalf("claim = %+v, want started", got)
+		}
+		if env.out.String() != "" {
+			t.Fatalf("stdout = %q, want empty", env.out.String())
+		}
+	})
+
+	t.Run("named id with recorded open PR", func(t *testing.T) {
+		item := readyItem("PRJ-1", "Closed early")
+		item.Done = true
+		item.State = "Done"
+		env := newTickEnv(t, []source.Item{item}, true, true)
+		openPR := gh.PR{
+			Repo:      "acme/widgets",
+			Number:    42,
+			Title:     "unrelated title",
+			URL:       "https://example.test/pull/42",
+			Merged:    false,
+			CreatedAt: env.now.Add(-time.Hour),
+		}
+		env.pulls.open = []gh.PR{openPR}
+		if err := env.st.InsertClaim(context.Background(), store.Claim{
+			Source: "jira:acme", ID: "PRJ-1",
+			ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", State: store.HandedOff,
+			PRs: []store.ClaimPR{{Repo: "acme/widgets", Number: 42, URL: "https://example.test/pull/42"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if err == nil || !strings.Contains(err.Error(), "settle PRJ-1: expected a merged pull request, found none") {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.HandedOff {
+			t.Fatalf("claim = %+v, want handed_off", got)
+		}
+	})
+
+	t.Run("unscoped settle does not release Done claim with open PR", func(t *testing.T) {
+		item := readyItem("PRJ-1", "Closed early")
+		item.Done = true
+		item.State = "Done"
+		env := newTickEnv(t, []source.Item{item}, true, true)
+		env.pulls.open = []gh.PR{pullRequest("[PRJ-1] wip", false)}
+		seedClaim(t, env.st, "PRJ-1", store.HandedOff, env.now, "", "")
+
+		if err := env.eng.Settle(context.Background(), nil); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.HandedOff {
+			t.Fatalf("claim = %+v, want handed_off", got)
+		}
+		if env.out.String() != "" {
+			t.Fatalf("stdout = %q, want empty", env.out.String())
+		}
+	})
+
+	t.Run("named id with open PR lookup error fails without releasing", func(t *testing.T) {
+		item := readyItem("PRJ-1", "Closed")
+		item.Done = true
+		item.State = "Done"
+		env := newTickEnv(t, []source.Item{item}, true, true)
+		env.pulls.openErr = errors.New("gh down")
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if err == nil || !strings.Contains(err.Error(), "gh down") {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Started {
+			t.Fatalf("claim = %+v, want started", got)
+		}
+	})
+}
+
+func TestSettleNamedIDMultiAtomicWithDoneAndNotDone(t *testing.T) {
+	done := readyItem("PRJ-1", "Done without PR")
+	done.Done = true
+	done.State = "Done"
+	open := readyItem("PRJ-2", "Not done")
+	env := newTickEnv(t, []source.Item{done, open}, true, true)
+	seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+	seedClaim(t, env.st, "PRJ-2", store.Started, env.now, "", "")
+
+	err := env.eng.Settle(context.Background(), []string{"PRJ-1", "PRJ-2"})
+	if err == nil || !strings.Contains(err.Error(), "settle PRJ-2: expected a merged pull request, found none") {
+		t.Fatalf("Settle() error = %v", err)
+	}
+	if claimRow(t, env.st, "PRJ-1").State != store.Started || claimRow(t, env.st, "PRJ-2").State != store.Started {
+		t.Fatal("a claim changed despite another id failing validation")
+	}
+	if env.out.String() != "" {
+		t.Fatalf("stdout = %q, want empty", env.out.String())
+	}
+}
+
+func TestSettleNamedIDNotDoneAndDoneMergedUnchanged(t *testing.T) {
+	t.Run("not done with no PR fails without calling OpenByMe", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Still open")}, true, true)
+		seedClaim(t, env.st, "PRJ-1", store.Started, env.now, "", "")
+
+		err := env.eng.Settle(context.Background(), []string{"PRJ-1"})
+		if err == nil || !strings.Contains(err.Error(), "settle PRJ-1: expected a merged pull request, found none") {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if env.pulls.openCalls != 0 {
+			t.Fatalf("OpenByMe calls = %d, want 0", env.pulls.openCalls)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Started {
+			t.Fatalf("claim = %+v, want started", got)
+		}
+	})
+
+	t.Run("done with merged PR marks claim done without calling OpenByMe", func(t *testing.T) {
+		item := readyItem("PRJ-1", "Merged and done")
+		item.Done = true
+		item.State = "Done"
+		env := newTickEnv(t, []source.Item{item}, true, true)
+		env.pulls.byTitle = ghPR("[PRJ-1] ship")
+		seedClaim(t, env.st, "PRJ-1", store.HandedOff, env.now, "", "")
+
+		if err := env.eng.Settle(context.Background(), []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if env.pulls.openCalls != 0 {
+			t.Fatalf("OpenByMe calls = %d, want 0", env.pulls.openCalls)
+		}
+		if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done {
+			t.Fatalf("claim = %+v, want done", got)
+		}
+		if got := env.src.finishIDs(); len(got) != 0 {
+			t.Fatalf("finishes = %v, want none", got)
+		}
+		if strings.Contains(env.out.String(), "released") {
+			t.Fatalf("stdout = %q", env.out.String())
+		}
+	})
+}

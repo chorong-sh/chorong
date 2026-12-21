@@ -1135,9 +1135,11 @@ type fakePulls struct {
 	mergedCalls int
 	allCalls    int
 	titleCalls  int
+	openCalls   int
 	mergedErr   error
 	allErr      error
 	titleErr    error
+	openErr     error
 }
 
 func (f *fakePulls) MergedByMe(context.Context) ([]gh.PR, error) {
@@ -1173,6 +1175,10 @@ func (f *fakePulls) MergedByTitle(_ context.Context, id string) ([]gh.PR, error)
 }
 
 func (f *fakePulls) OpenByMe(context.Context) ([]gh.PR, error) {
+	f.openCalls++
+	if f.openErr != nil {
+		return nil, f.openErr
+	}
 	return append([]gh.PR(nil), f.open...), nil
 }
 
