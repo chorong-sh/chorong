@@ -98,6 +98,7 @@ go_test(
         "gate_test.go",
         "ghbin_test.go",
         "hold_test.go",
+        "include_blocked_test.go",
         "init_test.go",
         "lanes_test.go",
         "lease_gate_test.go",

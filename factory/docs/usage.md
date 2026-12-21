@@ -830,6 +830,7 @@ Flags:
       --explain string           print readiness checks and the score for this item ID
   -h, --help                     help for next
       --human                    list ready items that carry a human_labels label
+      --include-blocked          include items held only by open blockers or open children
       --json                     print the ready items as JSON
       --mine                     with --human or --only-label, keep items assigned to you
   -n, --n int                    maximum ready items to print (default 10)
@@ -1149,6 +1150,8 @@ Global Flags:
 The deferral date comes from the source. On Jira, `defer_field` names a field id, such as `customfield_12345` or a built-in like `duedate`. Sync requests that field and reads a `YYYY-MM-DD` date, or a Jira datetime, whose calendar date in its own offset is used. Null, empty, and missing are no deferral. Any other value is a sync error that names the issue and the field. On GitHub, `defer_field` defaults to the native `"Start date"` date issue field (set `defer_field = ""` to disable), and `defer_label_prefix` (for example `not-before:`) also reads labels `not-before:2026-12-01` (taking the later date if both are present). A label whose date does not parse defers nothing, and `factory doctor` reports it as `bad-defer-label`. `defer_label_prefix`, `priority_field`, and `due_field` are for GitHub sources only.
 
 `factory next` ends with one line when any items are deferred, for example `3 deferred (earliest 2026-11-20); factory next --deferred lists them`. `factory next --deferred` lists them soonest first, with their date (`#  ID  NOT_BEFORE  SOURCE  TITLE`). `--json` gives each item a `notBefore` field, `YYYY-MM-DD` or `null`.
+
+`factory next --include-blocked` also lists items whose only failing readiness checks are `blockers` and/or `children`, interleaved with ready items in the same `rank_order`. Items that fail any other rule stay hidden even if they are also blocked. The table adds `STATE` (`ready` or `blocked`) and `UNMET` (the failing check details, for example `blocker PRJ-1 is not done` or `has open child PRJ-31`). With `--json`, each row adds `"state"` (`"ready"` or `"blocked"`) and blocked rows add `"unmetChecks"` (`[{"rule", "detail"}]`). Default `factory next`, default `factory next --json`, `factory start`, and `factory tick` remain unchanged and select only unblocked ready items. `--include-blocked` cannot be combined with `--explain`, `--deferred`, `--human`, or `--only-label`.
 
 Ready items then sort by `rank_order`. When `rank_order` is unset, the order is:
 

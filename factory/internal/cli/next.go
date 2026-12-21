@@ -27,24 +27,27 @@ import (
 )
 
 type nextOpts struct {
-	limit     int
-	only      string
-	all       bool
-	asJSON    bool
-	explain   string
-	sync      bool
-	noSync    bool
-	human     bool
-	onlyLabel []string
-	mine      bool
-	deferred  bool
+	limit          int
+	only           string
+	all            bool
+	asJSON         bool
+	explain        string
+	sync           bool
+	noSync         bool
+	human          bool
+	onlyLabel      []string
+	mine           bool
+	deferred       bool
+	includeBlocked bool
 }
 
 type picked struct {
-	source string
-	item   source.Item
-	score  rank.Score
-	order  []string
+	source      string
+	item        source.Item
+	score       rank.Score
+	order       []string
+	state       string
+	unmetChecks []ready.Check
 }
 
 type counts struct {
@@ -82,6 +85,7 @@ func newNextCmd(ctx context.Context) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.sync, "sync", false, "refresh the mirror before ranking")
 	cmd.Flags().BoolVar(&opts.noSync, "no-sync", false, "do not refresh a stale mirror")
 	cmd.Flags().BoolVar(&opts.deferred, "deferred", false, "list deferred items (not_before date ahead), soonest first")
+	cmd.Flags().BoolVar(&opts.includeBlocked, "include-blocked", false, "include items held only by open blockers or open children")
 	return cmd
 }
 
@@ -148,6 +152,9 @@ func validateNext(opts nextOpts) error {
 	}
 	if opts.deferred && (opts.explain != "" || humanListing(opts)) {
 		return usageError{err: errors.New("next: expected --deferred alone, found it with --explain, --human, or --only-label")}
+	}
+	if opts.includeBlocked && (opts.explain != "" || opts.deferred || humanListing(opts)) {
+		return usageError{err: errors.New("next: expected --include-blocked without --explain, --deferred, --human, or --only-label, found conflicting flags")}
 	}
 	if opts.mine && !humanListing(opts) {
 		return usageError{err: errors.New("next: expected --mine with --human or --only-label, found --mine alone")}
@@ -248,7 +255,7 @@ func printRanked(ctx context.Context, cmd *cobra.Command, st *store.Store, cfg *
 	if err != nil {
 		return err
 	}
-	rows, tallies, order, err := collect(ctx, st, srcs)
+	rows, tallies, order, err := collect(ctx, st, srcs, opts.includeBlocked)
 	if err != nil {
 		return err
 	}
@@ -272,7 +279,7 @@ func printRanked(ctx context.Context, cmd *cobra.Command, st *store.Store, cfg *
 	case len(rows) == 0:
 		err = writeEmpty(out, tallies)
 	default:
-		err = writeTable(out, rows, order)
+		err = writeTable(out, rows, order, opts.includeBlocked)
 	}
 	if err != nil {
 		return err
@@ -331,11 +338,11 @@ func writeDeferred(w io.Writer, rows []picked) error {
 	return nil
 }
 
-func collect(ctx context.Context, st *store.Store, cfgs []config.Source) ([]picked, counts, rank.Order, error) {
+func collect(ctx context.Context, st *store.Store, cfgs []config.Source, includeBlocked bool) ([]picked, counts, rank.Order, error) {
 	var rows []picked
 	var tallies counts
 	for i := range cfgs {
-		part, partCounts, err := rankSource(ctx, st, cfgs[i])
+		part, partCounts, err := rankSource(ctx, st, cfgs[i], includeBlocked)
 		if err != nil {
 			return nil, counts{}, rank.Order{}, err
 		}
@@ -417,7 +424,7 @@ func pickedOrders(rows []picked) []rank.NamedOrder {
 	return out
 }
 
-func rankSource(ctx context.Context, st *store.Store, cfg config.Source) ([]picked, counts, error) {
+func rankSource(ctx context.Context, st *store.Store, cfg config.Source, includeBlocked bool) ([]picked, counts, error) {
 	key, err := sourceKey(cfg.Kind, cfg.Name)
 	if err != nil {
 		return nil, counts{}, err
@@ -430,12 +437,20 @@ func rankSource(ctx context.Context, st *store.Store, cfg config.Source) ([]pick
 		return nil, counts{}, err
 	}
 	var tallies counts
-	readyItems := make([]source.Item, 0, len(snap.Items))
+	included := make([]source.Item, 0, len(snap.Items))
+	blockedChecks := make(map[string][]ready.Check)
 	for _, it := range snap.Items {
 		res := ready.Evaluate(it, snap, cfg, cfg.Kind)
 		if res.Ready {
-			readyItems = append(readyItems, it)
+			included = append(included, it)
 			continue
+		}
+		if includeBlocked {
+			if unmet, ok := ready.BlockedOnly(res); ok {
+				included = append(included, it)
+				blockedChecks[it.ID] = unmet
+				continue
+			}
 		}
 		if notBeforeFailed(res) {
 			tallies.deferred = append(tallies.deferred, picked{source: key, item: it})
@@ -445,13 +460,22 @@ func rankSource(ctx context.Context, st *store.Store, cfg config.Source) ([]pick
 		tallies.blocked += blocked
 		tallies.notEligible += notEligible
 	}
-	ranked, err := rankItems(readyItems, snap.Items, cfg)
+	ranked, err := rankItems(included, snap.Items, cfg)
 	if err != nil {
 		return nil, counts{}, err
 	}
 	out := make([]picked, len(ranked))
 	for i, row := range ranked {
-		out[i] = picked{source: key, item: row.Item, score: row.Score, order: cfg.RankOrder}
+		p := picked{source: key, item: row.Item, score: row.Score, order: cfg.RankOrder}
+		if includeBlocked {
+			if unmet, ok := blockedChecks[row.Item.ID]; ok {
+				p.state = "blocked"
+				p.unmetChecks = unmet
+			} else {
+				p.state = "ready"
+			}
+		}
+		out[i] = p
 	}
 	return out, tallies, nil
 }
@@ -602,10 +626,17 @@ func resolveItem(ctx context.Context, st *store.Store, id, only string) (source.
 	}
 }
 
-func writeTable(w io.Writer, rows []picked, order rank.Order) error {
+func writeTable(w io.Writer, rows []picked, order rank.Order, includeBlocked bool) error {
 	keys := order.Keys()
-	header := make([]string, 0, len(keys)+3)
+	extra := 3
+	if includeBlocked {
+		extra = 5
+	}
+	header := make([]string, 0, len(keys)+extra)
 	header = append(header, "#", "ID")
+	if includeBlocked {
+		header = append(header, "STATE")
+	}
 	for _, key := range keys {
 		name, err := columnHeader(key)
 		if err != nil {
@@ -614,6 +645,9 @@ func writeTable(w io.Writer, rows []picked, order rank.Order) error {
 		header = append(header, name)
 	}
 	header = append(header, "TITLE")
+	if includeBlocked {
+		header = append(header, "UNMET")
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintln(tw, strings.Join(header, "\t")); err != nil {
 		return fmt.Errorf("write next table: %w", err)
@@ -621,6 +655,9 @@ func writeTable(w io.Writer, rows []picked, order rank.Order) error {
 	for i, row := range rows {
 		cells := make([]string, 0, len(header))
 		cells = append(cells, strconv.Itoa(i+1), row.item.ID)
+		if includeBlocked {
+			cells = append(cells, row.state)
+		}
 		for _, key := range keys {
 			cell, err := columnCell(key, row)
 			if err != nil {
@@ -629,6 +666,9 @@ func writeTable(w io.Writer, rows []picked, order rank.Order) error {
 			cells = append(cells, cell)
 		}
 		cells = append(cells, truncateRunes(row.item.Title, 60))
+		if includeBlocked {
+			cells = append(cells, formatUnmetChecks(row.unmetChecks))
+		}
 		if _, err := fmt.Fprintln(tw, strings.Join(cells, "\t")); err != nil {
 			return fmt.Errorf("write next table: %w", err)
 		}
@@ -637,6 +677,21 @@ func writeTable(w io.Writer, rows []picked, order rank.Order) error {
 		return fmt.Errorf("write next table: %w", err)
 	}
 	return nil
+}
+
+func formatUnmetChecks(checks []ready.Check) string {
+	if len(checks) == 0 {
+		return ""
+	}
+	parts := make([]string, len(checks))
+	for i, check := range checks {
+		if check.Detail != "" {
+			parts[i] = check.Detail
+			continue
+		}
+		parts[i] = string(check.Rule)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func columnHeader(key string) (string, error) {
@@ -669,6 +724,11 @@ func columnCell(key string, row picked) (string, error) {
 	}
 }
 
+type unmetCheckJSON struct {
+	Rule   string `json:"rule"`
+	Detail string `json:"detail"`
+}
+
 type nextJSON struct {
 	Source string    `json:"source"`
 	ID     string    `json:"id"`
@@ -678,6 +738,10 @@ type nextJSON struct {
 	Score  scoreJSON `json:"score"`
 	// NotBefore is the item's deferral date, YYYY-MM-DD, or null.
 	NotBefore *string `json:"notBefore"`
+	// State is "ready" or "blocked" when --include-blocked is set.
+	State string `json:"state,omitempty"`
+	// UnmetChecks lists the failing readiness checks for a blocked row.
+	UnmetChecks []unmetCheckJSON `json:"unmetChecks,omitempty"`
 }
 
 type scoreJSON struct {
@@ -690,6 +754,16 @@ type scoreJSON struct {
 func writeJSON(w io.Writer, rows []picked) error {
 	out := make([]nextJSON, len(rows))
 	for i, row := range rows {
+		var unmet []unmetCheckJSON
+		if len(row.unmetChecks) > 0 {
+			unmet = make([]unmetCheckJSON, len(row.unmetChecks))
+			for j, check := range row.unmetChecks {
+				unmet[j] = unmetCheckJSON{
+					Rule:   string(check.Rule),
+					Detail: check.Detail,
+				}
+			}
+		}
 		out[i] = nextJSON{
 			Source: row.source,
 			ID:     row.item.ID,
@@ -702,7 +776,9 @@ func writeJSON(w io.Writer, rows []picked) error {
 				Priority:   row.score.Priority,
 				Created:    formatStamp(row.score.Created),
 			},
-			NotBefore: dueJSON(row.item.NotBefore),
+			NotBefore:   dueJSON(row.item.NotBefore),
+			State:       row.state,
+			UnmetChecks: unmet,
 		}
 	}
 	raw, err := json.MarshalIndent(out, "", "  ")

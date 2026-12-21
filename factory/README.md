@@ -131,6 +131,7 @@ factory run --interval 15m --apply
 | `init` | Scaffold `<git-root>/factory.toml` (or append to global XDG `factory.toml` with `--global`) from the current git repository. Supports `--cwd`, `--kind github\|jira`, `--base`, `--force`, and `--dry-run`. |
 | `sync` | Refresh the local mirror. Items that left the source query are removed. `--full` rereads every item. `--source kind:name` limits the refresh. |
 | `next` | List ready items. `--explain ID` shows why one item is or is not ready. `--sync` refreshes first. A stale mirror also refreshes when `sync.max_age` is set. `--no-sync` skips that. |
+| `next --include-blocked` | Include items held only by open blockers or open children, interleaved in the same rank order with `STATE` and `UNMET` columns (`--json` adds `state` and `unmetChecks`). |
 | `next --deferred` | List items deferred by a not-before date (`defer_field` on Jira, `defer_label_prefix` labels on GitHub), soonest first. |
 | `show ID` | Print one item, its blockers, claim, tab, and pull requests. |
 | `doctor` | Run CLI diagnostics (`binary-on-path`, `revision`, `config`, `store`, `external-commands`, `sources`, `github-status` and `github-fields` when GitHub sources are configured, `skills`) plus dependency-graph and claim checks. `--offline` skips network checks; `--json` outputs JSON. Exits `0` (ok), `1` (warnings), or `2` (failures). |

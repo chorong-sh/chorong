@@ -1229,3 +1229,118 @@ func TestRuleTrust(t *testing.T) {
 		}
 	})
 }
+
+func TestBlockedOnly(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ready item is not blocked-only", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		res := eval(t, it, snap, cfg, "jira")
+		if checks, ok := BlockedOnly(res); ok || len(checks) != 0 {
+			t.Fatalf("BlockedOnly(ready) = (%+v, %t), want (nil, false)", checks, ok)
+		}
+	})
+
+	t.Run("blocker only", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		snap.Items["PRJ-1"] = source.Item{ID: "PRJ-1", Done: false}
+		it.BlockedBy = []source.BlockRef{{ID: "PRJ-1"}}
+		res := eval(t, it, snap, cfg, "jira")
+		checks, ok := BlockedOnly(res)
+		if !ok {
+			t.Fatalf("BlockedOnly = false, checks = %+v", res.Checks)
+		}
+		if len(checks) != 1 || checks[0].Rule != RuleBlockers || checks[0].Detail != "blocker PRJ-1 is not done" {
+			t.Fatalf("checks = %+v", checks)
+		}
+	})
+
+	t.Run("open child only", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		snap.Items["PRJ-200"] = source.Item{ID: "PRJ-200", Parent: it.ID, Done: false}
+		res := eval(t, it, snap, cfg, "jira")
+		checks, ok := BlockedOnly(res)
+		if !ok {
+			t.Fatalf("BlockedOnly = false, checks = %+v", res.Checks)
+		}
+		if len(checks) != 1 || checks[0].Rule != RuleChildren || checks[0].Detail != "has open child PRJ-200" {
+			t.Fatalf("checks = %+v", checks)
+		}
+	})
+
+	t.Run("both blocker and open child", func(t *testing.T) {
+		t.Parallel()
+		it, snap, cfg := jiraFixture()
+		snap.Items["PRJ-1"] = source.Item{ID: "PRJ-1", Done: false}
+		snap.Items["PRJ-200"] = source.Item{ID: "PRJ-200", Parent: it.ID, Done: false}
+		it.BlockedBy = []source.BlockRef{{ID: "PRJ-1"}}
+		res := eval(t, it, snap, cfg, "jira")
+		checks, ok := BlockedOnly(res)
+		if !ok {
+			t.Fatalf("BlockedOnly = false, checks = %+v", res.Checks)
+		}
+		if len(checks) != 2 || checks[0].Rule != RuleBlockers || checks[1].Rule != RuleChildren {
+			t.Fatalf("checks = %+v", checks)
+		}
+	})
+
+	t.Run("blocker plus any other failing check is not blocked-only", func(t *testing.T) {
+		t.Parallel()
+		future := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+		cases := []struct {
+			name   string
+			mutate func(it *source.Item, snap *Snapshot, cfg *config.Source)
+		}{
+			{name: "done", mutate: func(it *source.Item, _ *Snapshot, _ *config.Source) { it.Done = true }},
+			{name: "type", mutate: func(it *source.Item, _ *Snapshot, _ *config.Source) { it.Type = "Epic" }},
+			{name: "labels", mutate: func(it *source.Item, _ *Snapshot, _ *config.Source) { it.Labels = nil }},
+			{name: "assignee", mutate: func(it *source.Item, _ *Snapshot, _ *config.Source) { it.Assignee = "bob" }},
+			{name: "status", mutate: func(it *source.Item, _ *Snapshot, _ *config.Source) { it.State = "In Progress" }},
+			{name: "trust", mutate: func(it *source.Item, _ *Snapshot, cfg *config.Source) {
+				cfg.Trust = config.Trust{Environment: config.TrustEnvUntrusted}
+				it.Author = "stranger"
+				it.Locked = false
+			}},
+			{name: "parent", mutate: func(it *source.Item, _ *Snapshot, cfg *config.Source) {
+				cfg.ParentAllowlist = []string{"EPIC-OTHER"}
+			}},
+			{name: "claimed", mutate: func(it *source.Item, snap *Snapshot, _ *config.Source) {
+				snap.Claims = map[string]store.ClaimState{it.ID: store.Started}
+			}},
+			{name: "tab", mutate: func(it *source.Item, snap *Snapshot, _ *config.Source) {
+				snap.Tabs = []herdr.Tab{{ID: "t1", WorkspaceID: "w1", Label: it.ID}}
+			}},
+			{name: "pr", mutate: func(it *source.Item, snap *Snapshot, _ *config.Source) {
+				snap.OpenPRs = []gh.PR{{Title: "[" + it.ID + "] wip", URL: "https://example.test/pull/1"}}
+			}},
+			{name: "not_before", mutate: func(it *source.Item, snap *Snapshot, _ *config.Source) {
+				snap.Now = now
+				it.NotBefore = &future
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				it, snap, cfg := jiraFixture()
+				snap.Items["PRJ-1"] = source.Item{ID: "PRJ-1", Done: false}
+				it.BlockedBy = []source.BlockRef{{ID: "PRJ-1"}}
+				tc.mutate(&it, &snap, &cfg)
+				res := eval(t, it, snap, cfg, "jira")
+				if checks, ok := BlockedOnly(res); ok || len(checks) != 0 {
+					t.Fatalf("BlockedOnly(%s) = (%+v, %t), want (nil, false)", tc.name, checks, ok)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic not-ready without failing checks", func(t *testing.T) {
+		t.Parallel()
+		if checks, ok := BlockedOnly(Result{ItemID: "X", Ready: false}); ok || len(checks) != 0 {
+			t.Fatalf("BlockedOnly(empty) = (%+v, %t), want (nil, false)", checks, ok)
+		}
+	})
+}

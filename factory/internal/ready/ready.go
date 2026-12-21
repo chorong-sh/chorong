@@ -493,3 +493,26 @@ func Classify(res Result) (open, blocked, notEligible int) {
 	}
 	return 0, 0, 0
 }
+
+// BlockedOnly reports whether res is not ready solely because of failing
+// blockers and/or children checks. If res is already ready, has no failing
+// checks, or fails any other rule, it returns nil and false.
+func BlockedOnly(res Result) ([]Check, bool) {
+	if res.Ready {
+		return nil, false
+	}
+	var unmet []Check
+	for _, check := range res.Checks {
+		if check.Pass {
+			continue
+		}
+		if check.Rule != RuleBlockers && check.Rule != RuleChildren {
+			return nil, false
+		}
+		unmet = append(unmet, check)
+	}
+	if len(unmet) == 0 {
+		return nil, false
+	}
+	return unmet, true
+}
