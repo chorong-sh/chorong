@@ -2469,3 +2469,372 @@ func TestSettleTimingOutput(t *testing.T) {
 		}
 	})
 }
+
+func TestSettleScopedToOnlySource(t *testing.T) {
+	addCubSource := func(t *testing.T, env *tickEnv, mode string, items ...source.Item) (*memSource, string) {
+		t.Helper()
+		cubCwd := t.TempDir()
+		cubSrc := newMemSource(items...)
+		cubSrc.name = "jira:cub"
+		env.eng.Sources["jira:cub"] = cubSrc
+		env.eng.Config.Sources = append(env.eng.Config.Sources, config.Source{
+			Name:              "cub",
+			Kind:              "jira",
+			Cwd:               cubCwd,
+			Workspace:         "factory",
+			StartPrompt:       "Implement {id}",
+			AssigneeOK:        "me",
+			ParentBlocksChild: config.ParentBlocksIgnore,
+			ClaimStatus:       "In Progress",
+			FinishOnMerge:     true,
+			PRTitlePattern:    `\[{id}\]`,
+			Base:              "main",
+			Output:            config.Output{Mode: mode},
+		})
+		return cubSrc, cubCwd
+	}
+
+	claimRowFor := func(t *testing.T, st *store.Store, src, id string) store.Claim {
+		t.Helper()
+		got, err := st.LatestClaim(context.Background(), src, id)
+		if err != nil {
+			t.Fatalf("LatestClaim(%s, %s) error = %v", src, id, err)
+		}
+		return got
+	}
+
+	t.Run("active PR-mode claims in another source are skipped when Only is set", func(t *testing.T) {
+		ctx := context.Background()
+		acmeItem := readyItem("ACME-1", "Acme work")
+		cubItem := readyItem("CUB-1", "Cub work")
+		cubItem.Source = "jira:cub"
+		env := newTickEnv(t, []source.Item{acmeItem}, true, true)
+		cubSrc, cubCwd := addCubSource(t, env, config.OutputModePR, cubItem)
+
+		acmeWT := filepath.Join(env.eng.Config.Sources[0].Cwd, ".worktrees", "slot-1")
+		cubWT := filepath.Join(cubCwd, ".worktrees", "slot-1")
+		at := env.now.Add(-time.Hour)
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "ACME-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: acmeWT,
+			State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:cub", ID: "CUB-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t2", WorkspaceID: "w1", Worktree: cubWT,
+			State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Seed both items in the mirror so jira:acme's item is present even though Only skips syncing it.
+		if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{acmeItem}); err != nil {
+			t.Fatal(err)
+		}
+		env.pulls.merged = []gh.PR{
+			pullRequest("[ACME-1] ship acme", true),
+			{
+				Repo: "cub/widgets", Number: 2, Title: "[CUB-1] ship cub", URL: "https://example.test/pull/2", Merged: true,
+				CreatedAt: env.now.Add(-2 * time.Hour), MergedAt: env.now.Add(-time.Hour),
+			},
+		}
+		env.herd.tabs = []herdr.Tab{
+			{ID: "w1:t1", WorkspaceID: "w1", Label: "ACME-1", AgentStatus: herdr.AgentStatusIdle, PaneCount: 1},
+			{ID: "w1:t2", WorkspaceID: "w1", Label: "CUB-1", AgentStatus: herdr.AgentStatusIdle, PaneCount: 1},
+		}
+		var removedWT []string
+		var fastForwarded []string
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.GitBranch = func(_ context.Context, _ string) (string, error) { return "main", nil }
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removedWT = append(removedWT, dir)
+			return nil
+		}
+		env.eng.GitFastForward = func(_ context.Context, dir, _ string) error {
+			fastForwarded = append(fastForwarded, dir)
+			return nil
+		}
+		env.eng.Only = "jira:cub"
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if got := claimRowFor(t, env.st, "jira:cub", "CUB-1"); got.State != store.Done {
+			t.Fatalf("CUB-1 state = %s, want done", got.State)
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-1"); got.State != store.Started {
+			t.Fatalf("ACME-1 state = %s, want started (unscoped source)", got.State)
+		}
+		if fin := cubSrc.finishIDs(); len(fin) != 1 || fin[0] != "CUB-1" {
+			t.Fatalf("cub finishes = %v, want [CUB-1]", fin)
+		}
+		if fin := env.src.finishIDs(); len(fin) != 0 {
+			t.Fatalf("acme finishes = %v, want none", fin)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t2" {
+			t.Fatalf("closed tabs = %v, want [w1:t2]", closed)
+		}
+		if len(removedWT) != 1 || removedWT[0] != cubWT {
+			t.Fatalf("removed worktrees = %v, want [%s]", removedWT, cubWT)
+		}
+		if len(fastForwarded) != 1 || fastForwarded[0] != cubCwd {
+			t.Fatalf("fast-forwarded = %v, want [%s]", fastForwarded, cubCwd)
+		}
+	})
+
+	t.Run("active merge-mode claims in another source are skipped without merge check when Only is set", func(t *testing.T) {
+		ctx := context.Background()
+		acmeItem := readyItem("ACME-1", "Acme merge work")
+		cubItem := readyItem("CUB-1", "Cub merge work")
+		cubItem.Source = "jira:cub"
+		env := newTickEnv(t, []source.Item{acmeItem}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		cubSrc, cubCwd := addCubSource(t, env, config.OutputModeMerge, cubItem)
+
+		acmeWT := filepath.Join(env.eng.Config.Sources[0].Cwd, ".worktrees", "slot-1")
+		cubWT := filepath.Join(cubCwd, ".worktrees", "slot-1")
+		at := env.now.Add(-time.Hour)
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "ACME-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: acmeWT,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:cub", ID: "CUB-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t2", WorkspaceID: "w1", Worktree: cubWT,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{acmeItem}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{
+			{ID: "w1:t1", WorkspaceID: "w1", Label: "ACME-1", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+			{ID: "w1:t2", WorkspaceID: "w1", Label: "CUB-1", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+		}
+		var checkedIDs []string
+		env.eng.GitMerge = func(_ context.Context, _, _, id, _ string) (verify.LandedCommit, string, error) {
+			checkedIDs = append(checkedIDs, id)
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[" + id + "] landed"}, "", nil
+		}
+		var removedWT []string
+		var fastForwarded []string
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.GitBranch = func(_ context.Context, _ string) (string, error) { return "main", nil }
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removedWT = append(removedWT, dir)
+			return nil
+		}
+		env.eng.GitFastForward = func(_ context.Context, dir, _ string) error {
+			fastForwarded = append(fastForwarded, dir)
+			return nil
+		}
+		env.eng.Only = "jira:cub"
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if len(checkedIDs) != 1 || checkedIDs[0] != "CUB-1" {
+			t.Fatalf("GitMerge checked = %v, want [CUB-1]", checkedIDs)
+		}
+		if got := claimRowFor(t, env.st, "jira:cub", "CUB-1"); got.State != store.Done {
+			t.Fatalf("CUB-1 state = %s, want done", got.State)
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-1"); got.State != store.Started {
+			t.Fatalf("ACME-1 state = %s, want started (unscoped source)", got.State)
+		}
+		if fin := cubSrc.finishIDs(); len(fin) != 1 || fin[0] != "CUB-1" {
+			t.Fatalf("cub finishes = %v, want [CUB-1]", fin)
+		}
+		if fin := env.src.finishIDs(); len(fin) != 0 {
+			t.Fatalf("acme finishes = %v, want none", fin)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t2" {
+			t.Fatalf("closed tabs = %v, want [w1:t2]", closed)
+		}
+		if len(removedWT) != 1 || removedWT[0] != cubWT {
+			t.Fatalf("removed worktrees = %v, want [%s]", removedWT, cubWT)
+		}
+		if len(fastForwarded) != 1 || fastForwarded[0] != cubCwd {
+			t.Fatalf("fast-forwarded = %v, want [%s]", fastForwarded, cubCwd)
+		}
+	})
+
+	t.Run("active done claims without PR in another source are skipped when Only is set", func(t *testing.T) {
+		ctx := context.Background()
+		acmeItem := readyItem("ACME-1", "Done externally")
+		acmeItem.Done = true
+		env := newTickEnv(t, []source.Item{acmeItem}, true, true)
+		addCubSource(t, env, config.OutputModePR)
+
+		at := env.now.Add(-time.Hour)
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "ACME-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{acmeItem}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.Only = "jira:cub"
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-1"); got.State != store.Started {
+			t.Fatalf("ACME-1 state = %s, want started (unscoped source)", got.State)
+		}
+	})
+
+	t.Run("pending-cleanup claims in another source are skipped when Only is set", func(t *testing.T) {
+		ctx := context.Background()
+		acmeItem := readyItem("ACME-1", "Acme pending cleanup")
+		cubItem := readyItem("CUB-1", "Cub pending cleanup")
+		cubItem.Source = "jira:cub"
+		env := newTickEnv(t, []source.Item{acmeItem}, true, true)
+		_, cubCwd := addCubSource(t, env, config.OutputModeMerge, cubItem)
+
+		acmeWT := filepath.Join(env.eng.Config.Sources[0].Cwd, ".worktrees", "slot-1")
+		cubWT := filepath.Join(cubCwd, ".worktrees", "slot-1")
+		at := env.now.Add(-time.Hour)
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "ACME-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: acmeWT,
+			State: store.Done, OutputMode: config.OutputModeMerge, CleanupPending: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:cub", ID: "CUB-1", ClaimedAt: at, UpdatedAt: at,
+			Machine: "test-host", TabID: "w1:t2", WorkspaceID: "w1", Worktree: cubWT,
+			State: store.Done, OutputMode: config.OutputModeMerge, CleanupPending: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.herd.tabs = []herdr.Tab{
+			{ID: "w1:t1", WorkspaceID: "w1", Label: "ACME-1", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+			{ID: "w1:t2", WorkspaceID: "w1", Label: "CUB-1", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+		}
+		var removedWT []string
+		var fastForwarded []string
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.GitBranch = func(_ context.Context, _ string) (string, error) { return "main", nil }
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removedWT = append(removedWT, dir)
+			return nil
+		}
+		env.eng.GitFastForward = func(_ context.Context, dir, _ string) error {
+			fastForwarded = append(fastForwarded, dir)
+			return nil
+		}
+		env.eng.Only = "jira:cub"
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if got := claimRowFor(t, env.st, "jira:cub", "CUB-1"); got.CleanupPending {
+			t.Fatalf("CUB-1 CleanupPending = true, want false")
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-1"); !got.CleanupPending {
+			t.Fatalf("ACME-1 CleanupPending = false, want true (unscoped source)")
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 1 || closed[0] != "w1:t2" {
+			t.Fatalf("closed tabs = %v, want [w1:t2]", closed)
+		}
+		if len(removedWT) != 1 || removedWT[0] != cubWT {
+			t.Fatalf("removed worktrees = %v, want [%s]", removedWT, cubWT)
+		}
+		if len(fastForwarded) != 1 || fastForwarded[0] != cubCwd {
+			t.Fatalf("fast-forwarded = %v, want [%s]", fastForwarded, cubCwd)
+		}
+	})
+
+	t.Run("all sources settle active and pending-cleanup claims when Only is empty", func(t *testing.T) {
+		ctx := context.Background()
+		acmeItem := readyItem("ACME-1", "Acme active")
+		cubItem := readyItem("CUB-1", "Cub active")
+		cubItem.Source = "jira:cub"
+		env := newTickEnv(t, []source.Item{acmeItem}, true, true)
+		cubSrc, cubCwd := addCubSource(t, env, config.OutputModePR, cubItem)
+
+		acmePendingWT := filepath.Join(env.eng.Config.Sources[0].Cwd, ".worktrees", "slot-2")
+		cubPendingWT := filepath.Join(cubCwd, ".worktrees", "slot-2")
+		at := env.now.Add(-time.Hour)
+		for _, c := range []store.Claim{
+			{
+				Source: "jira:acme", ID: "ACME-1", ClaimedAt: at, UpdatedAt: at,
+				Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", State: store.Started,
+			},
+			{
+				Source: "jira:cub", ID: "CUB-1", ClaimedAt: at, UpdatedAt: at,
+				Machine: "test-host", TabID: "w1:t2", WorkspaceID: "w1", State: store.Started,
+			},
+			{
+				Source: "jira:acme", ID: "ACME-2", ClaimedAt: at, UpdatedAt: at,
+				Machine: "test-host", TabID: "w1:t3", WorkspaceID: "w1", Worktree: acmePendingWT,
+				State: store.Done, CleanupPending: true,
+			},
+			{
+				Source: "jira:cub", ID: "CUB-2", ClaimedAt: at, UpdatedAt: at,
+				Machine: "test-host", TabID: "w1:t4", WorkspaceID: "w1", Worktree: cubPendingWT,
+				State: store.Done, CleanupPending: true,
+			},
+		} {
+			if err := env.st.InsertClaim(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env.pulls.merged = []gh.PR{
+			pullRequest("[ACME-1] ship acme", true),
+			{
+				Repo: "cub/widgets", Number: 2, Title: "[CUB-1] ship cub", URL: "https://example.test/pull/2", Merged: true,
+				CreatedAt: env.now.Add(-2 * time.Hour), MergedAt: env.now.Add(-time.Hour),
+			},
+		}
+		env.herd.tabs = []herdr.Tab{
+			{ID: "w1:t1", WorkspaceID: "w1", Label: "ACME-1", AgentStatus: herdr.AgentStatusIdle, PaneCount: 1},
+			{ID: "w1:t2", WorkspaceID: "w1", Label: "CUB-1", AgentStatus: herdr.AgentStatusIdle, PaneCount: 1},
+			{ID: "w1:t3", WorkspaceID: "w1", Label: "ACME-2", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+			{ID: "w1:t4", WorkspaceID: "w1", Label: "CUB-2", AgentStatus: herdr.AgentStatusDone, PaneCount: 1},
+		}
+		var removedWT []string
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			removedWT = append(removedWT, dir)
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-1"); got.State != store.Done {
+			t.Fatalf("ACME-1 state = %s, want done", got.State)
+		}
+		if got := claimRowFor(t, env.st, "jira:cub", "CUB-1"); got.State != store.Done {
+			t.Fatalf("CUB-1 state = %s, want done", got.State)
+		}
+		if got := claimRowFor(t, env.st, "jira:acme", "ACME-2"); got.CleanupPending {
+			t.Fatalf("ACME-2 CleanupPending = true, want false")
+		}
+		if got := claimRowFor(t, env.st, "jira:cub", "CUB-2"); got.CleanupPending {
+			t.Fatalf("CUB-2 CleanupPending = true, want false")
+		}
+		if fin := env.src.finishIDs(); len(fin) != 1 || fin[0] != "ACME-1" {
+			t.Fatalf("acme finishes = %v, want [ACME-1]", fin)
+		}
+		if fin := cubSrc.finishIDs(); len(fin) != 1 || fin[0] != "CUB-1" {
+			t.Fatalf("cub finishes = %v, want [CUB-1]", fin)
+		}
+		if closed := env.herd.closedTabs(); len(closed) != 4 {
+			t.Fatalf("closed tabs = %v, want all 4 tabs closed", closed)
+		}
+		if len(removedWT) != 2 {
+			t.Fatalf("removed worktrees = %v, want 2", removedWT)
+		}
+	})
+}

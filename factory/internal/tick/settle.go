@@ -160,17 +160,17 @@ func (e *Engine) settleActive(ctx context.Context, prs []gh.PR, timer *settleTim
 		return openPRs, nil
 	}
 	for _, claim := range claims {
+		if e.Only != "" && claim.Source != e.Only {
+			slog.Debug("skipping active claim for unscoped source", "source", claim.Source, "id", claim.ID)
+			continue
+		}
 		matched, cfg, it, err := e.claimSettled(ctx, claim, prs, timer)
 		if errors.Is(err, config.ErrSourceNotFound) {
 			slog.Debug("skipping active claim for unconfigured source", "source", claim.Source, "id", claim.ID)
 			continue
 		}
 		if errors.Is(err, source.ErrNotFound) {
-			if e.Only == "" || claim.Source == e.Only {
-				releaseMissing = append(releaseMissing, claim)
-			} else {
-				slog.Debug("skipping active claim missing from mirror in unscoped source", "source", claim.Source, "id", claim.ID)
-			}
+			releaseMissing = append(releaseMissing, claim)
 			continue
 		}
 		if err != nil {
@@ -795,6 +795,17 @@ func (e *Engine) settlePendingCleanups(ctx context.Context, timer *settleTimer) 
 	claims, err := e.Store.PendingCleanupClaims(ctx)
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation
+	}
+	if e.Only != "" {
+		scoped := make([]store.Claim, 0, len(claims))
+		for _, claim := range claims {
+			if claim.Source != e.Only {
+				slog.Debug("skipping pending cleanup for unscoped source", "source", claim.Source, "id", claim.ID)
+				continue
+			}
+			scoped = append(scoped, claim)
+		}
+		claims = scoped
 	}
 	return e.retryPendingCleanups(ctx, claims, timer)
 }

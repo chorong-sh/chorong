@@ -134,7 +134,7 @@ type Engine struct {
 	// gating and starting one.
 	Enqueue bool
 	Jobs    io.Writer
-	// Only, when non-empty, limits sync and picking to this source key (kind:name).
+	// Only, when non-empty, limits sync, settling, and picking to this source key (kind:name).
 	Only string
 	// Notifier receives structured tick/run lifecycle events. Nil or notify.Nop{} disables notifications.
 	Notifier notify.Notifier
