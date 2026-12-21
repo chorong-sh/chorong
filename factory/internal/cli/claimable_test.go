@@ -115,7 +115,7 @@ func TestClaimableNextExplainStartAndProjectMapping(t *testing.T) {
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("explain exit = %d, stderr = %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "FAIL claimable  no transition to In Progress; available: Doing, Closed\n") {
+	if !strings.Contains(stdout, "FAIL claimable  no transition to In Progress from To Do; available: Doing, Closed\n") {
 		t.Fatalf("explain stdout missing claimable failure:\n%s", stdout)
 	}
 
@@ -125,7 +125,7 @@ func TestClaimableNextExplainStartAndProjectMapping(t *testing.T) {
 	if code == ExitOK {
 		t.Fatalf("start on unclaimable item succeeded:\n%s", stdout)
 	}
-	if !strings.Contains(stderr, "claimable: no transition to In Progress; available: Doing, Closed") {
+	if !strings.Contains(stderr, "claimable: no transition to In Progress from To Do; available: Doing, Closed") {
 		t.Fatalf("start stderr = %q", stderr)
 	}
 	if src.Items["OPS-1"].State != "To Do" || src.Items["OPS-1"].Assignee != "" {

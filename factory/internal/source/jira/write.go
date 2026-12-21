@@ -251,11 +251,12 @@ func (s *Source) transitionClaimSteps(ctx context.Context, key string, steps []s
 	current := live.State
 	completed := make([]source.ClaimStep, 0, len(steps))
 	for i, step := range steps {
-		if current == step.To {
+		if step.To != "" && current == step.To {
 			continue
 		}
 		trID := step.Transition.ID
-		if trID == "" {
+		chosenTo := step.To
+		if i > 0 || trID == "" {
 			raw, err := s.do(ctx, http.MethodGet, path, nil)
 			if err != nil {
 				return &source.PartialClaimError{
@@ -280,7 +281,7 @@ func (s *Source) transitionClaimSteps(ctx context.Context, key string, steps []s
 					Err:           err,
 				}
 			}
-			chosen, _, _, err := chooseClaimTransition(step.To, step.Transition.Name, list)
+			chosen, err := chooseClaimStepTransition(key, step, list)
 			if err != nil {
 				return &source.PartialClaimError{
 					ItemID:        key,
@@ -293,6 +294,9 @@ func (s *Source) transitionClaimSteps(ctx context.Context, key string, steps []s
 				}
 			}
 			trID = chosen.ID
+			if chosen.To != "" {
+				chosenTo = chosen.To
+			}
 		}
 		if err := s.postTransition(ctx, "claim", path, trID); err != nil {
 			return &source.PartialClaimError{
@@ -305,10 +309,60 @@ func (s *Source) transitionClaimSteps(ctx context.Context, key string, steps []s
 				Err:           err,
 			}
 		}
-		current = step.To
+		if chosenTo != "" {
+			current = chosenTo
+		}
 		completed = append(completed, step)
 	}
 	return nil
+}
+
+// chooseClaimStepTransition resolves step against live transitions by name
+// (matching target status when known), falling back to target status. It never
+// matches by a cached step transition id.
+func chooseClaimStepTransition(key string, step source.ClaimStep, list []transitionChoice) (transitionChoice, error) {
+	if step.Transition.Name != "" {
+		var hits []transitionChoice
+		for _, tr := range list {
+			if tr.Name != step.Transition.Name {
+				continue
+			}
+			if step.To != "" && tr.To != step.To {
+				continue
+			}
+			hits = append(hits, tr)
+		}
+		if len(hits) == 1 {
+			if err := requireTransitionID(step.Transition.Name, hits[0]); err != nil {
+				return transitionChoice{}, err
+			}
+			return hits[0], nil
+		}
+		if len(hits) > 1 {
+			if step.To != "" {
+				return transitionChoice{}, fmt.Errorf("expected one transition %q to %q, found %d", step.Transition.Name, step.To, len(hits))
+			}
+			return transitionChoice{}, fmt.Errorf("expected one transition matching %q, found %d", step.Transition.Name, len(hits))
+		}
+	}
+	if step.To != "" {
+		chosen, unused, warn, err := chooseClaimTransition(step.To, "", list)
+		if err != nil {
+			return transitionChoice{}, err
+		}
+		if warn {
+			warnClaimChoice(key, chosen, unused)
+		}
+		return chosen, nil
+	}
+	if step.Transition.Name != "" {
+		names := make([]string, 0, len(list))
+		for _, tr := range list {
+			names = append(names, tr.Name)
+		}
+		return transitionChoice{}, fmt.Errorf("expected transition %q, found %s", step.Transition.Name, quoted(names))
+	}
+	return transitionChoice{}, errors.New("expected transition name or target status, found empty")
 }
 
 // PostClaimComment posts a claim comment on the issue as ADF.

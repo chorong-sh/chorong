@@ -63,6 +63,7 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 	if err != nil {
 		return claimResult{}, refusedOutcome(id, err), err
 	}
+	liveSnap = withLiveItem(liveSnap, live)
 	if err := s.recheck(ctx, id, live, liveSnap, opts, ownClaim); err != nil {
 		if errors.Is(err, ErrStaleMirror) {
 			s.persistLiveItem(ctx, live)
@@ -387,6 +388,16 @@ func withLiveItem(snap ready.Snapshot, it source.Item) ready.Snapshot {
 	items := make(map[string]source.Item, len(snap.Items)+1)
 	for id, item := range snap.Items {
 		items[id] = item
+	}
+	if _, already := snap.MirrorStates[it.ID]; !already {
+		if prev, ok := snap.Items[it.ID]; ok && prev.State != "" && prev.State != it.State {
+			mirrorStates := make(map[string]string, len(snap.MirrorStates)+1)
+			for id, state := range snap.MirrorStates {
+				mirrorStates[id] = state
+			}
+			mirrorStates[it.ID] = prev.State
+			snap.MirrorStates = mirrorStates
+		}
 	}
 	items[it.ID] = it
 	snap.Items = items

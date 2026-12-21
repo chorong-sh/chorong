@@ -121,7 +121,7 @@ func TestStartUnclaimableRefusesBeforeAnyWrite(t *testing.T) {
 			if err == nil {
 				t.Fatal("Start() = nil, want unclaimable error")
 			}
-			if !strings.Contains(err.Error(), "claimable: no transition to In Progress; available: Doing, Closed") {
+			if !strings.Contains(err.Error(), "claimable: no transition to In Progress from To Do; available: Doing, Closed") {
 				t.Fatalf("err = %v", err)
 			}
 			if h.src.inner.Items[h.id].State != "To Do" || h.src.inner.Items[h.id].Assignee != "" {
@@ -222,5 +222,47 @@ func TestStartPerProjectMappingClaimsMappedTransition(t *testing.T) {
 	}
 	if claim.State != store.Started {
 		t.Fatalf("claim state = %s, want started", claim.State)
+	}
+}
+
+func TestStartUnclaimableLiveDiffersFromMirrorNamesBothStatuses(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		name := "normal"
+		if force {
+			name = "force"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newWorkflowHarness(t)
+			h.starter.Cfg.ReadyStatuses = []string{"To Do", "Not Started"}
+			// Mirror says "To Do" (claimable in cached graph), while live is "Not Started"
+			// with no transition path to "In Progress".
+			live := h.src.inner.Items[h.id]
+			live.State = "Not Started"
+			h.src.inner.Items[h.id] = live
+
+			h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+				{Project: "PRJ", Workflow: "Task"}: {
+					"To Do": {{ID: "11", Name: "Start", To: "In Progress"}},
+					"Not Started": {
+						{ID: "12", Name: "Cancel", To: "Closed", ToDone: true},
+					},
+				},
+			}
+			h.snap.Workflows = h.src.inner.Workflows
+
+			err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true, Force: force})
+			if err == nil {
+				t.Fatal("Start() = nil, want unclaimable error")
+			}
+			want := "claimable: no transition to In Progress from Not Started (mirror: To Do); available: Closed"
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %q, want substring %q", err.Error(), want)
+			}
+			for _, c := range h.src.inner.Calls {
+				if c.Method == "Claim" || c.Method == "ClaimWithOptions" || c.Method == "PostClaimComment" {
+					t.Fatalf("unexpected write call %s: %+v", c.Method, h.src.inner.Calls)
+				}
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@
 package ready
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -31,6 +32,9 @@ type Snapshot struct {
 	// Workflows holds cached workflow transition graphs keyed by (Project, Workflow).
 	// Nil or absent entries skip the claimable check (for example on GitHub sources).
 	Workflows map[source.WorkflowKey]source.WorkflowGraph
+	// MirrorStates optionally holds the local mirror's status for an item when
+	// evaluating against a freshly fetched live item.
+	MirrorStates map[string]string
 	// Now is the clock for the not-before rule. Zero uses time.Now.
 	Now time.Time
 }
@@ -276,6 +280,12 @@ func ClaimPathFor(it source.Item, snap Snapshot, cfg config.Source) (source.Clai
 	}
 	path, err := source.FindClaimPath(it.State, targetStatus, targetTransition, graph)
 	if err != nil {
+		var noPath *source.NoClaimPathError
+		if errors.As(err, &noPath) {
+			if mirror := snap.MirrorStates[it.ID]; mirror != "" && mirror != it.State {
+				noPath.Mirror = mirror
+			}
+		}
 		return source.ClaimPath{}, true, err //nolint:wrapcheck // caller formats ready check or start error
 	}
 	return path, true, nil

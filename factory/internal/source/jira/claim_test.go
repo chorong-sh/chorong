@@ -425,8 +425,14 @@ func TestJiraTransitionsPerProjectAndMultiStepClaim(t *testing.T) {
 	})
 
 	t.Run("multi-step claim executes each step in order before assign", func(t *testing.T) {
+		step2Transitions := `{
+			"transitions": [
+				{"id": "21", "name": "Start", "to": {"name": "In Progress"}}
+			]
+		}`
 		src, fake := writeSourceInMemory(t, map[string][]response{
-			http.MethodGet + " /rest/api/3/issue/PRJ-1": {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1":             {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, step2Transitions)},
 			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
 				{status: http.StatusNoContent},
 				{status: http.StatusNoContent},
@@ -447,17 +453,196 @@ func TestJiraTransitionsPerProjectAndMultiStepClaim(t *testing.T) {
 			t.Fatalf("ClaimWithOptions() error = %v", err)
 		}
 		recs := finishWrite(t, fake)
-		if len(recs) != 5 {
-			t.Fatalf("requests = %d, want 5", len(recs))
+		if len(recs) != 6 {
+			t.Fatalf("requests = %d, want 6", len(recs))
+		}
+		assertEmptyCall(t, recs[0], http.MethodGet, "/rest/api/3/issue/PRJ-1")
+		assertJSONCall(t, recs[1], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"11"}}`)
+		assertEmptyCall(t, recs[2], http.MethodGet, "/rest/api/3/issue/PRJ-1/transitions")
+		assertJSONCall(t, recs[3], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"21"}}`)
+		assertJSONCall(t, recs[5], http.MethodPut, "/rest/api/3/issue/PRJ-1/assignee", `{"accountId":"`+testAccount+`"}`)
+	})
+
+	t.Run("two-step claim reads second step id live when absent from first read", func(t *testing.T) {
+		notStartedIssue := strings.ReplaceAll(claimIssueToDo, `"To Do"`, `"Not Started"`)
+		firstReadTransitions := `{
+			"transitions": [
+				{"id": "11", "name": "Validate", "to": {"name": "To Do"}}
+			]
+		}`
+		afterStepOneTransitions := `{
+			"transitions": [
+				{"id": "55", "name": "Start Work", "to": {"name": "In Progress"}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1": {jsonBody(http.StatusOK, notStartedIssue)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {
+				jsonBody(http.StatusOK, firstReadTransitions),
+				jsonBody(http.StatusOK, afterStepOneTransitions),
+			},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+				{status: http.StatusNoContent},
+			},
+			http.MethodGet + " " + myselfPath:                    {okFixture(t, "myself.json")},
+			http.MethodPut + " /rest/api/3/issue/PRJ-1/assignee": {{status: http.StatusNoContent}},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         true,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		// Simulate first live read before claim: only step 1's transition is visible.
+		firstLive, err := src.Transitions(context.Background(), "PRJ-1")
+		if err != nil {
+			t.Fatalf("Transitions() error = %v", err)
+		}
+		if len(firstLive) != 1 || firstLive[0].ID != "11" {
+			t.Fatalf("firstLive = %+v", firstLive)
+		}
+		// Second step has no id yet (absent from first live read).
+		steps := []source.ClaimStep{
+			{From: "Not Started", To: "To Do", Transition: firstLive[0]},
+			{From: "To Do", To: "In Progress", Transition: source.Transition{Name: "Start Work", To: "In Progress"}},
+		}
+		if err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps}); err != nil {
+			t.Fatalf("ClaimWithOptions() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 7 {
+			t.Fatalf("requests = %d, want 7", len(recs))
+		}
+		assertEmptyCall(t, recs[0], http.MethodGet, "/rest/api/3/issue/PRJ-1/transitions")
+		assertEmptyCall(t, recs[1], http.MethodGet, "/rest/api/3/issue/PRJ-1")
+		assertJSONCall(t, recs[2], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"11"}}`)
+		assertEmptyCall(t, recs[3], http.MethodGet, "/rest/api/3/issue/PRJ-1/transitions")
+		assertJSONCall(t, recs[4], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"55"}}`)
+		assertJSONCall(t, recs[6], http.MethodPut, "/rest/api/3/issue/PRJ-1/assignee", `{"accountId":"`+testAccount+`"}`)
+	})
+
+	t.Run("multi-step claim prefers live transition id over differing cached id", func(t *testing.T) {
+		afterStepOneTransitions := `{
+			"transitions": [
+				{"id": "21", "name": "Close", "to": {"name": "Closed"}},
+				{"id": "51", "name": "In Progress", "to": {"name": "In Progress"}},
+				{"id": "99", "name": "Start Work", "to": {"name": "In Progress"}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1":             {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, afterStepOneTransitions)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+				{status: http.StatusNoContent},
+			},
+			http.MethodGet + " " + myselfPath:                    {okFixture(t, "myself.json")},
+			http.MethodPut + " /rest/api/3/issue/PRJ-1/assignee": {{status: http.StatusNoContent}},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         true,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		// Step 2 has cached ID "21" (which on this issue type maps to Close!),
+		// while the live transition named "Start Work" has ID "99".
+		steps := []source.ClaimStep{
+			{From: "To Do", To: "Selected", Transition: source.Transition{ID: "11", Name: "Select", To: "Selected"}},
+			{From: "Selected", To: "In Progress", Transition: source.Transition{ID: "21", Name: "Start Work", To: "In Progress"}},
+		}
+		if err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps}); err != nil {
+			t.Fatalf("ClaimWithOptions() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 6 {
+			t.Fatalf("requests = %d, want 6", len(recs))
 		}
 		assertJSONCall(t, recs[1], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"11"}}`)
-		assertJSONCall(t, recs[2], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"21"}}`)
-		assertJSONCall(t, recs[4], http.MethodPut, "/rest/api/3/issue/PRJ-1/assignee", `{"accountId":"`+testAccount+`"}`)
+		assertEmptyCall(t, recs[2], http.MethodGet, "/rest/api/3/issue/PRJ-1/transitions")
+		assertJSONCall(t, recs[3], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"99"}}`)
+	})
+
+	t.Run("multi-step claim falls back to target status when live transition name differs", func(t *testing.T) {
+		afterStepOneTransitions := `{
+			"transitions": [
+				{"id": "88", "name": "Begin Progress", "to": {"name": "In Progress"}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1":             {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, afterStepOneTransitions)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+				{status: http.StatusNoContent},
+			},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         false,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		steps := []source.ClaimStep{
+			{From: "To Do", To: "Selected", Transition: source.Transition{ID: "11", Name: "Select", To: "Selected"}},
+			{From: "Selected", To: "In Progress", Transition: source.Transition{ID: "21", Name: "Start Work", To: "In Progress"}},
+		}
+		if err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps}); err != nil {
+			t.Fatalf("ClaimWithOptions() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 4 {
+			t.Fatalf("requests = %d, want 4", len(recs))
+		}
+		assertJSONCall(t, recs[3], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"88"}}`)
+	})
+
+	t.Run("multi-step missing transition after step one reports partial failure with current status", func(t *testing.T) {
+		afterStepOneTransitions := `{
+			"transitions": [
+				{"id": "21", "name": "Cancel", "to": {"name": "Cancelled"}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1":             {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, afterStepOneTransitions)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+			},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         true,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		steps := []source.ClaimStep{
+			{From: "To Do", To: "Selected", Transition: source.Transition{ID: "11", Name: "Select", To: "Selected"}},
+			{From: "Selected", To: "In Progress", Transition: source.Transition{ID: "21", Name: "Start Work", To: "In Progress"}},
+		}
+		err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps})
+		var pce *source.PartialClaimError
+		if !errors.As(err, &pce) {
+			t.Fatalf("err = %v, want *source.PartialClaimError", err)
+		}
+		if pce.StepIndex != 2 || pce.CurrentStatus != "Selected" || len(pce.Completed) != 1 {
+			t.Fatalf("PartialClaimError = %+v", pce)
+		}
+		if !strings.Contains(err.Error(), `item left in status "Selected"`) {
+			t.Fatalf("err = %q", err.Error())
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 3 {
+			t.Fatalf("requests = %d, want 3 (no step-2 POST or assign)", len(recs))
+		}
 	})
 
 	t.Run("multi-step partial failure reports failed step and resulting status without assigning", func(t *testing.T) {
+		step2Transitions := `{
+			"transitions": [
+				{"id": "21", "name": "Start", "to": {"name": "In Progress"}}
+			]
+		}`
 		src, fake := writeSourceInMemory(t, map[string][]response{
-			http.MethodGet + " /rest/api/3/issue/PRJ-1": {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1":             {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, step2Transitions)},
 			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
 				{status: http.StatusNoContent},
 				jsonBody(http.StatusBadRequest, `{"errorMessages":["transition blocked"]}`),
@@ -484,8 +669,8 @@ func TestJiraTransitionsPerProjectAndMultiStepClaim(t *testing.T) {
 			t.Fatalf("err = %q", err.Error())
 		}
 		recs := finishWrite(t, fake)
-		if len(recs) != 3 {
-			t.Fatalf("requests = %d, want 3 (no assign call)", len(recs))
+		if len(recs) != 4 {
+			t.Fatalf("requests = %d, want 4 (no assign call)", len(recs))
 		}
 	})
 }

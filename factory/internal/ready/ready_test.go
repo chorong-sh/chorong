@@ -106,7 +106,7 @@ func TestEvaluateRunsEveryRule(t *testing.T) {
 		{Rule: RuleLabels, Detail: "missing agent-ready; excluded needs-human"},
 		{Rule: RuleAssignee, Detail: `assignee "bob", want empty or "alice"`},
 		{Rule: RuleStatus, Detail: `status "Review" not in ready_statuses`},
-		{Rule: RuleClaimable, Detail: "no transition to In Progress; available: Done"},
+		{Rule: RuleClaimable, Detail: "no transition to In Progress from Review; available: Done"},
 		{Rule: RuleTrust, Detail: `untrusted author "mallory" requires status in [Todo] (got "Review"); untrusted author "mallory" requires locked issue`},
 		{Rule: RuleBlockers, Detail: "blocker PRJ-9 not in mirror"},
 		{Rule: RuleParent, Detail: "parent PRJ-100 is done"},

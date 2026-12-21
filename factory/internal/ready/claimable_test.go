@@ -27,7 +27,7 @@ func TestCheckClaimable(t *testing.T) {
 		if got.Ready {
 			t.Fatal("Ready = true, want false")
 		}
-		assertRule(t, got, RuleClaimable, false, "no transition to In Progress; available: Doing, Cancelled")
+		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from To Do; available: Doing, Cancelled")
 		open, blocked, notEligible := Classify(got)
 		if open != 1 || blocked != 0 || notEligible != 1 {
 			t.Fatalf("Classify = (%d, %d, %d), want (1, 0, 1)", open, blocked, notEligible)
@@ -109,6 +109,26 @@ func TestCheckClaimable(t *testing.T) {
 		if got.Ready {
 			t.Fatal("Ready = true, want false")
 		}
-		assertRule(t, got, RuleClaimable, false, "no transition to In Progress; available: Rejected")
+		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from To Do; available: Rejected")
+	})
+
+	t.Run("mirror status differing from live status is included in detail", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		it.State = "Not Started"
+		snap.MirrorStates = map[string]string{it.ID: "To Do"}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Task"}: {
+				"Not Started": {{ID: "11", Name: "Cancel", To: "Cancelled", ToDone: true}},
+			},
+		}
+		c := CheckClaimable(it, snap, cfg)
+		if c.Pass {
+			t.Fatal("CheckClaimable passed, want false")
+		}
+		want := "no transition to In Progress from Not Started (mirror: To Do); available: Cancelled"
+		if c.Detail != want {
+			t.Fatalf("Detail = %q, want %q", c.Detail, want)
+		}
 	})
 }

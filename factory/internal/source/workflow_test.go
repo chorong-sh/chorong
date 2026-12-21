@@ -148,7 +148,7 @@ func TestFindClaimPath(t *testing.T) {
 		if !errors.As(err, &noPath) {
 			t.Fatalf("err = %v, want *NoClaimPathError", err)
 		}
-		if want := "no transition to In Progress; available: Done"; err.Error() != want {
+		if want := "no transition to In Progress from To Do; available: Done"; err.Error() != want {
 			t.Fatalf("err = %q, want %q", err.Error(), want)
 		}
 	})
@@ -164,7 +164,7 @@ func TestFindClaimPath(t *testing.T) {
 		if !errors.As(err, &noPath) {
 			t.Fatalf("err = %v, want *NoClaimPathError", err)
 		}
-		if !strings.Contains(err.Error(), "no transition to In Progress; available: Selected, Doing") {
+		if !strings.Contains(err.Error(), "no transition to In Progress from To Do; available: Selected, Doing") {
 			t.Fatalf("err = %q", err.Error())
 		}
 	})
@@ -187,8 +187,44 @@ func TestFindClaimPath(t *testing.T) {
 
 	t.Run("no transitions at all reports available none", func(t *testing.T) {
 		_, err := FindClaimPath("To Do", "In Progress", "", WorkflowGraph{})
-		if err == nil || err.Error() != "no transition to In Progress; available: none" {
+		if err == nil || err.Error() != "no transition to In Progress from To Do; available: none" {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestNoClaimPathErrorFormatting(t *testing.T) {
+	tests := []struct {
+		name string
+		err  NoClaimPathError
+		want string
+	}{
+		{
+			name: "live status only",
+			err:  NoClaimPathError{Target: "In Progress", From: "Not Started", Available: []string{"Closed"}},
+			want: "no transition to In Progress from Not Started; available: Closed",
+		},
+		{
+			name: "live differs from mirror",
+			err:  NoClaimPathError{Target: "In Progress", From: "Not Started", Mirror: "To Do", Available: []string{"Closed"}},
+			want: "no transition to In Progress from Not Started (mirror: To Do); available: Closed",
+		},
+		{
+			name: "live matches mirror omits mirror suffix",
+			err:  NoClaimPathError{Target: "In Progress", From: "To Do", Mirror: "To Do", Available: []string{"Closed"}},
+			want: "no transition to In Progress from To Do; available: Closed",
+		},
+		{
+			name: "empty from omits from clause",
+			err:  NoClaimPathError{Target: "In Progress"},
+			want: "no transition to In Progress; available: none",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.err.Error(); got != tc.want {
+				t.Errorf("Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

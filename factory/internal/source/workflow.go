@@ -90,6 +90,7 @@ func FormatClaimPath(statuses []string) string {
 type NoClaimPathError struct {
 	Target    string
 	From      string
+	Mirror    string
 	Available []string
 }
 
@@ -98,7 +99,16 @@ func (e *NoClaimPathError) Error() string {
 	if len(e.Available) > 0 {
 		avail = strings.Join(e.Available, ", ")
 	}
-	return fmt.Sprintf("no transition to %s; available: %s", e.Target, avail)
+	var b strings.Builder
+	fmt.Fprintf(&b, "no transition to %s", e.Target)
+	if e.From != "" {
+		fmt.Fprintf(&b, " from %s", e.From)
+	}
+	if e.Mirror != "" && e.Mirror != e.From {
+		fmt.Fprintf(&b, " (mirror: %s)", e.Mirror)
+	}
+	fmt.Fprintf(&b, "; available: %s", avail)
+	return b.String()
 }
 
 // PartialClaimError reports that a multi-step claim failed partway through,
