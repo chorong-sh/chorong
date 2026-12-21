@@ -552,11 +552,151 @@ func TestRunTeamRequestsParallelWithLease(t *testing.T) {
 		if d.Decision != TeamRequestDecisionDispatch {
 			t.Errorf("PR #%d decision = %+v, want dispatch", d.Number, d)
 		}
+		if !strings.HasPrefix(d.Prompt, "Shared checkout:") {
+			t.Errorf("PR #%d non-slash prompt should lead with lease instruction:\n%s", d.Number, d.Prompt)
+		}
 		if !strings.Contains(d.Prompt, "agentbus lease claim") {
 			t.Errorf("PR #%d prompt missing lease instruction:\n%s", d.Number, d.Prompt)
 		}
 		if !strings.Contains(d.Prompt, "Pre-review acme/security on #") {
 			t.Errorf("PR #%d prompt missing rendered template:\n%s", d.Number, d.Prompt)
 		}
+	}
+}
+
+func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
+	t.Parallel()
+
+	pr := fixtureTeamRequestPR(123, "head1", "Team:security")
+	baseCfg := config.Defaults()
+	baseCfg.DispatchLeaseInstruction = "Claim PR #{number} before editing; release after."
+
+	tests := []struct {
+		name        string
+		maxParallel int
+		prompt      string
+		suffix      string
+		want        string
+	}{
+		{
+			name:        "slash command in parallel mode with suffix",
+			maxParallel: 2,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "Extra suffix.",
+			want:        "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.\n\nExtra suffix.",
+		},
+		{
+			name:        "slash command in parallel mode without suffix",
+			maxParallel: 2,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "",
+			want:        "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.",
+		},
+		{
+			name:        "slash command in serial mode with suffix",
+			maxParallel: 1,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "Extra suffix.",
+			want:        "/pre-review acme/security #123\n\nExtra suffix.",
+		},
+		{
+			name:        "non-slash template in parallel mode with suffix",
+			maxParallel: 2,
+			prompt:      "Pre-review acme/security on #123",
+			suffix:      "Extra suffix.",
+			want:        "Claim PR #123 before editing; release after.\n\nPre-review acme/security on #123\n\nExtra suffix.",
+		},
+		{
+			name:        "mid-string slash in parallel mode with suffix",
+			maxParallel: 2,
+			prompt:      "Run /pre-review for acme/security on #123",
+			suffix:      "Extra suffix.",
+			want:        "Claim PR #123 before editing; release after.\n\nRun /pre-review for acme/security on #123\n\nExtra suffix.",
+		},
+		{
+			name:        "non-slash template in serial mode with suffix",
+			maxParallel: 1,
+			prompt:      "Pre-review acme/security on #123",
+			suffix:      "Extra suffix.",
+			want:        "Pre-review acme/security on #123\n\nExtra suffix.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := baseCfg
+			cfg.DispatchMaxParallel = tc.maxParallel
+			cfg.PromptSuffix = tc.suffix
+			prCopy := pr
+			cand := Candidate{
+				Repo:        pr.Repo,
+				Number:      pr.Number,
+				PR:          &prCopy,
+				TeamRequest: &TeamRequestTarget{Team: "acme/security", Prompt: tc.prompt},
+			}
+			got := renderCandidatePrompt(cfg, Request{}, cand, "")
+			if got != tc.want {
+				t.Fatalf("renderCandidatePrompt() =\n%q\nwant:\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunTeamRequestsParallelSlashCommand(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	checkout := gitRepo(t)
+	cfg := config.Defaults()
+	cfg.DryRun = false
+	cfg.StateFile = filepath.Join(dir, "state.json")
+	cfg.Policy.LedgerFile = filepath.Join(dir, "ledger.jsonl")
+	cfg.GatePoll = time.Millisecond
+	cfg.DispatchMaxParallel = 2
+	cfg.GateLease = "required"
+	cfg.Checkout = checkout
+	cfg.DispatchLeaseInstruction = "Claim PR #{number} before editing; release after."
+	cfg.PromptSuffix = "Follow repo rules."
+	cfg.TeamRequestDispatch = config.PolicyAuto
+	cfg.TeamRequestTeams = []string{"acme/security"}
+	cfg.TeamRequestPromptTemplate = "/pre-review {{.Team}} #{{.Number}}"
+
+	pr := fixtureTeamRequestPR(123, "h1", "Team:security")
+	pr.Tab = &scan.Tab{TabID: "t1", PaneID: strPtr("p1"), AgentStatus: "idle"}
+
+	store := FileStore{Path: cfg.StateFile}
+	lgr := &ledger.Store{Path: cfg.Policy.LedgerFile}
+	clk := &fakeClock{now: fixtureNow}
+
+	ctx := WithProbes(context.Background(), Probes{
+		Lease: &fakeLease{guarded: true, status: LeaseStatus{State: "free"}},
+	})
+	var sentPrompt string
+	h := newConcurrentHerdr()
+	h.postStatuses["p1"] = "idle"
+	h.onPrompt = func(_ context.Context, _, prompt string) herdr.PromptOutcome {
+		sentPrompt = prompt
+		return herdr.PromptOutcome{Status: herdr.PromptMatched}
+	}
+
+	doc, err := RunTeamRequests(ctx, h, store, cfg, TeamRequestOptions{
+		Doc:     scan.Document{PRs: []scan.PR{pr}},
+		Ledger:  lgr,
+		Clock:   clk,
+		Sleeper: &fakeSleeper{clock: clk},
+	}, fixtureNow)
+	if err != nil {
+		t.Fatalf("RunTeamRequests() error = %v", err)
+	}
+	wantPrompt := "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.\n\nFollow repo rules."
+	if len(doc.Decisions) != 1 || doc.Decisions[0].Decision != TeamRequestDecisionDispatch {
+		t.Fatalf("decisions = %+v, want 1 dispatch", doc.Decisions)
+	}
+	if doc.Decisions[0].Prompt != wantPrompt {
+		t.Fatalf("decision prompt =\n%q\nwant:\n%q", doc.Decisions[0].Prompt, wantPrompt)
+	}
+	if sentPrompt != wantPrompt {
+		t.Fatalf("herdr received prompt =\n%q\nwant:\n%q", sentPrompt, wantPrompt)
 	}
 }

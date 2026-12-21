@@ -1260,7 +1260,7 @@ func evaluateDry(c Candidate, cfg config.Config, st State, req Request, now time
 func renderCandidatePrompt(cfg config.Config, req Request, c Candidate, bodyPath string) string {
 	pr := *c.PR
 	if c.TeamRequest != nil {
-		body := applyLeaseInstruction(c.TeamRequest.Prompt, pr, cfg)
+		body := applyTeamRequestLeaseInstruction(c.TeamRequest.Prompt, pr, cfg)
 		if cfg.PromptSuffix == "" {
 			return body
 		}

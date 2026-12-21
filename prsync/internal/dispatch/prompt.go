@@ -106,15 +106,35 @@ func RenderHint(tmpl string, pr scan.PR, cfg config.Config, hint string) string 
 	return strings.ReplaceAll(out, "{hint}", hint)
 }
 
+// renderedLeaseInstruction returns the trimmed dispatch_lease_instruction in
+// parallel mode (DispatchMaxParallel > 1), or "" otherwise.
+func renderedLeaseInstruction(pr scan.PR, cfg config.Config) string {
+	if cfg.DispatchMaxParallel <= 1 {
+		return ""
+	}
+	return strings.TrimSpace(Render(cfg.DispatchLeaseInstruction, pr, cfg))
+}
+
 // applyLeaseInstruction prepends the configured dispatch_lease_instruction to
 // body in parallel mode (DispatchMaxParallel > 1).
 func applyLeaseInstruction(body string, pr scan.PR, cfg config.Config) string {
-	if cfg.DispatchMaxParallel <= 1 {
-		return body
-	}
-	inst := strings.TrimSpace(Render(cfg.DispatchLeaseInstruction, pr, cfg))
+	inst := renderedLeaseInstruction(pr, cfg)
 	if inst == "" {
 		return body
+	}
+	return inst + "\n\n" + body
+}
+
+// applyTeamRequestLeaseInstruction places the configured
+// dispatch_lease_instruction after body in parallel mode when body starts with
+// a slash command ("/"), and prepends it otherwise.
+func applyTeamRequestLeaseInstruction(body string, pr scan.PR, cfg config.Config) string {
+	inst := renderedLeaseInstruction(pr, cfg)
+	if inst == "" {
+		return body
+	}
+	if strings.HasPrefix(body, "/") {
+		return body + "\n\n" + inst
 	}
 	return inst + "\n\n" + body
 }
