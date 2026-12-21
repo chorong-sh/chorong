@@ -461,6 +461,18 @@ func agyIdleScreen(lines ...string) string {
 		"⏳ 84.4% rem | 🔄 Reset: 15m | 📅 96.0% rem | 🔄 Reset: 6d 19h\n"
 }
 
+func agyBackgroundTasksScreen(bgTasks []string, lines ...string) string {
+	parts := []string{"● Done.", testRule}
+	parts = append(parts, lines...)
+	parts = append(parts, testRule)
+	parts = append(parts, bgTasks...)
+	parts = append(parts, testRule,
+		"🤖 Gemini Neon (High) | 💾 89.1K/1.0M (8.5%) | 🌿 (main)",
+		"⏳ 84.4% rem | 🔄 Reset: 15m | 📅 96.0% rem | 🔄 Reset: 6d 19h",
+	)
+	return strings.Join(parts, "\n") + "\n"
+}
+
 func TestAgyDetectBuiltinsAndCustomRules(t *testing.T) {
 	permission := "Command\n" + testRule + "\n\nReason: The command sends a prompt.\nRequesting permission for:\n   herdr agent prompt wR:p1 \"hello\"\n\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow\n  3. No, cancel\n\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\n🤖 Gemini 4 Hydrogen (Medium) | 🌿 (main)\n⏳ 84.6% rem | 🔄 Reset: 39m\n"
 	permissionAfterHistory := testRule + "\n> earlier user prompt\n● Ran 1 command\n" + permission
@@ -654,6 +666,175 @@ func TestAgyComposerParsingAndPlaceholders(t *testing.T) {
 			draft, draftOK := AgyComposerDraftText(tt.screen, placeholders)
 			if draftOK != tt.wantOK || draft != tt.wantDraft {
 				t.Fatalf("AgyComposerDraftText = %q, %v; want %q, %v", draft, draftOK, tt.wantDraft, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestAgyComposerBackgroundTasks(t *testing.T) {
+	placeholders := EffectivePlaceholders([]string{"Type your message or @path/to/file"})
+	twoTasks := []string{
+		"  ● [03:32:44] cron (every 30 minutes) running",
+		"  ● [03:32:39] factory run --apply --source github:tactics --interval 1m running",
+	}
+	threeTasksANSI := []string{
+		"  \x1b[32m●\x1b[0m [03:32:44] cron (every 30 minutes) \x1b[2mrunning\x1b[0m",
+		"  \x1b[32m●\x1b[0m [03:32:39] factory run --apply --source github:tactics --interval 1m \x1b[2mrunning\x1b[0m",
+		"  \x1b[32m●\x1b[0m [03:35:10] bazel test //agentbus/... \x1b[2mrunning\x1b[0m",
+	}
+	wrappedTasks := []string{
+		"  ● [03:32:44] cron (every 30 minutes) running",
+		"  ● [03:32:39] factory run --apply --source github:tactics",
+		"    --interval 1m running",
+	}
+	noThirdRuleTasks := strings.Join([]string{
+		"● Done.",
+		testRule,
+		">",
+		testRule,
+		"  ● [03:32:44] cron (every 30 minutes) running",
+		"  ● [03:32:39] factory run --apply --source github:tactics --interval 1m running",
+		"  ● [03:35:10] bazel test //agentbus/... running",
+		"🤖 Gemini Neon (High) | 💾 89.1K/1.0M (8.5%) | 🌿 (main)",
+		"⏳ 84.4% rem | 🔄 Reset: 15m | 📅 96.0% rem | 🔄 Reset: 6d 19h",
+	}, "\n") + "\n"
+
+	tests := []struct {
+		name           string
+		screen         string
+		wantEmpty      bool
+		wantOK         bool
+		wantDraft      string
+		wantDialog     bool
+		wantDialogRule string
+	}{
+		{
+			name:      "empty composer with 2 background tasks and statusline",
+			screen:    agyBackgroundTasksScreen(twoTasks, ">"),
+			wantEmpty: true,
+			wantOK:    true,
+			wantDraft: "",
+		},
+		{
+			name:      "empty ansi composer with 3 background tasks and CRLF",
+			screen:    strings.ReplaceAll(agyBackgroundTasksScreen(threeTasksANSI, "\x1b[0m\x1b[38;5;12m>\x1b[0m"), "\n", "\r\n"),
+			wantEmpty: true,
+			wantOK:    true,
+			wantDraft: "",
+		},
+		{
+			name:      "non-empty draft with background tasks and statusline",
+			screen:    agyBackgroundTasksScreen(threeTasksANSI, "\x1b[0m\x1b[38;5;12m> \x1b[0mplease check #191"),
+			wantEmpty: false,
+			wantOK:    true,
+			wantDraft: " please check #191",
+		},
+		{
+			name:      "multiline draft with background tasks",
+			screen:    agyBackgroundTasksScreen(twoTasks, "> first line", "  second line"),
+			wantEmpty: false,
+			wantOK:    true,
+			wantDraft: " first line\n  second line",
+		},
+		{
+			name:      "shell mode draft with background tasks",
+			screen:    agyBackgroundTasksScreen(twoTasks, "!git status"),
+			wantEmpty: false,
+			wantOK:    true,
+			wantDraft: "!git status",
+		},
+		{
+			name:      "dim placeholder with background tasks counts as empty",
+			screen:    agyBackgroundTasksScreen(twoTasks, "\x1b[0m\x1b[38;5;12m> \x1b[0m\x1b[2mType your message or @path/to/file\x1b[0m"),
+			wantEmpty: true,
+			wantOK:    true,
+			wantDraft: "",
+		},
+		{
+			name:      "wrapped background task line between extra rules",
+			screen:    agyBackgroundTasksScreen(wrappedTasks, ">"),
+			wantEmpty: true,
+			wantOK:    true,
+			wantDraft: "",
+		},
+		{
+			name:      "3 background tasks below composer rule without third rule",
+			screen:    noThirdRuleTasks,
+			wantEmpty: true,
+			wantOK:    true,
+			wantDraft: "",
+		},
+		{
+			name: "live permission dialog below older composer box is rejected",
+			screen: testRule + "\n>\n" + testRule + "\n" +
+				"Run this command?\n" +
+				"> 1. Yes, run command\n" +
+				"  2. No, cancel\n" +
+				"  ↑/↓ Navigate · tab Amend\n" +
+				"🤖 Gemini Neon (High) | 🌿 (main)\n" +
+				"⏳ 84.4% rem | 🔄 Reset: 15m\n",
+			wantOK:         false,
+			wantDialog:     true,
+			wantDialogRule: "permission prompt",
+		},
+		{
+			name: "short 3-line dialog below older composer box is rejected",
+			screen: testRule + "\n>\n" + testRule + "\n" +
+				"Run this command?\n" +
+				"> 1. Yes, run command\n" +
+				"  2. No, cancel\n",
+			wantOK:         false,
+			wantDialog:     true,
+			wantDialogRule: "permission prompt",
+		},
+		{
+			name: "live dialog below background task block and third rule is rejected",
+			screen: agyBackgroundTasksScreen(twoTasks, ">") +
+				"Run this command?\n" +
+				"> 1. Yes, run command\n" +
+				"  2. No, cancel\n" +
+				"  ↑/↓ Navigate · tab Amend\n",
+			wantOK:         false,
+			wantDialog:     true,
+			wantDialogRule: "permission prompt",
+		},
+		{
+			name: "dialog between second and third rule is not treated as background tasks",
+			screen: agyBackgroundTasksScreen([]string{
+				"Run this command?",
+				"> 1. Yes, run command",
+				"  2. No, cancel",
+			}, ">"),
+			wantOK:         false,
+			wantDialog:     true,
+			wantDialogRule: "permission prompt",
+		},
+		{
+			name: "assistant output between second and third rule is not treated as background tasks",
+			screen: agyBackgroundTasksScreen([]string{
+				"● Done.",
+				"● Ran 1 command",
+			}, ">"),
+			wantOK: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			empty, ok := AgyComposerEmpty(tt.screen, placeholders)
+			if empty != tt.wantEmpty || ok != tt.wantOK {
+				t.Fatalf("AgyComposerEmpty = %v, %v; want %v, %v", empty, ok, tt.wantEmpty, tt.wantOK)
+			}
+			draft, draftOK := AgyComposerDraftText(tt.screen, placeholders)
+			if draftOK != tt.wantOK || draft != tt.wantDraft {
+				t.Fatalf("AgyComposerDraftText = %q, %v; want %q, %v", draft, draftOK, tt.wantDraft, tt.wantOK)
+			}
+			gotDialog, dialogOK := Detect("agy", tt.screen, nil)
+			if dialogOK != tt.wantDialog {
+				t.Fatalf("Detect = %+v, %v; want dialog=%v", gotDialog, dialogOK, tt.wantDialog)
+			}
+			if tt.wantDialog && gotDialog.Rule != tt.wantDialogRule {
+				t.Fatalf("Detect rule = %q, want %q", gotDialog.Rule, tt.wantDialogRule)
 			}
 		})
 	}

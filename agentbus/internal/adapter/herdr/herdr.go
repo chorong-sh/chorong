@@ -319,7 +319,7 @@ func (a *Adapter) ComposerInfo(ctx context.Context, raw string) (string, string,
 		if !ok {
 			// ComposerEmpty judges a scrolled pane by the box at the
 			// bottom of the buffer, so the draft is read from there too.
-			if recent, scrolled := a.scrolledRecent(ctx, machine, pane); scrolled {
+			if recent, scrolled := a.scrolledRecent(ctx, machine, pane, item.Agent); scrolled {
 				text, ok = a.draftText(item.Agent, recent)
 			}
 		}
@@ -362,7 +362,7 @@ func (a *Adapter) PostErrorResend(ctx context.Context, raw string) (bool, error)
 			return dialog.IsPostErrorResendPlaceholder(matched), nil
 		}
 		if _, parsed := dialog.ClaudeComposerDraftText(stdout, placeholders); !parsed {
-			if recent, scrolled := a.scrolledRecent(ctx, machine, pane); scrolled {
+			if recent, scrolled := a.scrolledRecent(ctx, machine, pane, item.Agent); scrolled {
 				if matched, ok := dialog.ClaudeComposerPlaceholder(recent, placeholders); ok {
 					return dialog.IsPostErrorResendPlaceholder(matched), nil
 				}
@@ -396,7 +396,7 @@ func (a *Adapter) parseComposer(kind string, match func(string) (bool, bool), sc
 // draft-unknown. The visible read already succeeded, so a failed recent
 // read is not an error.
 func (a *Adapter) scrolledOrUnknown(ctx context.Context, machine, pane, kind string, focused bool, match func(string) (bool, bool)) (bool, string, error) {
-	stdout, ok := a.scrolledRecent(ctx, machine, pane)
+	stdout, ok := a.scrolledRecent(ctx, machine, pane, kind)
 	if !ok {
 		return false, adapter.HoldDraftUnknown, nil
 	}
@@ -417,17 +417,26 @@ func (a *Adapter) scrolledOrUnknown(ctx context.Context, machine, pane, kind str
 // whose viewport `herdr pane get` reports scrolled up. `--source recent`
 // does not follow the viewport. On a pane at the bottom with no box on
 // screen, a box in it is an old one from the scrollback and the real UI
-// is something else, so it is not trusted. Nor is it when more than
-// maxBelowBox lines follow its bottom rule: a menu or dialog is drawn
-// under it, so the box is an old one. ok is false when the pane is not
-// scrolled up, when herdr gives no scroll, or when a read fails.
-func (a *Adapter) scrolledRecent(ctx context.Context, machine, pane string) (string, bool) {
+// is something else, so it is not trusted. For Claude, more than
+// maxBelowBox lines after its bottom rule indicates a menu or dialog
+// under an old box. For agy, dialog.AgyComposerText enforces its own
+// footer rules, including background-task blocks and dialog rejection.
+// ok is false when the pane is not scrolled up, when herdr gives no
+// scroll, or when a read fails.
+func (a *Adapter) scrolledRecent(ctx context.Context, machine, pane, kind string) (string, bool) {
 	out, err := a.paneCallOn(ctx, machine, "pane get", []string{"pane", "get", pane})
 	if err != nil || !scrolledUp(out) {
 		return "", false
 	}
 	recent, err := a.readPane(ctx, machine, pane, "recent")
-	return recent, err == nil && dialog.LinesBelowRule(recent) <= maxBelowBox
+	if err != nil {
+		return "", false
+	}
+	if kind == "agy" {
+		_, ok := dialog.AgyComposerText(recent)
+		return recent, ok
+	}
+	return recent, dialog.LinesBelowRule(recent) <= maxBelowBox
 }
 
 // maxBelowBox is how many non-blank lines may follow the bottom rule of
@@ -477,7 +486,7 @@ func (a *Adapter) Probe(ctx context.Context, raw, _ string) (string, string, boo
 	if !parsed {
 		// The composer can sit below a scrolled-up viewport: read it from
 		// the bottom of the buffer, as ComposerEmpty does.
-		if bottom, scrolled := a.scrolledRecent(ctx, machine, pane); scrolled {
+		if bottom, scrolled := a.scrolledRecent(ctx, machine, pane, kind); scrolled {
 			text, parsed = a.probeComposerText(kind, bottom)
 		}
 	}

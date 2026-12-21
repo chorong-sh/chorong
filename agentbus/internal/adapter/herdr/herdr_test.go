@@ -127,6 +127,36 @@ func agyScreen(box ...string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
+func agyScreenWithBackgroundTasks(bgTasks []string, box ...string) string {
+	lines := []string{"● Done. The tests pass.", "", rule}
+	lines = append(lines, box...)
+	lines = append(lines, rule)
+	lines = append(lines, bgTasks...)
+	lines = append(lines, rule,
+		"🤖 Gemini Neon (High) | 💾 89.1K/1.0M (8.5%) | 🌿 (main)",
+		"⏳ 84.4% rem | 🔄 Reset: 15m | 📅 96.0% rem | 🔄 Reset: 6d 19h",
+	)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+var agyBgTasks = []string{
+	"  ● [03:32:44] cron (every 30 minutes) running",
+	"  ● [03:32:39] factory run --apply --source github:tactics --interval 1m running",
+	"  ● [03:35:10] bazel test //agentbus/... running",
+}
+
+func agyScreenWithUnruledBackgroundTasks(bgTasks []string, box ...string) string {
+	lines := []string{"● Done. The tests pass.", "", rule}
+	lines = append(lines, box...)
+	lines = append(lines, rule)
+	lines = append(lines, bgTasks...)
+	lines = append(lines,
+		"🤖 Gemini Neon (High) | 💾 89.1K/1.0M (8.5%) | 🌿 (main)",
+		"⏳ 84.4% rem | 🔄 Reset: 15m | 📅 96.0% rem | 🔄 Reset: 6d 19h",
+	)
+	return strings.Join(lines, "\n") + "\n"
+}
+
 func TestClaudeComposerFixtures(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -279,6 +309,13 @@ func TestComposerEmpty(t *testing.T) {
 		{name: "agy scrolled empty box focused", kind: "agy", focused: "true", screen: "garbage\n", offset: 3, recent: agyScreen(">"), wantRecent: 1, reason: adapter.HoldScrolled},
 		{name: "agy scrolled placeholder box unfocused", kind: "agy", focused: "false", screen: "garbage\n", offset: 3, recent: agyScreen("> Once fixed, resend your message"), wantRecent: 1, empty: true},
 		{name: "agy old box in scrollback, viewport at bottom", kind: "agy", focused: "false", screen: "garbage\n", recent: agyScreen(">"), reason: adapter.HoldDraftUnknown},
+		{name: "agy empty with background tasks", kind: "agy", focused: "false", screen: agyScreenWithBackgroundTasks(agyBgTasks, ">"), empty: true},
+		{name: "agy draft with background tasks", kind: "agy", focused: "false", screen: agyScreenWithBackgroundTasks(agyBgTasks, "> please hold"), reason: adapter.HoldDraft},
+		{name: "agy scrolled empty with background tasks unfocused", kind: "agy", focused: "false", screen: "garbage\n", offset: 3, recent: agyScreenWithBackgroundTasks(agyBgTasks, ">"), wantRecent: 1, empty: true},
+		{name: "agy scrolled draft with background tasks unfocused", kind: "agy", focused: "false", screen: "garbage\n", offset: 3, recent: agyScreenWithBackgroundTasks(agyBgTasks, "> please hold"), wantRecent: 1, reason: adapter.HoldDraft},
+		{name: "agy scrolled empty with background tasks focused", kind: "agy", focused: "true", screen: "garbage\n", offset: 3, recent: agyScreenWithBackgroundTasks(agyBgTasks, ">"), wantRecent: 1, reason: adapter.HoldScrolled},
+		{name: "agy scrolled empty with unruled background tasks unfocused", kind: "agy", focused: "false", screen: "garbage\n", offset: 3, recent: agyScreenWithUnruledBackgroundTasks(agyBgTasks, ">"), wantRecent: 1, empty: true},
+		{name: "agy scrolled old box above dialog unfocused", kind: "agy", focused: "false", screen: "garbage\n", offset: 3, recent: rule + "\n>\n" + rule + "\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n", wantRecent: 1, reason: adapter.HoldDraftUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -610,6 +647,9 @@ func TestAgyComposerInfoAndProbe(t *testing.T) {
 			{"box on screen", agyScreen("\x1b[0m\x1b[38;5;12m> \x1b[0mtyped here"), 0, "", "typed here", true},
 			{"scrolled up, draft at bottom", "garbage\n", 3, agyScreen("> typed below"), "typed below", true},
 			{"dim extra placeholder treated as empty", agyScreen("\x1b[0m\x1b[38;5;12m> \x1b[0m\x1b[2mType a message...\x1b[0m"), 0, "", "", true},
+			{"box with background tasks on screen", agyScreenWithBackgroundTasks(agyBgTasks, "\x1b[0m\x1b[38;5;12m> \x1b[0mtyped with bg"), 0, "", "typed with bg", true},
+			{"scrolled up, draft with background tasks at bottom", "garbage\n", 3, agyScreenWithBackgroundTasks(agyBgTasks, "> scrolled bg draft"), "scrolled bg draft", true},
+			{"scrolled up, unruled background tasks at bottom", "garbage\n", 3, agyScreenWithUnruledBackgroundTasks(agyBgTasks, "> unruled bg draft"), "unruled bg draft", true},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				ad := &Adapter{
@@ -653,6 +693,9 @@ func TestAgyComposerInfoAndProbe(t *testing.T) {
 			{"draft on screen", agyScreen("> [agentbus m-1 from ops/inbox → eng/reviewer]"), 0, "", "[agentbus m-1 from ops/inbox → eng/reviewer]", false},
 			{"placeholder treated as empty", agyScreen("> Type a message..."), 0, "", "", false},
 			{"scrolled empty box at bottom", "garbage\n", 3, agyScreen(">"), "", false},
+			{"draft with background tasks on screen", agyScreenWithBackgroundTasks(agyBgTasks, "> [agentbus m-1 from ops/inbox → eng/reviewer]"), 0, "", "[agentbus m-1 from ops/inbox → eng/reviewer]", false},
+			{"scrolled empty box with background tasks at bottom", "garbage\n", 3, agyScreenWithBackgroundTasks(agyBgTasks, ">"), "", false},
+			{"scrolled empty box with unruled background tasks at bottom", "garbage\n", 3, agyScreenWithUnruledBackgroundTasks(agyBgTasks, ">"), "", false},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				ad := &Adapter{

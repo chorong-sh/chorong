@@ -18,10 +18,14 @@ const PromptMarker = "❯"
 // AgyPromptMarker starts Antigravity CLI's input line.
 const AgyPromptMarker = ">"
 
-// maxAgyBelowBox bounds non-blank lines allowed below a live agy composer's
-// bottom horizontal rule (its status footer); more lines indicate history
-// rules above a dialog or scrolled output.
+// maxAgyBelowBox bounds non-blank status lines allowed below a live agy
+// composer's footer rule (excluding background-task entries); more lines
+// indicate history rules above a dialog or scrolled output.
 const maxAgyBelowBox = 4
+
+// maxAgyBgContinuationLines bounds wrapped continuation lines allowed after a
+// background-task entry inside Antigravity CLI's background-task footer block.
+const maxAgyBgContinuationLines = 3
 
 // PostErrorResendPlaceholder is the placeholder Claude Code shows in
 // its composer after an API error ends a turn.
@@ -107,6 +111,11 @@ var claudeMenuOption = regexp.MustCompile(`^\s*` + PromptMarker + `\s*\d+\.\s`)
 
 // agyMenuOption is the selected option of an Antigravity CLI menu.
 var agyMenuOption = regexp.MustCompile(`^\s*` + AgyPromptMarker + `\s*\d+\.\s`)
+
+// agyBackgroundTaskLine matches a background-task entry rendered by
+// Antigravity CLI below the composer box, e.g.
+// "  ● [03:32:44] cron (every 30 minutes) running".
+var agyBackgroundTaskLine = regexp.MustCompile(`^\s*●\s+\[\d{1,2}:\d{2}(?::\d{2})?\]\s+\S`)
 
 // Detect checks screen for a built-in dialog (by agent kind) or any matching
 // extra regex rule in the trailing lines. For a screen whose normal input box
@@ -246,7 +255,8 @@ func ClaudeComposerPlaceholder(screen string, placeholders []string) (string, bo
 }
 
 // AgyComposerEmpty finds Antigravity CLI's input box: the lines between the
-// last two horizontal rules, the first starting with ">". The shell-mode
+// last two horizontal rules (stepping past an optional background-task footer
+// block between extra rules), the first starting with ">". The shell-mode
 // marker "!" always counts as a draft.
 func AgyComposerEmpty(screen string, placeholders []string) (empty, ok bool) {
 	return composerEmpty(screen, AgyPromptMarker, maxAgyBelowBox, placeholders)
@@ -320,18 +330,35 @@ func parseComposerBox(screen, marker string, maxBelow int) (composerBox, bool) {
 	rawLines := strings.Split(screen, "\n")
 	plainLines := make([]string, len(rawLines))
 	for i, l := range rawLines {
-		plainLines[i] = StripANSI(l)
+		plainLines[i] = strings.TrimSuffix(StripANSI(l), "\r")
 	}
 	bottom := lastRule(plainLines, len(plainLines))
 	if bottom < 0 {
 		return composerBox{}, false
 	}
-	if maxBelow >= 0 && countNonBlankAfter(plainLines, bottom) > maxBelow {
-		return composerBox{}, false
+	if maxBelow >= 0 {
+		if marker == AgyPromptMarker {
+			below := plainLines[bottom+1:]
+			if _, isDialog := detectAgyBuiltins(below); isDialog {
+				return composerBox{}, false
+			}
+			if countNonBlankAgyFooter(below) > maxBelow {
+				return composerBox{}, false
+			}
+		} else if countNonBlankAfter(plainLines, bottom) > maxBelow {
+			return composerBox{}, false
+		}
 	}
 	top := lastRule(plainLines, bottom)
 	if top < 0 || top+1 >= bottom {
 		return composerBox{}, false
+	}
+	if marker == AgyPromptMarker && isAgyBackgroundTaskBlock(plainLines[top+1:bottom]) {
+		bottom = top
+		top = lastRule(plainLines, bottom)
+		if top < 0 || top+1 >= bottom {
+			return composerBox{}, false
+		}
 	}
 	firstPlain := plainLines[top+1]
 	switch {
@@ -593,6 +620,47 @@ func countNonBlankAfter(lines []string, rule int) int {
 		}
 	}
 	return n
+}
+
+func countNonBlankAgyFooter(lines []string) int {
+	n := 0
+	for _, line := range lines {
+		if blank(line) || agyBackgroundTaskLine.MatchString(line) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func isAgyBackgroundTaskBlock(lines []string) bool {
+	if _, isDialog := detectAgyBuiltins(lines); isDialog {
+		return false
+	}
+	hasTask := false
+	continuations := 0
+	for _, line := range lines {
+		if blank(line) {
+			continue
+		}
+		if agyBackgroundTaskLine.MatchString(line) {
+			hasTask = true
+			continuations = 0
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if !hasTask ||
+			strings.HasPrefix(trimmed, AgyPromptMarker) ||
+			strings.HasPrefix(trimmed, "!") ||
+			strings.HasPrefix(trimmed, "●") {
+			return false
+		}
+		continuations++
+		if continuations > maxAgyBgContinuationLines {
+			return false
+		}
+	}
+	return hasTask
 }
 
 func lastRule(lines []string, before int) int {
