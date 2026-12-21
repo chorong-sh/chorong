@@ -320,7 +320,6 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 	if err != nil {
 		return err
 	}
-	e.cleanupTargetWorktree(ctx, target, lane)
 	if lane.Name != "" {
 		if err := e.recordSettle(ctx, target.it.ID, lane.Name); err != nil {
 			return err
@@ -333,8 +332,10 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 		}
 		e.refreshFinished(ctx, target.it)
 	}
-	if !subagentOnly(target.claims) {
-		if err := e.closeOnLane(ctx, target, lane, snaps); err != nil {
+	if subagentOnly(target.claims) {
+		e.cleanupTargetWorktree(ctx, target, lane)
+	} else {
+		if err := e.settleTabAndWorktree(ctx, target, lane, snaps); err != nil {
 			return err
 		}
 	}
@@ -467,6 +468,19 @@ func (e *Engine) cleanupOneWorktree(ctx context.Context, id, cwd, dir string) {
 	}
 }
 
+func (e *Engine) warnWorktreeLeftForTab(target settleTarget, lane config.Lane, reason string) {
+	if lane.Remote() {
+		return
+	}
+	for _, dir := range worktreeDirsForClaims(target.claims) {
+		msg := fmt.Sprintf("warning: left worktree %s on disk: %s", dir, reason)
+		slog.Warn("skip worktree removal", "id", target.it.ID, "dir", dir, "reason", reason)
+		if err := e.writeLine(msg); err != nil {
+			slog.Warn("write worktree warning failed", "err", err)
+		}
+	}
+}
+
 // settleLane is the one lane recorded on claims. No claims, or claims made
 // without lanes, is the zero lane: the local server.
 func (e *Engine) settleLane(claims []store.Claim) (config.Lane, error) {
@@ -486,10 +500,18 @@ func (e *Engine) settleLane(claims []store.Claim) (config.Lane, error) {
 	}
 }
 
-// closeOnLane closes the item's tab on the lane's machine. A remote
-// machine that does not answer leaves the tab and says so: the claim is
-// already done, and one offline machine must not stop the rest of settle.
-func (e *Engine) closeOnLane(ctx context.Context, target settleTarget, lane config.Lane, snaps machineSnaps) error {
+// settleTabAndWorktree closes the item's tab on the lane's machine and cleans
+// up its local worktree in the safe order. A remote machine that does not
+// answer leaves the tab and says so: the claim is already done, and one offline
+// machine must not stop the rest of settle.
+//
+// For external settle (!selfSettle), the tab is waited on (when working in
+// merge mode) and closed before removing the worktree; if the tab is left open
+// or not checked, the worktree is preserved so a live agent does not lose its
+// working directory. For self-settle (running inside the worker's own tab), the
+// worktree is removed before closing the tab because closing our own tab
+// terminates this process.
+func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, lane config.Lane, snaps machineSnaps) error {
 	tabID, err := oneTabID(target.claims)
 	if err != nil {
 		return err
@@ -502,7 +524,11 @@ func (e *Engine) closeOnLane(ctx context.Context, target settleTarget, lane conf
 	if !ok {
 		snap, err = e.tabSnap(ctx, m.Sessions)
 		if herdr.Unreachable(err) {
-			return e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err)))
+			if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err))); werr != nil {
+				return werr
+			}
+			e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("lane %s: %w", lane.Name, err)
@@ -513,26 +539,61 @@ func (e *Engine) closeOnLane(ctx context.Context, target settleTarget, lane conf
 	if err != nil {
 		return err
 	}
-	mode := targetOutputMode(target, lane)
-	selfSettle := false
-	if mode == config.OutputModeMerge && found && tab.AgentStatus == herdr.AgentStatusWorking && !lane.Remote() {
-		if caller := e.callerPaneID(); caller != "" {
-			if !snap.panesReady {
-				panes, err := m.Sessions.Panes(ctx)
-				if herdr.Unreachable(err) {
-					return e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err)))
-				}
-				if err != nil {
-					return fmt.Errorf("lane %s: herdr panes: %w", lane.Name, err)
-				}
-				snap.panes = panes
-				snap.panesReady = true
-				snaps[lane.Machine] = snap
-			}
-			selfSettle = paneInTab(snap.panes, caller, tab.ID)
-		}
+	if !found {
+		e.cleanupTargetWorktree(ctx, target, lane)
+		return nil
 	}
-	return e.closeSettledTab(ctx, m, tab, found, lane.Name, mode, selfSettle)
+	mode := targetOutputMode(target, lane)
+	caller := ""
+	if !lane.Remote() {
+		caller = e.callerPaneID()
+	}
+	needPanes := caller != "" || (mode == config.OutputModeMerge && tab.AgentStatus == herdr.AgentStatusWorking)
+	if needPanes && !snap.panesReady {
+		panes, err := m.Sessions.Panes(ctx)
+		if herdr.Unreachable(err) {
+			if werr := e.writeLine(fmt.Sprintf("lane %s: tab for %s not checked: %s", lane.Name, target.it.ID, unreachableWhy(ctx, m, err))); werr != nil {
+				return werr
+			}
+			e.warnWorktreeLeftForTab(target, lane, "worker tab not checked")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lane %s: herdr panes: %w", lane.Name, err)
+		}
+		snap.panes = panes
+		snap.panesReady = true
+		snaps[lane.Machine] = snap
+	}
+	selfSettle := caller != "" && paneInTab(snap.panes, caller, tab.ID)
+	if selfSettle {
+		if err := validateTabAgentStatus(tab); err != nil {
+			return err
+		}
+		if tab.AgentStatus == herdr.AgentStatusWorking && mode != config.OutputModeMerge {
+			if _, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true); err != nil {
+				return err
+			}
+			e.warnWorktreeLeftForTab(target, lane, fmt.Sprintf("worker tab %s (%s) is still open", tab.Label, tab.ID))
+			return nil
+		}
+		if m.Closer == nil {
+			return errors.New("settle: expected a tab closer, found nil")
+		}
+		e.cleanupTargetWorktree(ctx, target, lane)
+		_, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true)
+		return err
+	}
+	closedOrGone, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, false)
+	if err != nil {
+		return err
+	}
+	if closedOrGone {
+		e.cleanupTargetWorktree(ctx, target, lane)
+	} else {
+		e.warnWorktreeLeftForTab(target, lane, fmt.Sprintf("worker tab %s (%s) is still open", tab.Label, tab.ID))
+	}
+	return nil
 }
 
 func unreachableWhy(ctx context.Context, m LaneMachine, err error) string {
@@ -631,68 +692,115 @@ func (s tabSnap) find(it source.Item, cfg config.Source, claimTab string) (herdr
 	}
 }
 
-// closeSettledTab closes tab through m.Closer. A non-empty lane is named
-// at the end of the tab lines. Under output.mode = "pr", a working tab is left
-// open. Under output.mode = "merge", self-settle closes a working tab directly
-// and external settle waits briefly for idle/done before closing.
-func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.Tab, found bool, lane, outputMode string, selfSettle bool) error {
-	if !found {
+func validateTabAgentStatus(tab herdr.Tab) error {
+	switch tab.AgentStatus {
+	case herdr.AgentStatusIdle, herdr.AgentStatusWorking, herdr.AgentStatusBlocked, herdr.AgentStatusDone, herdr.AgentStatusUnknown:
 		return nil
+	default:
+		return fmt.Errorf("settle: tab %s: expected agent_status one of idle, working, blocked, done, unknown, found %q", tab.ID, tab.AgentStatus)
+	}
+}
+
+// waitTargetsInTab returns the pane IDs in tabID to wait on before closing a
+// working merge-mode tab. It reports hasPanes=false when panes contains no
+// entries belonging to tabID.
+func waitTargetsInTab(panes []herdr.Pane, tabID string) ([]string, bool) {
+	if tabID == "" {
+		return nil, false
+	}
+	var working, unset []string
+	hasPanes := false
+	for _, pane := range panes {
+		if pane.TabID != tabID || pane.ID == "" {
+			continue
+		}
+		hasPanes = true
+		switch pane.AgentStatus {
+		case herdr.AgentStatusWorking:
+			working = append(working, pane.ID)
+		case "":
+			unset = append(unset, pane.ID)
+		}
+	}
+	if len(working) > 0 {
+		return working, true
+	}
+	return unset, hasPanes
+}
+
+// closeSettledTab closes tab through m.Closer and reports whether the tab is
+// closed or already gone (true) versus left open (false). A non-empty lane is
+// named at the end of the tab lines. Under output.mode = "pr", a working tab is
+// left open. Under output.mode = "merge", self-settle closes a working tab
+// directly and external settle waits briefly for idle/done before closing.
+func (e *Engine) closeSettledTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, lane, outputMode string, selfSettle bool) (bool, error) {
+	if err := validateTabAgentStatus(tab); err != nil {
+		return false, err
 	}
 	on := ""
 	if lane != "" {
 		on = " on lane " + lane
 	}
-	switch tab.AgentStatus {
-	case herdr.AgentStatusIdle, herdr.AgentStatusBlocked, herdr.AgentStatusDone, herdr.AgentStatusUnknown:
-	case herdr.AgentStatusWorking:
+	if tab.AgentStatus == herdr.AgentStatusWorking {
 		if outputMode != config.OutputModeMerge {
-			return e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
+			return false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
 		}
 		if !selfSettle {
-			proceed, err := e.waitWorkingMergeTab(ctx, m, tab, on)
-			if err != nil || !proceed {
-				return err
+			proceed, gone, err := e.waitWorkingMergeTab(ctx, m, tab, panes, on)
+			if err != nil {
+				return false, err
+			}
+			if !proceed {
+				return gone, nil
 			}
 		}
-	default:
-		return fmt.Errorf("settle: tab %s: expected agent_status one of idle, working, blocked, done, unknown, found %q", tab.ID, tab.AgentStatus)
 	}
 	if m.Closer == nil {
-		return errors.New("settle: expected a tab closer, found nil")
+		return false, errors.New("settle: expected a tab closer, found nil")
 	}
 	result, err := m.Closer.CloseTab(ctx, tab.ID)
 	if err != nil {
 		if errors.Is(err, herdr.ErrTabNotFound) {
-			return nil
+			return true, nil
 		}
-		return fmt.Errorf("settle: close tab %s: %w", tab.ID, err)
+		return false, fmt.Errorf("settle: close tab %s: %w", tab.ID, err)
 	}
 	if result == "" {
-		return fmt.Errorf("settle: close tab %s: expected a result type, found empty", tab.ID)
+		return false, fmt.Errorf("settle: close tab %s: expected a result type, found empty", tab.ID)
 	}
 	if err := e.writeLine(result); err != nil {
-		return err
+		return false, err
 	}
-	return e.writeLine(fmt.Sprintf("closed tab %s (%s)%s", tab.Label, tab.ID, on))
-}
-
-// waitWorkingMergeTab waits briefly for a working merge-mode worker tab to
-// finish its turn before closing. It returns (true, nil) when the tab should be
-// closed, or (false, nil) when it was already closed or left open with a note.
-func (e *Engine) waitWorkingMergeTab(ctx context.Context, m LaneMachine, tab herdr.Tab, on string) (bool, error) {
-	wait := waitAgentFor(m)
-	if wait == nil {
-		return false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
-	}
-	if _, err := wait(ctx, tab.ID, []string{herdr.AgentStatusIdle, herdr.AgentStatusDone}, mergeSettleWaitTimeout); err != nil {
-		if errors.Is(err, herdr.ErrTabNotFound) {
-			return false, nil
-		}
-		slog.Warn("wait for merge-mode agent before tab close failed", "tab", tab.ID, "err", err)
-		return false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working (%v)", tab.Label, tab.ID, on, err))
+	if err := e.writeLine(fmt.Sprintf("closed tab %s (%s)%s", tab.Label, tab.ID, on)); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// waitWorkingMergeTab waits briefly for a working merge-mode worker tab's
+// pane(s) to finish their turn before closing. It returns (true, false, nil)
+// when the tab should be closed, (false, true, nil) when it was already closed,
+// or (false, false, nil) when it was left open with a note.
+func (e *Engine) waitWorkingMergeTab(ctx context.Context, m LaneMachine, tab herdr.Tab, panes []herdr.Pane, on string) (bool, bool, error) {
+	wait := waitAgentFor(m)
+	if wait == nil {
+		return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working", tab.Label, tab.ID, on))
+	}
+	targets, hasPanes := waitTargetsInTab(panes, tab.ID)
+	if !hasPanes {
+		slog.Warn("wait for merge-mode agent before tab close skipped: no panes found for tab", "tab", tab.ID)
+		return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working (no pane found)", tab.Label, tab.ID, on))
+	}
+	for _, paneID := range targets {
+		if _, err := wait(ctx, paneID, []string{herdr.AgentStatusIdle, herdr.AgentStatusDone}, mergeSettleWaitTimeout); err != nil {
+			if errors.Is(err, herdr.ErrTabNotFound) {
+				return false, true, nil
+			}
+			slog.Warn("wait for merge-mode agent before tab close failed", "tab", tab.ID, "pane", paneID, "err", err)
+			return false, false, e.writeLine(fmt.Sprintf("left tab %s (%s) open%s: agent is working (%v)", tab.Label, tab.ID, on, err))
+		}
+	}
+	return true, false, nil
 }
 
 func (e *Engine) printUnblocked(ctx context.Context, it source.Item, doneNow map[string]struct{}) error {

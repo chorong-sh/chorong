@@ -732,11 +732,12 @@ func TestSettleIDMergeModeRemoteLane(t *testing.T) {
 	}
 }
 
-func TestSettleOneClosesTabLast(t *testing.T) {
+func TestSettleOneSelfSettleClosesTabLast(t *testing.T) {
 	ctx := context.Background()
 	next := readyItem("PRJ-2", "Next")
 	next.BlockedBy = []source.BlockRef{{ID: "PRJ-1"}}
 	env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship"), next}, true, true)
+	env.eng.Config.CallerPaneID = "w1:p1"
 	env.eng.Config.Lanes = []config.Lane{{
 		Name:     "linux",
 		Checkout: env.eng.Config.Sources[0].Cwd,
@@ -745,7 +746,10 @@ func TestSettleOneClosesTabLast(t *testing.T) {
 	env.eng.Config.LaneOrder = config.LaneOrder{Default: []string{"linux"}}
 	env.herd.tabs = []herdr.Tab{{
 		ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
-		AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+	}}
+	env.herd.panes = []herdr.Pane{{
+		ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
 	}}
 	wtDir := "/repo/.worktrees/PRJ-1"
 	if err := env.st.InsertClaim(ctx, store.Claim{
@@ -767,6 +771,7 @@ func TestSettleOneClosesTabLast(t *testing.T) {
 		return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
 	}
 	env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+	var order []string
 	env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
 		if dir != wtDir {
 			t.Fatalf("worktree remove dir = %q, want %q", dir, wtDir)
@@ -774,6 +779,7 @@ func TestSettleOneClosesTabLast(t *testing.T) {
 		if got := env.herd.closedTabs(); len(got) != 0 {
 			t.Fatalf("CloseTab called before WorktreeRemove: %v", got)
 		}
+		order = append(order, "remove:"+dir)
 		return nil
 	}
 	env.eng.Closer = tabCloserFunc(func(closeCtx context.Context, tabID string) (string, error) {
@@ -797,6 +803,7 @@ func TestSettleOneClosesTabLast(t *testing.T) {
 		if !strings.Contains(env.out.String(), "unblocked PRJ-2\n") {
 			t.Fatalf("unblocked not printed before CloseTab: %q", env.out.String())
 		}
+		order = append(order, "close:"+tabID)
 		return env.herd.CloseTab(closeCtx, tabID)
 	})
 
@@ -805,6 +812,10 @@ func TestSettleOneClosesTabLast(t *testing.T) {
 	}
 	if got := env.herd.closedTabs(); len(got) != 1 || got[0] != "w1:t1" {
 		t.Fatalf("closed = %v", got)
+	}
+	wantOrder := []string{"remove:" + wtDir, "close:w1:t1"}
+	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("order = %v, want %v", order, wantOrder)
 	}
 }
 
@@ -902,8 +913,8 @@ func TestSettleMergeModeExternalWaitsAndClosesWorkingTab(t *testing.T) {
 	if err := env.eng.Tick(ctx); err != nil {
 		t.Fatalf("Tick() error = %v", err)
 	}
-	if gotTarget != "w1:t1" || len(gotUntil) != 2 || gotUntil[0] != herdr.AgentStatusIdle || gotUntil[1] != herdr.AgentStatusDone || gotTimeout != mergeSettleWaitTimeout {
-		t.Fatalf("WaitAgent = (%q, %v, %s)", gotTarget, gotUntil, gotTimeout)
+	if gotTarget != "w1:p1" || len(gotUntil) != 2 || gotUntil[0] != herdr.AgentStatusIdle || gotUntil[1] != herdr.AgentStatusDone || gotTimeout != mergeSettleWaitTimeout {
+		t.Fatalf("WaitAgent = (%q, %v, %s), want target w1:p1", gotTarget, gotUntil, gotTimeout)
 	}
 	if got := env.herd.closedTabs(); len(got) != 1 || got[0] != "w1:t1" {
 		t.Fatalf("closed = %v", got)
@@ -917,6 +928,9 @@ func TestSettleMergeModeWaitTimeoutLeavesTabOpenWithoutFailing(t *testing.T) {
 	env.herd.tabs = []herdr.Tab{{
 		ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
 		AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+	}}
+	env.herd.panes = []herdr.Pane{{
+		ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
 	}}
 	if err := env.st.InsertClaim(ctx, store.Claim{
 		Source:      "jira:acme",
@@ -934,12 +948,17 @@ func TestSettleMergeModeWaitTimeoutLeavesTabOpenWithoutFailing(t *testing.T) {
 	env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
 		return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
 	}
-	env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+	var gotTarget string
+	env.eng.WaitAgent = func(_ context.Context, target string, _ []string, _ time.Duration) (string, error) {
+		gotTarget = target
 		return "", errors.New("wait timed out")
 	}
 
 	if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
 		t.Fatalf("Settle() error = %v", err)
+	}
+	if gotTarget != "w1:p1" {
+		t.Fatalf("WaitAgent target = %q, want w1:p1", gotTarget)
 	}
 	if got := claimRow(t, env.st, "PRJ-1"); got.State != store.Done {
 		t.Fatalf("claim = %+v", got)
@@ -950,6 +969,330 @@ func TestSettleMergeModeWaitTimeoutLeavesTabOpenWithoutFailing(t *testing.T) {
 	if !strings.Contains(env.out.String(), "left tab PRJ-1 (w1:t1) open: agent is working (wait timed out)\n") {
 		t.Fatalf("stdout = %q", env.out.String())
 	}
+}
+
+func TestSettleExternalWaitsAndClosesTabBeforeRemovingWorktree(t *testing.T) {
+	t.Run("working merge tab without caller pane", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 2,
+		}}
+		env.herd.panes = []herdr.Pane{
+			{ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking},
+			{ID: "w1:p2", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusIdle},
+		}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		var order []string
+		env.eng.WaitAgent = func(_ context.Context, target string, _ []string, _ time.Duration) (string, error) {
+			order = append(order, "wait:"+target)
+			return herdr.AgentStatusIdle, nil
+		}
+		env.eng.Closer = tabCloserFunc(func(closeCtx context.Context, tabID string) (string, error) {
+			order = append(order, "close:"+tabID)
+			return env.herd.CloseTab(closeCtx, tabID)
+		})
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			order = append(order, "remove:"+dir)
+			return nil
+		}
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		want := []string{"wait:w1:p1", "close:w1:t1", "remove:" + wtDir}
+		if strings.Join(order, ",") != strings.Join(want, ",") {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	})
+
+	t.Run("idle tab closes before worktree removal", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+		}}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		var order []string
+		env.eng.Closer = tabCloserFunc(func(closeCtx context.Context, tabID string) (string, error) {
+			order = append(order, "close:"+tabID)
+			return env.herd.CloseTab(closeCtx, tabID)
+		})
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			order = append(order, "remove:"+dir)
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		want := []string{"close:w1:t1", "remove:" + wtDir}
+		if strings.Join(order, ",") != strings.Join(want, ",") {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	})
+
+	t.Run("wait timeout keeps worktree on disk", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusWorking,
+		}}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.WaitAgent = func(_ context.Context, target string, _ []string, _ time.Duration) (string, error) {
+			if target != "w1:p1" {
+				t.Fatalf("WaitAgent target = %q, want w1:p1", target)
+			}
+			return "", errors.New("wait timed out")
+		}
+		removed := false
+		env.eng.WorktreeRemove = func(_ context.Context, _, _ string) error {
+			removed = true
+			return nil
+		}
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if removed {
+			t.Fatal("WorktreeRemove called while working tab was left open")
+		}
+		if got := env.herd.closedTabs(); len(got) != 0 {
+			t.Fatalf("closed = %v, want none", got)
+		}
+		if !strings.Contains(env.out.String(), wtDir) {
+			t.Fatalf("stdout missing preserved worktree warning:\n%s", env.out.String())
+		}
+	})
+
+	t.Run("PR mode working tab keeps worktree on disk", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.pulls.merged = ghPR("[PRJ-1] ship")
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		removed := false
+		env.eng.WorktreeRemove = func(_ context.Context, _, _ string) error {
+			removed = true
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, nil); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if removed {
+			t.Fatal("WorktreeRemove called while PR-mode working tab was left open")
+		}
+		if got := env.herd.closedTabs(); len(got) != 0 {
+			t.Fatalf("closed = %v, want none", got)
+		}
+	})
+
+	t.Run("missing panes for working merge tab skips wait and preserves worktree", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		waitCalled := false
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			waitCalled = true
+			return herdr.AgentStatusIdle, nil
+		}
+		removed := false
+		env.eng.WorktreeRemove = func(_ context.Context, _, _ string) error {
+			removed = true
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if waitCalled {
+			t.Fatal("WaitAgent called with no pane for tab")
+		}
+		if removed {
+			t.Fatal("WorktreeRemove called when tab had no panes and stayed open")
+		}
+		if got := env.herd.closedTabs(); len(got) != 0 {
+			t.Fatalf("closed = %v, want none", got)
+		}
+		if !strings.Contains(env.out.String(), "left tab PRJ-1 (w1:t1) open: agent is working (no pane found)") {
+			t.Fatalf("stdout = %q", env.out.String())
+		}
+	})
+
+	t.Run("pane already idle skips wait and closes before worktree removal", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Sources[0].Output = config.Output{Mode: config.OutputModeMerge}
+		env.herd.tabs = []herdr.Tab{{
+			ID: "w1:t1", WorkspaceID: "w1", Label: "PRJ-1",
+			AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+		}}
+		env.herd.panes = []herdr.Pane{{
+			ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: herdr.AgentStatusIdle,
+		}}
+		wtDir := "/repo/.worktrees/slot-1"
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "test-host", TabID: "w1:t1", WorkspaceID: "w1", Worktree: wtDir,
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.GitMerge = func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+			return verify.LandedCommit{SHA: "abc1234", Subject: "[PRJ-1] Ship"}, "", nil
+		}
+		env.eng.Git = func(_ context.Context, _ string) (string, error) { return "", nil }
+		waitCalled := false
+		env.eng.WaitAgent = func(_ context.Context, _ string, _ []string, _ time.Duration) (string, error) {
+			waitCalled = true
+			return herdr.AgentStatusIdle, nil
+		}
+		var order []string
+		env.eng.Closer = tabCloserFunc(func(closeCtx context.Context, tabID string) (string, error) {
+			order = append(order, "close:"+tabID)
+			return env.herd.CloseTab(closeCtx, tabID)
+		})
+		env.eng.WorktreeRemove = func(_ context.Context, _, dir string) error {
+			order = append(order, "remove:"+dir)
+			return nil
+		}
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if waitCalled {
+			t.Fatal("WaitAgent called when pane was already idle")
+		}
+		want := []string{"close:w1:t1", "remove:" + wtDir}
+		if strings.Join(order, ",") != strings.Join(want, ",") {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	})
+
+	t.Run("remote lane working merge tab waits on pane ID", func(t *testing.T) {
+		ctx := context.Background()
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "Ship")}, true, true)
+		env.eng.Config.Lanes = []config.Lane{{
+			Name:     "mac",
+			Machine:  "mac-box",
+			Checkout: "/remote/repo",
+			Exec:     []string{"ssh", "mac-box"},
+			Output:   config.Output{Mode: config.OutputModeMerge},
+		}}
+		remoteHerd := &fakeHerd{
+			tabs: []herdr.Tab{{
+				ID: "w2:t7", WorkspaceID: "w2", Label: "PRJ-1",
+				AgentStatus: herdr.AgentStatusWorking, PaneCount: 1,
+			}},
+			panes: []herdr.Pane{{
+				ID: "w2:p7", TabID: "w2:t7", WorkspaceID: "w2", AgentStatus: herdr.AgentStatusWorking,
+			}},
+		}
+		var gotTarget string
+		env.eng.Machine = func(machine string) (LaneMachine, error) {
+			if machine != "mac-box" {
+				t.Fatalf("machine = %q", machine)
+			}
+			return LaneMachine{
+				Sessions: remoteHerd,
+				Closer:   remoteHerd,
+				Agent:    remoteHerd,
+				WaitAgent: func(_ context.Context, target string, _ []string, _ time.Duration) (string, error) {
+					gotTarget = target
+					return herdr.AgentStatusDone, nil
+				},
+			}, nil
+		}
+		if err := env.st.InsertClaim(ctx, store.Claim{
+			Source: "jira:acme", ID: "PRJ-1", ClaimedAt: env.now.Add(-time.Hour), UpdatedAt: env.now.Add(-time.Hour),
+			Machine: "mac-box", Lane: "mac", TabID: "w2:t7", WorkspaceID: "w2",
+			State: store.Started, OutputMode: config.OutputModeMerge,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.eng.RemoteGitMerge = func(_ config.Lane) (MergeChecker, error) {
+			return func(_ context.Context, _, _, _, _ string) (verify.LandedCommit, string, error) {
+				return verify.LandedCommit{SHA: "def5678", Subject: "[PRJ-1] Ship"}, "", nil
+			}, nil
+		}
+
+		if err := env.eng.Settle(ctx, []string{"PRJ-1"}); err != nil {
+			t.Fatalf("Settle() error = %v", err)
+		}
+		if gotTarget != "w2:p7" {
+			t.Fatalf("WaitAgent target = %q, want w2:p7", gotTarget)
+		}
+		if got := remoteHerd.closedTabs(); len(got) != 1 || got[0] != "w2:t7" {
+			t.Fatalf("closed = %v, want [w2:t7]", got)
+		}
+	})
 }
 
 func TestSettleMergeModeAlreadyClosedAndSubagentCleanNoOps(t *testing.T) {

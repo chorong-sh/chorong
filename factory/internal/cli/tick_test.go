@@ -527,7 +527,7 @@ func TestSettleMergeModeWorkingTabSelfAndExternalCLI(t *testing.T) {
 			paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwd},
 			paneSpec{id: "w1:p9", tab: "w1:t9", status: "working", cwd: cwd},
 		), 0).Once().Build()
-		mock.ExpectCommandWithArgs("herdr", "agent", "wait", "w1:t1", "--until", "idle", "--until", "done", "--timeout", "5000").
+		mock.ExpectCommandWithArgs("herdr", "agent", "wait", "w1:p1", "--until", "idle", "--until", "done", "--timeout", "5000").
 			WillSucceed(agentIdle, 0).Once().Build()
 		mock.ExpectCommandWithArgs("herdr", "tab", "close", "w1:t1").WillSucceed(`{"id":"cli:tab:close","result":{"type":"tab_closed","tab_id":"w1:t1","workspace_id":"w1"}}`, 0).Once().Build()
 		useExec(t, mock)
