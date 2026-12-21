@@ -161,6 +161,9 @@ test('snippet, undelivered, draft marks', () => {
   const failed = item('D-001', { state: 'answered', answeredAt: T(5), delivery: [{ at: T(6), outcome: 'failed', error: 'boom' }] });
   assert.deepEqual(undelivered(failed), { error: 'boom' });
   assert.match(snippet(failed), /^not delivered: boom /);
+  const held = item('D-001', { state: 'answered', answeredAt: T(5), delivery: [{ at: T(6), outcome: 'held', reason: 'owner pane changed: owner ada, found bob' }] });
+  assert.deepEqual(undelivered(held), { error: 'owner pane changed: owner ada, found bob' });
+  assert.match(snippet(held), /^not delivered: owner pane changed: owner ada, found bob /);
   assert.equal(undelivered(item('D-001', { state: 'answered', answeredAt: T(5), delivery: [
     { at: T(6), outcome: 'failed', error: 'x' }, { at: T(7), outcome: 'delivered' }] })), null);
   // A failure before the answer, or a compose attempt, does not count.

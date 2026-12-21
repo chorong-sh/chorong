@@ -63,6 +63,10 @@ export function deliveryMark(it, msg) {
       return `delivered ${hhmm(at)}` + (mins > 0 ? `, ${mins} min late` : '');
     }
     case 'failed': return d.error ? `failed: ${d.error}` : 'failed';
+    case 'held': {
+      const detail = d.reason || d.error;
+      return detail ? `held: ${detail}` : 'held';
+    }
     }
     return state;
   }

@@ -45,6 +45,8 @@ test('deliveryMark mirrors the Go marks', () => {
   assert.equal(mk({ outcome: 'queued' }), 'waiting');
   assert.equal(mk({ outcome: 'failed', error: 'boom' }), 'failed: boom');
   assert.equal(mk({ outcome: 'failed' }), 'failed');
+  assert.equal(mk({ outcome: 'held', reason: 'owner pane changed: owner ada, found bob' }), 'held: owner pane changed: owner ada, found bob');
+  assert.equal(mk({ outcome: 'held' }), 'held');
   assert.equal(mk({ outcome: 'delivered', deliveredAt: T(1) }), `delivered ${hhmm(T(1))}`);
   assert.equal(mk({ outcome: 'delivered', deliveredAt: T(4) }), `delivered ${hhmm(T(4))}, 3 min late`);
   assert.equal(mk({ outcome: 'delivered' }), `delivered ${hhmm(T(1))}`);

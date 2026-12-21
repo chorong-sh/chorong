@@ -325,7 +325,7 @@ func (s *contactSet) addDeliveries(it *decide.Item, res nameResolver) {
 			continue
 		}
 		state := d.State()
-		if state != decide.OutcomeWaiting && state != decide.OutcomeFailed {
+		if state != decide.OutcomeWaiting && state != decide.OutcomeFailed && state != decide.OutcomeHeld {
 			continue
 		}
 		name, ok := res.notifyBus(d.Target)

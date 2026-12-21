@@ -82,6 +82,7 @@ go_test(
         "outbox_contract_test.go",
         "owner_test.go",
         "owners_test.go",
+        "pane_owner_test.go",
         "panel_test.go",
         "reassign_test.go",
         "record_test.go",

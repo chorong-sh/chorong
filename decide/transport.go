@@ -183,11 +183,14 @@ func transportFor(target Target) Transport {
 type herdrTransport struct{}
 
 func (herdrTransport) DeliverAnswer(item *Item, target Target, cfg Config, out io.Writer) (Delivery, error) {
+	if target.Machine == "" && strings.TrimSpace(cfg.NotifyTemplate) == "" {
+		return Delivery{}, nil
+	}
+	if d, err, held := checkRawPaneOwner(item, target, cfg); held {
+		return d, err
+	}
 	if target.Machine != "" {
 		return notifyRemote(item, target.Address, target.Machine, cfg)
-	}
-	if strings.TrimSpace(cfg.NotifyTemplate) == "" {
-		return Delivery{}, nil
 	}
 	return notifyLocal(item, target.Address, cfg, out)
 }

@@ -33,6 +33,7 @@ go_library(
         "mark.go",
         "notify.go",
         "owners.go",
+        "pane_owner.go",
         "panel_kinds.go",
         "panels.go",
         "panels_watch.go",
@@ -57,6 +58,7 @@ go_library(
     importpath = "github.com/chorong-sh/chorong/decide",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hubcall:go_default_library",
         "//pkg/remotecall:go_default_library",
         "@com_github_fsnotify_fsnotify//:go_default_library",
         "@com_github_google_renameio_v2//:go_default_library",
@@ -93,6 +95,7 @@ go_test(
         "mark_test.go",
         "notify_test.go",
         "owners_test.go",
+        "pane_owner_test.go",
         "panels_test.go",
         "quiet_archive_test.go",
         "reasons_test.go",
@@ -113,7 +116,10 @@ go_test(
     ],
     data = ["docs/inbox.md"],
     embed = [":go_default_library"],
-    deps = ["//pkg/herdrtest:go_default_library"],
+    deps = [
+        "//pkg/herdrtest:go_default_library",
+        "@com_github_fsnotify_fsnotify//:go_default_library",
+    ],
 )
 
 filegroup(

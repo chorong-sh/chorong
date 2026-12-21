@@ -486,7 +486,7 @@ func count(c *contact, it *decide.Item) {
 		switch {
 		case d.Pending():
 			c.Deliveries["pending"]++
-		case d.State() == decide.OutcomeFailed:
+		case d.State() == decide.OutcomeFailed || d.State() == decide.OutcomeHeld:
 			c.Deliveries["failed"]++
 		}
 	}

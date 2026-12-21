@@ -217,7 +217,10 @@ export function undelivered(it) {
   const answered = hasTime(it.answeredAt) ? ms(it.answeredAt) : 0;
   const attempts = (it.delivery ?? []).filter((d) => !d.compose && (!answered || ms(d.at) >= answered));
   const last = attempts[attempts.length - 1];
-  return last && last.outcome === 'failed' ? { error: last.error ?? '' } : null;
+  if (!last) return null;
+  if (last.outcome === 'failed') return { error: last.error ?? '' };
+  if (last.outcome === 'held') return { error: last.reason || last.error || '' };
+  return null;
 }
 
 const oneLine = (s) => String(s ?? '').split(/\s+/).filter(Boolean).join(' ');

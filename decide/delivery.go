@@ -3,6 +3,7 @@ package decide
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,9 @@ const (
 	OutcomeDelivered = "delivered"
 	// OutcomeFailed is a definite delivery failure.
 	OutcomeFailed = "failed"
+	// OutcomeHeld is a delivery held locally before typing into a raw pane
+	// (for example when the pane no longer belongs to the item's owner).
+	OutcomeHeld = "held"
 	// OutcomeWaiting is a message agentbus stored but has not delivered
 	// yet. It is never shown as delivered.
 	OutcomeWaiting = "waiting"
@@ -19,6 +23,10 @@ const (
 	OutcomeLegacyQueued = "delivered (queued)"
 	// OutcomeResend is the one follow-up of an answer the owner had not taken up.
 	OutcomeResend = "resend"
+
+	// ReasonOwnerPaneChanged is recorded when a raw notify pane no longer
+	// belongs to the item's owner at delivery time.
+	ReasonOwnerPaneChanged = "owner pane changed"
 
 	// MaxDeliveryAttempts is the first send plus retries of one answer.
 	MaxDeliveryAttempts = 3
@@ -72,18 +80,30 @@ func DeliveryBackoff(attempts int) time.Duration {
 	return 20 * time.Second
 }
 
-// Undelivered is the error on an answered item whose latest attempt
-// for this answer failed. A delivered or waiting attempt is not undelivered.
+// Undelivered is the error or hold reason on an answered item whose latest
+// attempt for this answer failed or was held. A delivered or waiting attempt
+// is not undelivered.
 func Undelivered(item *Item) (string, bool) {
 	attempts := attemptsSinceAnswer(item)
 	if len(attempts) == 0 {
 		return "", false
 	}
 	last := attempts[len(attempts)-1]
-	if last.Outcome != OutcomeFailed {
+	switch last.Outcome {
+	case OutcomeFailed:
+		return last.Error, true
+	case OutcomeHeld:
+		return heldDetail(last), true
+	default:
 		return "", false
 	}
-	return last.Error, true
+}
+
+func heldDetail(d Delivery) string {
+	if d.Reason != "" {
+		return d.Reason
+	}
+	return d.Error
 }
 
 // DeliverAnswer notifies item and appends one delivery record.
@@ -159,6 +179,15 @@ func (l *Ledger) appendDelivery(id string, d Delivery) (Item, error) {
 			if !marked {
 				it.Unread = true
 			}
+		case OutcomeHeld:
+			marked := it.DeliveryNotice != ""
+			detail := heldDetail(d)
+			it.NotifyError = detail
+			it.DeliveryNotice = "not delivered: " + detail
+			it.Tags = addTagValue(it.Tags, TagUndelivered)
+			if !marked {
+				it.Unread = true
+			}
 		case OutcomeResend:
 			it.NotifyError = d.Error
 		case OutcomeDelivered, OutcomeWaiting:
@@ -176,19 +205,50 @@ func (l *Ledger) appendDelivery(id string, d Delivery) (Item, error) {
 }
 
 func deliveryDue(it *Item, now time.Time) bool {
-	if it == nil || it.Kind != KindRelay || it.State != StateAnswered {
+	if it == nil || it.Kind != KindRelay || it.State != StateAnswered || it.NotifyClosed {
 		return false
 	}
 	attempts := attemptsSinceAnswer(it)
 	n := len(attempts)
-	if n == 0 || n >= MaxDeliveryAttempts {
+	if n == 0 {
 		return false
 	}
 	last := attempts[n-1]
-	if last.Outcome != OutcomeFailed || last.Retrying {
+	if (last.Outcome != OutcomeFailed && last.Outcome != OutcomeHeld) || last.Retrying {
 		return false
 	}
-	return !now.Before(last.At.Add(DeliveryBackoff(n)))
+	reassignAt := lastReassignAt(it)
+	if reassignAt.After(last.At) {
+		return !now.Before(reassignAt)
+	}
+	since := attemptsSince(attempts, reassignAt)
+	if len(since) >= MaxDeliveryAttempts {
+		return false
+	}
+	return !now.Before(last.At.Add(DeliveryBackoff(len(since))))
+}
+
+func lastReassignAt(it *Item) time.Time {
+	var latest time.Time
+	for _, msg := range it.Messages {
+		if msg.Author == "system" && strings.HasPrefix(msg.Text, "reassigned: ") && msg.Time.After(latest) {
+			latest = msg.Time
+		}
+	}
+	return latest
+}
+
+func attemptsSince(attempts []Delivery, since time.Time) []Delivery {
+	if since.IsZero() {
+		return attempts
+	}
+	var out []Delivery
+	for _, d := range attempts {
+		if !d.At.Before(since) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // attemptsSinceAnswer is the answer deliveries of the current answer.

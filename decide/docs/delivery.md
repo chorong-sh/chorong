@@ -72,6 +72,12 @@ of three outcomes. The thread view shows it after the message header:
   unread. A message delivered at once adds no note.
 - `failed: <error>` is a send that failed, or a wake agentbus is still
   retrying.
+- `held: owner pane changed: ...` means a raw pane target no longer
+  belongs to the item's owner (or has no registered agent in `agentbus`).
+  Nothing is typed into that pane; the item is tagged `undelivered` so
+  `decide list --undelivered` surfaces it and it can be retried once the
+  owner returns or re-targeted with `decide reassign`. `agentbus:<name>`
+  targets are unaffected.
 
 After a bus message waits past the threshold, the item gets one
 `not delivered yet (N min) to <recipient>` marker in the list and thread.

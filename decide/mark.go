@@ -103,6 +103,14 @@ func (m Mark) String(loc *time.Location) string {
 			return "failed"
 		}
 		return "failed: " + m.Error
+	case OutcomeHeld:
+		if m.Reason != "" {
+			return "held: " + m.Reason
+		}
+		if m.Error != "" {
+			return "held: " + m.Error
+		}
+		return "held"
 	}
 	return m.State
 }
