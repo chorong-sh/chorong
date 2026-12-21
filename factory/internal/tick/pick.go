@@ -124,6 +124,7 @@ func (e *Engine) startRanked(ctx context.Context, at time.Time, ranked []candida
 
 func (e *Engine) startUpTo(ctx context.Context, at time.Time, ranked []candidate, limit int, res gate.Result) error {
 	lost := make([]string, 0, maxStartAttempts)
+	stale := make([]string, 0, maxStartAttempts)
 	attempts := 0
 	started := 0
 	for _, cand := range ranked {
@@ -148,6 +149,11 @@ func (e *Engine) startUpTo(ctx context.Context, at time.Time, ranked []candidate
 			lost = append(lost, cand.item.ID)
 			continue
 		}
+		if errors.Is(err, start.ErrStaleMirror) {
+			slog.Info("live item not ready, mirror refreshed", "id", cand.item.ID, "err", err)
+			stale = append(stale, cand.item.ID)
+			continue
+		}
 		err = fmt.Errorf("tick: %w", err)
 		e.emitError(ctx, at, "start", cand.item.ID, err)
 		return err
@@ -155,10 +161,13 @@ func (e *Engine) startUpTo(ctx context.Context, at time.Time, ranked []candidate
 	if started > 0 {
 		return nil
 	}
-	if len(lost) == 0 {
-		return errors.New("tick: expected a candidate to start, found none")
+	if len(lost) > 0 {
+		return e.finish(ctx, at, outcomeLost, "lost the claim race for "+strings.Join(lost, ", "))
 	}
-	return e.finish(ctx, at, outcomeLost, "lost the claim race for "+strings.Join(lost, ", "))
+	if len(stale) > 0 {
+		return e.finish(ctx, at, outcomeIdle, "no ready items")
+	}
+	return errors.New("tick: expected a candidate to start, found none")
 }
 
 func (e *Engine) writeBlocked(cand candidate) error {

@@ -293,6 +293,73 @@ func TestTickLanesCrossRepoMinStartInterval(t *testing.T) {
 	}
 }
 
+func TestTickLanesStaleBlockerRefreshesMirrorAndAdvances(t *testing.T) {
+	ctx := context.Background()
+	tOld := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+	tNew := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+
+	itemA := labeled("PRJ-A", "needs-linux")
+	itemA.Assignee = "other"
+	itemA.Updated = tNew
+
+	itemB := labeled("PRJ-B", "needs-linux")
+	itemB.Priority = 1
+	itemB.Updated = tOld
+
+	itemC := labeled("PRJ-C", "needs-linux")
+	itemC.Priority = 2
+	itemC.Updated = tOld
+
+	itemMac := labeled("PRJ-M", "needs-mac")
+	itemMac.Updated = tOld
+
+	env := newLaneEnv(t, []source.Item{itemA, itemB, itemC, itemMac}, true, 2)
+	if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{itemA, itemB, itemC, itemMac}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.SetSyncState(ctx, "jira:acme", tNew, env.now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+		t.Fatal(err)
+	}
+
+	liveB := itemB
+	liveB.BlockedBy = []source.BlockRef{{ID: "PRJ-A", LinkID: "L1"}}
+	env.src.items["PRJ-B"] = liveB
+
+	liveMac := itemMac
+	liveMac.BlockedBy = []source.BlockRef{{ID: "PRJ-A", LinkID: "L2"}}
+	env.src.items["PRJ-M"] = liveMac
+
+	if err := env.eng.Tick(ctx); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	out := env.out.String()
+	for _, want := range []string{
+		"started PRJ-C in factory/PRJ-C (lane linux)\n",
+		"lane mac: no ready items\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout = %q, want %q", out, want)
+		}
+	}
+	persistedB, err := env.st.Item(ctx, "jira:acme", "PRJ-B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persistedB.BlockedBy) != 1 || persistedB.BlockedBy[0].ID != "PRJ-A" {
+		t.Fatalf("mirror PRJ-B BlockedBy = %+v, want [PRJ-A]", persistedB.BlockedBy)
+	}
+	persistedMac, err := env.st.Item(ctx, "jira:acme", "PRJ-M")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persistedMac.BlockedBy) != 1 || persistedMac.BlockedBy[0].ID != "PRJ-A" {
+		t.Fatalf("mirror PRJ-M BlockedBy = %+v, want [PRJ-A]", persistedMac.BlockedBy)
+	}
+}
+
 // assertLaneRuns checks that each summary has a tick run with that outcome.
 func assertLaneRuns(t *testing.T, env *laneEnv, want map[string]string) {
 	t.Helper()

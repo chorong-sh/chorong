@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +58,9 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		return claimResult{}, refusedOutcome(id, err), err
 	}
 	if err := s.recheck(ctx, id, live, snap, opts, ownClaim); err != nil {
+		if errors.Is(err, ErrStaleMirror) {
+			s.persistLiveItem(ctx, live)
+		}
 		return claimResult{}, refusedOutcome(id, err), err
 	}
 	if err := s.applyBackendClaim(ctx, id, live, snap.Me, opts); err != nil {
@@ -68,6 +72,9 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		return claimResult{}, claimKeptOutcome(id, cerr), cerr
 	}
 	if err := s.confirm(confirmed, snap.Me); err != nil {
+		if errors.Is(err, ErrLostRace) && confirmed.ID == id {
+			s.persistLiveItem(ctx, confirmed)
+		}
 		return claimResult{}, refusedOutcome(id, err), err
 	}
 	changed := trackerChanged(s.Cfg, s.Kind, live, confirmed)
@@ -202,7 +209,7 @@ func (s *Starter) recheck(ctx context.Context, id string, live source.Item, snap
 	}
 	if opts.Force {
 		if err := checkSafety(id, live, liveSnap, s.Cfg, s.Kind, opts, ownClaim); err != nil {
-			return err
+			return staleMirrorError{err: err}
 		}
 	} else {
 		part, err := readyFailureForStart(live, liveSnap, s.Cfg, s.Kind, opts, ownClaim)
@@ -210,7 +217,7 @@ func (s *Starter) recheck(ctx context.Context, id string, live source.Item, snap
 			return err
 		}
 		if part != "" {
-			return fmt.Errorf("start %s: %s", id, part)
+			return staleMirrorError{err: fmt.Errorf("start %s: %s", id, part)}
 		}
 	}
 	claim := s.effectiveClaim()
@@ -220,6 +227,26 @@ func (s *Starter) recheck(ctx context.Context, id string, live source.Item, snap
 		}
 	}
 	return nil
+}
+
+func (s *Starter) persistLiveItem(ctx context.Context, live source.Item) {
+	if s.Store == nil {
+		return
+	}
+	srcName := s.sourceKey()
+	if srcName == "" {
+		return
+	}
+	item := live
+	if item.Source == "" {
+		item.Source = srcName
+	}
+	if item.Source != srcName {
+		return
+	}
+	if err := s.Store.UpsertItems(ctx, srcName, []source.Item{item}); err != nil {
+		slog.Warn("persist refreshed item failed", "source", srcName, "id", item.ID, "err", err)
+	}
 }
 
 func (s *Starter) withStoreApproval(ctx context.Context, id string, snap ready.Snapshot) (ready.Snapshot, error) {

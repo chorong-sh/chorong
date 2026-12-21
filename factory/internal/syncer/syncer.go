@@ -170,12 +170,16 @@ func syncOne(ctx context.Context, st *store.Store, name string, src source.Sourc
 
 // recordState stores the sync cursor, the last full sync, me, and now.
 func recordState(ctx context.Context, st *store.Store, name string, items []source.Item, lastSeen, lastFull time.Time, full bool, me string, now time.Time) error {
-	// Keep the previous cursor when this sync returned no items.
+	// Keep the previous cursor when this sync returned no items, and never move
+	// it backwards on an incremental sync when older open items are refreshed.
 	// Do not store now: a later update stamped earlier than our clock
 	// would then be skipped.
 	seen := lastSeen
 	if len(items) > 0 {
-		seen = maxUpdated(items)
+		latest := maxUpdated(items)
+		if full || latest.After(seen) {
+			seen = latest
+		}
 	}
 	fullAt := lastFull
 	if full {

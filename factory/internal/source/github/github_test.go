@@ -36,6 +36,24 @@ func TestSyncQuery(t *testing.T) {
 	if strings.Count(syncQuery, "{") != strings.Count(syncQuery, "}") {
 		t.Fatalf("syncQuery braces = %d open %d close", strings.Count(syncQuery, "{"), strings.Count(syncQuery, "}"))
 	}
+	openParts := []string{
+		"query($owner:String!,$name:String!,$after:String)",
+		"repository(owner:$owner,name:$name)",
+		"issues(first:50,after:$after,orderBy:{field:UPDATED_AT,direction:ASC},states:[OPEN])",
+		"pageInfo{hasNextPage endCursor}",
+		"nodes{" + nodeFields + "}",
+	}
+	for _, part := range openParts {
+		if !strings.Contains(syncOpenQuery, part) {
+			t.Fatalf("syncOpenQuery missing %s\n%s", part, syncOpenQuery)
+		}
+	}
+	if strings.Contains(syncOpenQuery, "since") {
+		t.Fatalf("syncOpenQuery must not filter by since: %s", syncOpenQuery)
+	}
+	if strings.Count(syncOpenQuery, "{") != strings.Count(syncOpenQuery, "}") {
+		t.Fatalf("syncOpenQuery braces = %d open %d close", strings.Count(syncOpenQuery, "{"), strings.Count(syncOpenQuery, "}"))
+	}
 	getParts := []string{
 		"query($owner:String!,$name:String!,$number:Int!)",
 		"issue(number:$number){" + nodeFields + "}",
@@ -151,6 +169,8 @@ func TestSyncSince(t *testing.T) {
 	mock := newMock()
 	mock.ExpectCommandWithArgs(testBin, syncArgs("acme", "widgets", "", since)...).
 		WillSucceed(issuesPage(t, false, ""), 0).Once().Build()
+	mock.ExpectCommandWithArgs(testBin, syncOpenArgs("acme", "widgets", "")...).
+		WillSucceed(issuesPage(t, false, ""), 0).Once().Build()
 
 	got, err := newTestSource(mock).Sync(context.Background(), since)
 	if err != nil {
@@ -160,12 +180,15 @@ func TestSyncSince(t *testing.T) {
 		t.Fatalf("Sync() = %#v, want none", got)
 	}
 	calls := mock.Executions()
-	if len(calls) != 1 {
-		t.Fatalf("calls = %d", len(calls))
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d, want 2 (since query + open query)", len(calls))
 	}
 	joined := strings.Join(calls[0].Args, "\n")
 	if !strings.Contains(joined, wantSince) {
 		t.Fatalf("args = %#v, want %s", calls[0].Args, wantSince)
+	}
+	if strings.Contains(strings.Join(calls[1].Args, "\n"), "since=") {
+		t.Fatalf("open query args unexpectedly include since: %#v", calls[1].Args)
 	}
 	if strings.Contains(strings.Join(fullSyncArgs(""), "\n"), "since=") {
 		t.Fatal("full sync args include since")
@@ -810,5 +833,64 @@ func TestGetContentAndSetStatus(t *testing.T) {
 	}
 	if err := mock.AssertExpectationsMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSyncIncrementalRefreshesOpenIssuesWithoutUpdatedAtBump(t *testing.T) {
+	since := time.Date(2026, 10, 29, 3, 12, 0, 0, time.UTC)
+	closedRecent := issueNode(10, map[string]any{
+		"title":     "Closed recently",
+		"state":     "CLOSED",
+		"createdAt": "2026-10-01T00:00:00Z",
+		"updatedAt": "2026-10-29T04:00:00Z",
+	})
+	// Issue #7 has an older updatedAt than since, but gained a blockedBy link
+	// without bumping updatedAt.
+	openUnchanged := issueNode(7, map[string]any{
+		"title":     "Blocked without updatedAt bump",
+		"state":     "OPEN",
+		"createdAt": "2026-10-01T00:00:00Z",
+		"updatedAt": "2026-10-20T00:00:00Z",
+		"blockedBy": blockedConn(false, blockNode("I_block_6", 6, "acme/widgets")),
+	})
+	// Issue #8 appears in both since and open queries; open query has the fresher blocker.
+	openOverlapStale := issueNode(8, map[string]any{
+		"title":     "Overlapping open issue",
+		"state":     "OPEN",
+		"createdAt": "2026-10-01T00:00:00Z",
+		"updatedAt": "2026-10-29T03:30:00Z",
+	})
+	openOverlapFresh := issueNode(8, map[string]any{
+		"title":     "Overlapping open issue",
+		"state":     "OPEN",
+		"createdAt": "2026-10-01T00:00:00Z",
+		"updatedAt": "2026-10-29T03:30:00Z",
+		"blockedBy": blockedConn(false, blockNode("I_block_7", 7, "acme/widgets")),
+	})
+
+	mock := newMock()
+	mock.ExpectCommandWithArgs(testBin, syncArgs("acme", "widgets", "", since)...).
+		WillSucceed(issuesPage(t, false, "", openOverlapStale, closedRecent), 0).Once().Build()
+	mock.ExpectCommandWithArgs(testBin, syncOpenArgs("acme", "widgets", "")...).
+		WillSucceed(issuesPage(t, false, "", openUnchanged, openOverlapFresh), 0).Once().Build()
+
+	got, err := newTestSource(mock).Sync(context.Background(), since)
+	if err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("len(got) = %d, want 3: %+v", len(got), got)
+	}
+	if got[0].ID != "acme/widgets#7" || len(got[0].BlockedBy) != 1 || got[0].BlockedBy[0].ID != "acme/widgets#6" {
+		t.Fatalf("got[0] = %+v, want #7 blocked by #6", got[0])
+	}
+	if got[1].ID != "acme/widgets#8" || len(got[1].BlockedBy) != 1 || got[1].BlockedBy[0].ID != "acme/widgets#7" {
+		t.Fatalf("got[1] = %+v, want #8 with fresher open blockedBy [#7]", got[1])
+	}
+	if got[2].ID != "acme/widgets#10" || !got[2].Done {
+		t.Fatalf("got[2] = %+v, want closed #10", got[2])
 	}
 }

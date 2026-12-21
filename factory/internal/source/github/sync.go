@@ -1,9 +1,11 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,9 @@ import (
 // Sync returns issues updated at or after since, oldest first.
 // The zero time is a full sync: $since is omitted and every open and closed
 // issue in the repository is returned.
+// An incremental sync (non-zero since) also fetches currently-open issues
+// without a since filter so mutations that do not advance updatedAt (such as
+// addBlockedBy, removeBlockedBy, and native issue fields) are still refreshed.
 func (s *Source) Sync(ctx context.Context, since time.Time) ([]source.Item, error) {
 	if ctx == nil {
 		return nil, errors.New("github sync: expected a context, found nil")
@@ -22,15 +27,30 @@ func (s *Source) Sync(ctx context.Context, since time.Time) ([]source.Item, erro
 	if err != nil {
 		return nil, err
 	}
-	return s.syncAll(ctx, owner, name, since)
+	updated, err := s.syncPages(ctx, func(after string) []string {
+		return syncArgs(owner, name, after, since)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if since.IsZero() {
+		return updated, nil
+	}
+	open, err := s.syncPages(ctx, func(after string) []string {
+		return syncOpenArgs(owner, name, after)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return mergeSyncItems(updated, open), nil
 }
 
-func (s *Source) syncAll(ctx context.Context, owner, name string, since time.Time) ([]source.Item, error) {
+func (s *Source) syncPages(ctx context.Context, argsFor func(after string) []string) ([]source.Item, error) {
 	items := []source.Item{}
 	seen := map[string]struct{}{}
 	after := ""
 	for {
-		raw, err := s.run(ctx, syncArgs(owner, name, after, since)...)
+		raw, err := s.run(ctx, argsFor(after)...)
 		if err != nil {
 			return nil, fmt.Errorf("github sync: %w", err)
 		}
@@ -55,6 +75,40 @@ func (s *Source) syncAll(ctx context.Context, owner, name string, since time.Tim
 		seen[page.next] = struct{}{}
 		after = page.next
 	}
+}
+
+func mergeSyncItems(updated, open []source.Item) []source.Item {
+	if len(open) == 0 {
+		return updated
+	}
+	merged := make([]source.Item, 0, len(updated)+len(open))
+	index := make(map[string]int, len(updated)+len(open))
+	for _, it := range updated {
+		if idx, ok := index[it.ID]; ok {
+			merged[idx] = it
+			continue
+		}
+		index[it.ID] = len(merged)
+		merged = append(merged, it)
+	}
+	for _, it := range open {
+		if idx, ok := index[it.ID]; ok {
+			// open ran after updated, so prefer open unless updated has a strictly newer timestamp.
+			if !it.Updated.Before(merged[idx].Updated) {
+				merged[idx] = it
+			}
+			continue
+		}
+		index[it.ID] = len(merged)
+		merged = append(merged, it)
+	}
+	slices.SortStableFunc(merged, func(a, b source.Item) int {
+		if c := a.Updated.Compare(b.Updated); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return merged
 }
 
 func pageProgress(page issuePage) error {
@@ -167,6 +221,20 @@ func syncArgs(owner, name, after string, since time.Time) []string {
 	}
 	if !since.IsZero() {
 		args = append(args, "-f", "since="+since.UTC().Format(time.RFC3339))
+	}
+	return args
+}
+
+// syncOpenArgs builds `gh api graphql` arguments for one page of open issues.
+func syncOpenArgs(owner, name, after string) []string {
+	args := []string{
+		"api", "graphql",
+		"-f", "query=" + syncOpenQuery,
+		"-f", "owner=" + owner,
+		"-f", "name=" + name,
+	}
+	if after != "" {
+		args = append(args, "-f", "after="+after)
 	}
 	return args
 }

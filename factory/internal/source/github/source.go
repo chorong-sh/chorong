@@ -59,6 +59,17 @@ const (
 		"pageInfo{hasNextPage endCursor}" +
 		"nodes{" + nodeFields + "}}}}"
 
+	// syncOpenQuery reads currently-open issues without a since filter.
+	// Incremental sync pairs it with syncQuery so mutations that do not bump
+	// updatedAt (such as addBlockedBy, removeBlockedBy, and native issue fields)
+	// are still refreshed for open issues without re-fetching closed history.
+	syncOpenQuery = "query($owner:String!,$name:String!,$after:String){" +
+		"repository(owner:$owner,name:$name){" +
+		"issues(first:50,after:$after,orderBy:{field:UPDATED_AT,direction:ASC}," +
+		"states:[OPEN]){" +
+		"pageInfo{hasNextPage endCursor}" +
+		"nodes{" + nodeFields + "}}}}"
+
 	// getQuery reads one issue with the same node fields as syncQuery.
 	getQuery = "query($owner:String!,$name:String!,$number:Int!){" +
 		"repository(owner:$owner,name:$name){" +

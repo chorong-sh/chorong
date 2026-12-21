@@ -700,6 +700,62 @@ func TestLiveNotReady(t *testing.T) {
 	assertNoRelease(t, h.src)
 }
 
+func TestLiveRecheckRefusalPersistsMirror(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+
+	blocker := source.Item{Source: "jira:acme", ID: "PRJ-100", Title: "Blocker", State: "To Do"}
+	stale := jiraItem()
+	stale.Source = "jira:acme"
+	if err := h.st.UpsertItems(ctx, "jira:acme", []source.Item{blocker, stale}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := h.snap
+	snap.Items = map[string]source.Item{
+		blocker.ID: blocker,
+		stale.ID:   stale,
+	}
+
+	live := stale
+	live.BlockedBy = []source.BlockRef{{ID: blocker.ID, LinkID: "L1"}}
+	h.src.inner.Items[live.ID] = live
+
+	err := h.start(snap, okGate, applyOpt)
+	if err == nil || !strings.Contains(err.Error(), "blocker PRJ-100 is not done") {
+		t.Fatalf("error = %v, want blocker refusal", err)
+	}
+	if !errors.Is(err, ErrStaleMirror) {
+		t.Fatalf("error = %v, want ErrStaleMirror", err)
+	}
+	wantOut := wantPlan + "factory start PRJ-123: refused, nothing changed: start PRJ-123: not ready: blockers: blocker PRJ-100 is not done\n"
+	if h.out.String() != wantOut {
+		t.Fatalf("output =\n%s\nwant =\n%s", h.out.String(), wantOut)
+	}
+
+	persisted, err := h.st.Item(ctx, "jira:acme", stale.ID)
+	if err != nil {
+		t.Fatalf("st.Item(%s) error = %v", stale.ID, err)
+	}
+	wantBlockedBy := []source.BlockRef{{ID: blocker.ID, LinkID: "L1"}}
+	if !slices.Equal(persisted.BlockedBy, wantBlockedBy) {
+		t.Fatalf("persisted BlockedBy = %+v, want %+v", persisted.BlockedBy, wantBlockedBy)
+	}
+	assertNoClaim(t, h.st, "jira:acme", stale.ID)
+
+	// A Get I/O error must not be classified as ErrStaleMirror.
+	h2 := newHarness(t)
+	h2.src.inner.FailOn = map[string]error{"Get": errors.New("network timeout")}
+	err = h2.start(h2.snap, okGate, applyOpt)
+	if err == nil || !strings.Contains(err.Error(), "network timeout") {
+		t.Fatalf("Get error = %v", err)
+	}
+	if errors.Is(err, ErrStaleMirror) {
+		t.Fatalf("Get error matched ErrStaleMirror: %v", err)
+	}
+}
+
 func TestForceRefusesStaleDone(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

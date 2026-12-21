@@ -914,6 +914,7 @@ type memSource struct {
 	lose       map[string]bool
 	claims     []string
 	finishes   []string
+	gets       map[string]int
 	syncs      int
 	syncErr    error
 	getErr     error
@@ -951,6 +952,7 @@ func newMemSource(items ...source.Item) *memSource {
 		account: "ada",
 		items:   map[string]source.Item{},
 		lose:    map[string]bool{},
+		gets:    map[string]int{},
 	}
 	for _, it := range items {
 		m.items[it.ID] = it
@@ -1004,6 +1006,9 @@ func (m *memSource) Get(ctx context.Context, id string) (source.Item, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.gets != nil {
+		m.gets[id]++
+	}
 	if m.getErr != nil && (m.getErrID == "" || m.getErrID == id) {
 		return source.Item{}, m.getErr
 	}
@@ -1012,6 +1017,12 @@ func (m *memSource) Get(ctx context.Context, id string) (source.Item, error) {
 		return source.Item{}, fmt.Errorf("get %q: %w", id, source.ErrNotFound)
 	}
 	return cloneMemItem(it), nil
+}
+
+func (m *memSource) getCount(id string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.gets[id]
 }
 
 func (m *memSource) Claim(ctx context.Context, id string) error {
@@ -1371,4 +1382,133 @@ func TestTickCrossRepoMinStartInterval(t *testing.T) {
 	if !strings.Contains(env.out.String(), "gate: last start 15m0s ago (min 20m0s)") {
 		t.Fatalf("cub cooldown stdout = %q", env.out.String())
 	}
+}
+
+func TestTickStaleBlockerRefreshesMirrorAndAdvances(t *testing.T) {
+	t.Run("advances to next ready item and does not retry blocked item", func(t *testing.T) {
+		ctx := context.Background()
+		tOld := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+		tNew := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+
+		// A is open and assigned to someone else so A is not ready.
+		itemA := readyItem("PRJ-A", "Open blocker")
+		itemA.Assignee = "other"
+		itemA.Updated = tNew
+
+		// B ranks ahead of C (priority 1 vs 2) and starts unblocked in mirror.
+		itemB := readyItem("PRJ-B", "Stale unblocked")
+		itemB.Priority = 1
+		itemB.Updated = tOld
+
+		itemC := readyItem("PRJ-C", "Actually ready")
+		itemC.Priority = 2
+		itemC.Updated = tOld
+
+		env := newTickEnv(t, []source.Item{itemA, itemB, itemC}, true, false)
+
+		// Seed the mirror with a prior full sync (cursor at tNew).
+		if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{itemA, itemB, itemC}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.SetSyncState(ctx, "jira:acme", tNew, env.now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+			t.Fatal(err)
+		}
+
+		// Live source adds blocker A -> B WITHOUT bumping B's Updated timestamp,
+		// so incremental Sync(since=tNew) skips B.
+		liveB := itemB
+		liveB.BlockedBy = []source.BlockRef{{ID: "PRJ-A", LinkID: "L1"}}
+		env.src.items["PRJ-B"] = liveB
+
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("Tick() error = %v", err)
+		}
+		if !strings.Contains(env.out.String(), "started PRJ-C in factory/PRJ-C\n") {
+			t.Fatalf("stdout = %q, want PRJ-C started", env.out.String())
+		}
+		if got := env.src.claimIDs(); !slices.Equal(got, []string{"PRJ-C"}) {
+			t.Fatalf("claims = %v, want [PRJ-C]", got)
+		}
+		persistedB, err := env.st.Item(ctx, "jira:acme", "PRJ-B")
+		if err != nil {
+			t.Fatalf("st.Item(PRJ-B): %v", err)
+		}
+		if len(persistedB.BlockedBy) != 1 || persistedB.BlockedBy[0].ID != "PRJ-A" {
+			t.Fatalf("mirror PRJ-B BlockedBy = %+v, want [PRJ-A]", persistedB.BlockedBy)
+		}
+		if gets := env.src.getCount("PRJ-B"); gets != 1 {
+			t.Fatalf("PRJ-B Get calls = %d, want 1", gets)
+		}
+
+		// Subsequent tick sees PRJ-B is blocked in mirror and never retries PRJ-B.
+		env.out.Reset()
+		env.eng.Now = func() time.Time { return env.now.Add(time.Hour) }
+		if err := env.eng.Tick(ctx); err != nil {
+			t.Fatalf("second Tick() error = %v", err)
+		}
+		if gets := env.src.getCount("PRJ-B"); gets != 1 {
+			t.Fatalf("PRJ-B Get calls after second tick = %d, want 1", gets)
+		}
+	})
+
+	t.Run("idles cleanly and Run survives more than 5 ticks without crashing", func(t *testing.T) {
+		ctx := context.Background()
+		tOld := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+		tNew := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+
+		itemA := readyItem("PRJ-A", "Open blocker")
+		itemA.Assignee = "other"
+		itemA.Updated = tNew
+
+		itemB := readyItem("PRJ-B", "Stale unblocked")
+		itemB.Updated = tOld
+
+		env := newTickEnv(t, []source.Item{itemA, itemB}, true, false)
+
+		if err := env.st.UpsertItems(ctx, "jira:acme", []source.Item{itemA, itemB}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.SetSyncState(ctx, "jira:acme", tNew, env.now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.SetMe(ctx, "jira:acme", "ada"); err != nil {
+			t.Fatal(err)
+		}
+
+		// Live source adds blocker A -> B without bumping B's Updated timestamp.
+		liveB := itemB
+		liveB.BlockedBy = []source.BlockRef{{ID: "PRJ-A", LinkID: "L1"}}
+		env.src.items["PRJ-B"] = liveB
+
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		env.src.onSync = func() {
+			if env.src.syncCount() >= 6 {
+				cancel()
+			}
+		}
+
+		if err := env.eng.Run(runCtx, time.Millisecond); err != nil {
+			t.Fatalf("Run() error = %v, want clean stop after 6 ticks", err)
+		}
+		if env.src.syncCount() != 6 {
+			t.Fatalf("syncs = %d, want 6", env.src.syncCount())
+		}
+		if gets := env.src.getCount("PRJ-B"); gets != 1 {
+			t.Fatalf("PRJ-B Get calls across 6 ticks = %d, want 1", gets)
+		}
+		persistedB, err := env.st.Item(ctx, "jira:acme", "PRJ-B")
+		if err != nil {
+			t.Fatalf("st.Item(PRJ-B): %v", err)
+		}
+		if len(persistedB.BlockedBy) != 1 || persistedB.BlockedBy[0].ID != "PRJ-A" {
+			t.Fatalf("mirror PRJ-B BlockedBy = %+v, want [PRJ-A]", persistedB.BlockedBy)
+		}
+		if !strings.Contains(env.out.String(), "no ready items\n") {
+			t.Fatalf("stdout = %q, want no ready items", env.out.String())
+		}
+	})
 }

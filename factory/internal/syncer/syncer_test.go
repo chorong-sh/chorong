@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,64 @@ func TestSyncFirstFullThenIncremental(t *testing.T) {
 	}
 	if _, err := st.Item(ctx, "jira:acme", "PRJ-1"); !errors.Is(err, source.ErrNotFound) {
 		t.Fatalf("PRJ-1 after incremental sync error = %v, want ErrNotFound", err)
+	}
+}
+
+type staticSyncSource struct {
+	*fake.Source
+	syncItems []source.Item
+}
+
+func (s *staticSyncSource) Sync(_ context.Context, since time.Time) ([]source.Item, error) {
+	if since.IsZero() {
+		return s.Source.Sync(context.Background(), since)
+	}
+	return slices.Clone(s.syncItems), nil
+}
+
+func TestSyncIncrementalDoesNotMoveCursorBackwards(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	tOld := time.Date(2026, 10, 29, 3, 12, 0, 0, time.UTC)
+	tNew := time.Date(2026, 10, 30, 1, 2, 3, 0, time.UTC)
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+
+	openItem := workItem("github:acme", "acme/widgets#1", tOld)
+	closedItem := workItem("github:acme", "acme/widgets#2", tNew)
+	closedItem.Done = true
+	base := &fake.Source{Account: "acct", Items: map[string]source.Item{
+		openItem.ID:   openItem,
+		closedItem.ID: closedItem,
+	}}
+	src := &staticSyncSource{Source: base}
+
+	if _, err := syncer.Sync(ctx, st, one("github:acme", src), now, syncer.Options{FullSyncEvery: every}); err != nil {
+		t.Fatalf("first Sync error = %v", err)
+	}
+	seen, _ := mustState(t, st, "github:acme")
+	if !seen.Equal(tNew) {
+		t.Fatalf("initial lastSeen = %s, want %s", seen, tNew)
+	}
+
+	// Incremental sync refreshes openItem whose updatedAt did not advance (tOld < tNew)
+	// after a blocker link was added.
+	refreshed := openItem
+	refreshed.BlockedBy = []source.BlockRef{{ID: closedItem.ID, LinkID: "L1"}}
+	src.syncItems = []source.Item{refreshed}
+
+	if _, err := syncer.Sync(ctx, st, one("github:acme", src), now.Add(time.Minute), syncer.Options{FullSyncEvery: every}); err != nil {
+		t.Fatalf("incremental Sync error = %v", err)
+	}
+	seen, _ = mustState(t, st, "github:acme")
+	if !seen.Equal(tNew) {
+		t.Fatalf("incremental lastSeen = %s, want %s (must not move backwards to %s)", seen, tNew, tOld)
+	}
+	got, err := st.Item(ctx, "github:acme", openItem.ID)
+	if err != nil {
+		t.Fatalf("Item(%s): %v", openItem.ID, err)
+	}
+	if len(got.BlockedBy) != 1 || got.BlockedBy[0].ID != closedItem.ID {
+		t.Fatalf("BlockedBy = %+v, want [%s]", got.BlockedBy, closedItem.ID)
 	}
 }
 

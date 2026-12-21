@@ -216,7 +216,7 @@ func checkNicknameComment(ctx context.Context, src source.Source, id string, cla
 	if other == "" || other == claim.Nickname {
 		return nil
 	}
-	return fmt.Errorf("start %s: already claimed on machine %q (this machine is %q); pass --force-taking-ownership to take over", id, other, claim.Nickname)
+	return staleMirrorError{err: fmt.Errorf("start %s: already claimed on machine %q (this machine is %q); pass --force-taking-ownership to take over", id, other, claim.Nickname)}
 }
 
 func parseClaimNickname(body string) string {

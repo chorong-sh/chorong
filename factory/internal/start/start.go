@@ -27,6 +27,21 @@ const (
 // The item must not be released.
 var ErrLostRace = errors.New("lost the claim race")
 
+// ErrStaleMirror means the live item read from the backend failed start's
+// readiness or safety re-check after passing against the local mirror.
+// Start persists the refreshed live item to the mirror before returning it.
+var ErrStaleMirror = errors.New("live item is not ready")
+
+type staleMirrorError struct {
+	err error
+}
+
+func (e staleMirrorError) Error() string { return e.err.Error() }
+
+func (e staleMirrorError) Unwrap() error { return e.err }
+
+func (e staleMirrorError) Is(target error) bool { return target == ErrStaleMirror }
+
 // Starter claims one item and starts an agent in herdr.
 type Starter struct {
 	Src      source.Source      // Backend Get and Claim call.

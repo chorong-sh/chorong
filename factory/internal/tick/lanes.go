@@ -246,9 +246,10 @@ func routedTo(cfg *config.Config, ranked []candidate, lane config.Lane, taken ma
 }
 
 // startOnLane starts the first candidate whose claim it wins, trying at
-// most maxStartAttempts after lost claim races.
+// most maxStartAttempts after lost claim races or stale-mirror refusals.
 func (e *Engine) startOnLane(ctx context.Context, at time.Time, view laneCheck, cands []candidate, global gate.Result, taken map[string]struct{}) (bool, error) {
 	lost := make([]string, 0, maxStartAttempts)
+	stale := make([]string, 0, maxStartAttempts)
 	for i, cand := range cands {
 		if i == maxStartAttempts {
 			break
@@ -267,12 +268,23 @@ func (e *Engine) startOnLane(ctx context.Context, at time.Time, view laneCheck, 
 			lost = append(lost, cand.item.ID)
 			continue
 		}
+		if errors.Is(err, start.ErrStaleMirror) {
+			slog.Info("live item not ready, mirror refreshed", "id", cand.item.ID, "lane", view.lane.Name, "err", err)
+			stale = append(stale, cand.item.ID)
+			continue
+		}
 		err = fmt.Errorf("tick: lane %s: %w", view.lane.Name, err)
 		e.emitError(ctx, at, "start", cand.item.ID, err)
 		return false, err
 	}
-	line := fmt.Sprintf("lane %s: lost the claim race for %s", view.lane.Name, strings.Join(lost, ", "))
-	return false, e.finish(ctx, at, outcomeLost, line)
+	if len(lost) > 0 {
+		line := fmt.Sprintf("lane %s: lost the claim race for %s", view.lane.Name, strings.Join(lost, ", "))
+		return false, e.finish(ctx, at, outcomeLost, line)
+	}
+	if len(stale) > 0 {
+		return false, e.finish(ctx, at, outcomeIdle, fmt.Sprintf("lane %s: no ready items", view.lane.Name))
+	}
+	return false, fmt.Errorf("tick: lane %s: expected a candidate to start, found none", view.lane.Name)
 }
 
 func (e *Engine) startLaneOne(ctx context.Context, view laneCheck, cand candidate, global gate.Result) error {
