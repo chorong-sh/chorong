@@ -37,6 +37,8 @@ import (
 // v18 adds notify_episodes for anti-spam deduplication of persistent alerts.
 // v19 adds claims.cleanup_pending to track settled claims whose tab close
 // and/or worktree removal was deferred for follow-up cleanup.
+// v20 adds workflow_transitions for caching per-project/workflow transitions
+// and claims.claim_path_json to record multi-step claim status paths.
 var migrations = []string{
 	`CREATE TABLE items(source TEXT, id TEXT, title TEXT, url TEXT, type TEXT, state TEXT,
     done INTEGER, parent TEXT, labels_json TEXT, assignee TEXT, priority INTEGER,
@@ -87,6 +89,10 @@ var migrations = []string{
     seen_count INTEGER NOT NULL DEFAULT 1, last_notified_at TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '')`,
 	`ALTER TABLE claims ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE workflow_transitions(source TEXT NOT NULL, project TEXT NOT NULL,
+    workflow TEXT NOT NULL, from_status TEXT NOT NULL, transitions_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL, PRIMARY KEY(source,project,workflow,from_status));
+  ALTER TABLE claims ADD COLUMN claim_path_json TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -48,7 +48,8 @@ type Outcome struct {
 	Env        map[string]string `json:"env,omitempty"`
 	Worktree   string            `json:"worktree,omitempty"`
 	Brief      string            `json:"brief,omitempty"`
-	ClaimTime  string            `json:"claim_time,omitempty"` //nolint:tagliatelle // documented factory JSON output field
+	ClaimTime  string            `json:"claim_time,omitempty"`  //nolint:tagliatelle // documented factory JSON output field
+	ClaimedVia string            `json:"claimed_via,omitempty"` //nolint:tagliatelle // documented factory JSON output field
 	Reason     string            `json:"reason,omitempty"`
 	NextStep   string            `json:"next_step,omitempty"` //nolint:tagliatelle // documented factory JSON output field
 	ExitCode   int               `json:"exit_code"`           //nolint:tagliatelle // documented factory JSON output field

@@ -13,6 +13,7 @@ import (
 	"github.com/chorong-sh/chorong/factory/internal/agentbus"
 	"github.com/chorong-sh/chorong/factory/internal/config"
 	"github.com/chorong-sh/chorong/factory/internal/herdr"
+	"github.com/chorong-sh/chorong/factory/internal/source"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 )
 
@@ -29,7 +30,8 @@ type launchArgs struct {
 	startedAt      time.Time
 	changedTracker bool
 	existing       *store.Claim // Non-nil when --fix-pass reuses an active claim.
-	ws, tab        string       // Workspace and tab labels.
+	claimPath      source.ClaimPath
+	ws, tab        string // Workspace and tab labels.
 	agent          string
 	prompt         string
 	agentArgs      []string
@@ -102,11 +104,15 @@ func (s *Starter) launchHerdr(ctx context.Context, row store.Claim, a launchArgs
 	if spawner != config.SpawnerAgentbus {
 		recSpawner = spawner
 	}
-	if err := s.record(ctx, a.id, a.startedAt, opened.tabID, opened.ws.ID, a.lease, log.launchLog, recSpawner, worktreeDir); err != nil {
+	if err := s.record(ctx, a.id, a.startedAt, opened.tabID, opened.ws.ID, a.lease, log.launchLog, recSpawner, worktreeDir, a.claimPath); err != nil {
 		ferr := s.failExistingOrMark(ctx, row, a.existing, 7, err)
 		return claimKeptOutcome(a.id, ferr), ferr
 	}
 	mode := s.effectiveOutputMode()
+	claimedVia := ""
+	if len(a.claimPath.Steps) > 1 {
+		claimedVia = a.claimPath.String()
+	}
 	return Outcome{
 		ID:         a.id,
 		Status:     OutcomeStarted,
@@ -115,6 +121,7 @@ func (s *Starter) launchHerdr(ctx context.Context, row store.Claim, a launchArgs
 		TabID:      opened.tabID,
 		Worktree:   worktreeDir,
 		ClaimTime:  a.claimedAt.UTC().Format(time.RFC3339),
+		ClaimedVia: claimedVia,
 		ExitCode:   ExitStarted,
 	}, nil
 }
@@ -156,11 +163,15 @@ func (s *Starter) launchSubagent(ctx context.Context, row store.Claim, a launchA
 		ferr := s.failExistingOrMark(ctx, row, a.existing, 7, err)
 		return claimKeptOutcome(a.id, ferr), ferr
 	}
-	if err := s.record(ctx, a.id, a.startedAt, "", "", a.lease, launchLog{}, config.SpawnerSubagent, worktreeDir); err != nil {
+	if err := s.record(ctx, a.id, a.startedAt, "", "", a.lease, launchLog{}, config.SpawnerSubagent, worktreeDir, a.claimPath); err != nil {
 		ferr := s.failExistingOrMark(ctx, row, a.existing, 7, err)
 		return claimKeptOutcome(a.id, ferr), ferr
 	}
 	mode := s.effectiveOutputMode()
+	claimedVia := ""
+	if len(a.claimPath.Steps) > 1 {
+		claimedVia = a.claimPath.String()
+	}
 	agent := s.effectiveAgent()
 	if !a.launchOpts.JSON {
 		var hdr strings.Builder
@@ -193,10 +204,11 @@ func (s *Starter) launchSubagent(ctx context.Context, row store.Claim, a launchA
 			config.ItemSourceEnv: row.Source,
 			config.OutputModeEnv: mode,
 		},
-		Worktree:  worktreeDir,
-		Brief:     a.prompt,
-		ClaimTime: a.claimedAt.UTC().Format(time.RFC3339),
-		ExitCode:  ExitStarted,
+		Worktree:   worktreeDir,
+		Brief:      a.prompt,
+		ClaimTime:  a.claimedAt.UTC().Format(time.RFC3339),
+		ClaimedVia: claimedVia,
+		ExitCode:   ExitStarted,
 	}, nil
 }
 
@@ -317,8 +329,12 @@ func (s *Starter) wakeBeforePrompt(ctx context.Context, pane string) (bool, erro
 	return woke, nil
 }
 
-func (s *Starter) record(ctx context.Context, id string, at time.Time, tabID, wsID string, lease *leaseRecord, log launchLog, spawner, worktree string) error {
-	detail, err := runDetail(runInfo{id: id, source: s.Src.Name(), tabID: tabID, wsID: wsID, lane: s.Lane, lease: lease, log: log, spawner: spawner, worktree: worktree})
+func (s *Starter) record(ctx context.Context, id string, at time.Time, tabID, wsID string, lease *leaseRecord, log launchLog, spawner, worktree string, claimPath source.ClaimPath) error {
+	var pathStatuses []string
+	if len(claimPath.Steps) > 0 {
+		pathStatuses = claimPath.Statuses()
+	}
+	detail, err := runDetail(runInfo{id: id, source: s.Src.Name(), tabID: tabID, wsID: wsID, lane: s.Lane, lease: lease, log: log, spawner: spawner, worktree: worktree, claimPath: pathStatuses})
 	if err != nil {
 		return err
 	}
@@ -341,6 +357,7 @@ type runInfo struct {
 	worktree                string       // Empty when worktree isolation is off.
 	lease                   *leaseRecord // Nil unless the lease mode is prompt+check.
 	log                     launchLog
+	claimPath               []string // Non-empty when workflow transitions were followed.
 }
 
 // runDetail is the start run's detail. lane, lease, and woke are omitted
@@ -372,6 +389,7 @@ func runDetail(in runInfo) (string, error) {
 		ReadyWaitMS int64        `json:"ready_wait_ms"` //nolint:tagliatelle // documented factory JSON output field
 		Stalled     bool         `json:"stalled,omitempty"`
 		Recovery    string       `json:"recovery,omitempty"`
+		ClaimPath   []string     `json:"claim_path,omitempty"` //nolint:tagliatelle // documented factory JSON output field
 	}{
 		Summary:     summary,
 		Source:      sourceName,
@@ -386,6 +404,7 @@ func runDetail(in runInfo) (string, error) {
 		ReadyWaitMS: in.log.readyWait.Milliseconds(),
 		Stalled:     in.log.stalled,
 		Recovery:    recovery,
+		ClaimPath:   in.claimPath,
 	})
 	if err != nil {
 		return "", fmt.Errorf("start detail: %w", err)

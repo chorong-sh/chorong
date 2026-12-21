@@ -69,6 +69,15 @@ type ClaimOptions struct {
 	// RemoveAssignees lists prior assignees to remove on ownership takeover
 	// for backends (such as GitHub) that allow multiple assignees.
 	RemoveAssignees []string
+	// TargetStatus overrides the configured claim status for this item
+	// (for example from a per-project claim mapping).
+	TargetStatus string
+	// TargetTransition overrides the configured claim transition for this item
+	// (for example from a per-project claim mapping).
+	TargetTransition string
+	// Steps, when non-empty, specifies the sequence of workflow transitions to
+	// execute in order to reach the claim status (including multi-step paths).
+	Steps []ClaimStep
 }
 
 // CreateRequest is the input to Source.Create.

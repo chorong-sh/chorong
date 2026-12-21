@@ -80,12 +80,15 @@ type Claim struct {
 	// CleanupPending reports whether a settled claim still needs deferred tab
 	// close and/or worktree removal on a subsequent tick or settle pass.
 	CleanupPending bool
+	// ClaimPath records the sequence of status transitions taken during Claim
+	// (for example ["To Do", "Selected", "In Progress"]). Empty when not recorded.
+	ClaimPath []string
 }
 
 // ErrActiveClaim means an active claim already exists for the same source and item.
 var ErrActiveClaim = errors.New("active claim already exists")
 
-const claimColumns = `source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane, agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending`
+const claimColumns = `source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane, agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending, claim_path_json`
 
 // InsertClaim inserts one claim row.
 // An active claim (claimed, started, or handed_off) refuses when another
@@ -111,8 +114,12 @@ func (s *Store) InsertClaim(ctx context.Context, c Claim) error {
 	if err != nil {
 		return err
 	}
+	claimPath, err := encodeClaimPath(c.ClaimPath)
+	if err != nil {
+		return err
+	}
 	if !c.State.Active() {
-		return s.insertClaimRow(ctx, s.db, c, prs, stash)
+		return s.insertClaimRow(ctx, s.db, c, prs, stash, claimPath)
 	}
 	s.claimMu.Lock()
 	defer s.claimMu.Unlock()
@@ -126,20 +133,20 @@ func (s *Store) InsertClaim(ctx context.Context, c Claim) error {
 				c.Source, c.ID, ErrActiveClaim, existing.State, emptyAsNone(existing.Machine),
 				existing.ClaimedAt.UTC().Format(time.RFC3339), emptyAsNone(existing.TabID))
 		}
-		return s.insertClaimRow(ctx, tx, c, prs, stash)
+		return s.insertClaimRow(ctx, tx, c, prs, stash, claimPath)
 	})
 }
 
-func (s *Store) insertClaimRow(ctx context.Context, q queryer, c Claim, prs string, stash any) error {
+func (s *Store) insertClaimRow(ctx context.Context, q queryer, c Claim, prs string, stash any, claimPath string) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO claims(
 			source, id, claimed_at, machine, tab_id, workspace_id, state, detail, updated_at, prs_json, stash_count, lane,
-			agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			agent_rule, model, spawner, worker_handle, worktree, output_mode, cleanup_pending, claim_path_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.Source, c.ID, formatTime(c.ClaimedAt), c.Machine, c.TabID, c.WorkspaceID,
 		string(c.State), c.Detail, formatTime(c.UpdatedAt), prs, stash, c.Lane,
 		c.AgentRule, c.Model, c.Spawner, c.WorkerHandle, c.Worktree, c.OutputMode,
-		boolToInt(c.CleanupPending),
+		boolToInt(c.CleanupPending), claimPath,
 	)
 	if err != nil {
 		return fmt.Errorf("insert claim %s/%s: %w", c.Source, c.ID, err)
@@ -307,15 +314,33 @@ func (s *Store) RefreshClaim(ctx context.Context, c Claim) error {
 	if updatedAt.IsZero() {
 		updatedAt = time.Now()
 	}
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE claims
-		SET machine = ?, updated_at = ?, stash_count = ?, lane = ?, agent_rule = ?, model = ?, spawner = ?, output_mode = ?
-		WHERE source = ? AND id = ? AND claimed_at = ?`,
-		c.Machine, formatTime(updatedAt), stash, c.Lane, c.AgentRule, c.Model, c.Spawner, c.OutputMode,
-		c.Source, c.ID, formatTime(c.ClaimedAt),
-	)
-	if err != nil {
-		return fmt.Errorf("refresh claim %s/%s: %w", c.Source, c.ID, err)
+	var res sql.Result
+	if len(c.ClaimPath) > 0 {
+		claimPath, err := encodeClaimPath(c.ClaimPath)
+		if err != nil {
+			return err
+		}
+		res, err = s.db.ExecContext(ctx, `
+			UPDATE claims
+			SET machine = ?, updated_at = ?, stash_count = ?, lane = ?, agent_rule = ?, model = ?, spawner = ?, output_mode = ?, claim_path_json = ?
+			WHERE source = ? AND id = ? AND claimed_at = ?`,
+			c.Machine, formatTime(updatedAt), stash, c.Lane, c.AgentRule, c.Model, c.Spawner, c.OutputMode, claimPath,
+			c.Source, c.ID, formatTime(c.ClaimedAt),
+		)
+		if err != nil {
+			return fmt.Errorf("refresh claim %s/%s: %w", c.Source, c.ID, err)
+		}
+	} else {
+		res, err = s.db.ExecContext(ctx, `
+			UPDATE claims
+			SET machine = ?, updated_at = ?, stash_count = ?, lane = ?, agent_rule = ?, model = ?, spawner = ?, output_mode = ?
+			WHERE source = ? AND id = ? AND claimed_at = ?`,
+			c.Machine, formatTime(updatedAt), stash, c.Lane, c.AgentRule, c.Model, c.Spawner, c.OutputMode,
+			c.Source, c.ID, formatTime(c.ClaimedAt),
+		)
+		if err != nil {
+			return fmt.Errorf("refresh claim %s/%s: %w", c.Source, c.ID, err)
+		}
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -607,11 +632,12 @@ func scanClaim(sc scanner) (Claim, error) {
 		prs                  string
 		stash                sql.NullInt64
 		cleanupPending       int
+		claimPathRaw         string
 	)
 	if err := sc.Scan(
 		&c.Source, &c.ID, &claimedAt, &c.Machine, &c.TabID, &c.WorkspaceID,
 		&state, &c.Detail, &updatedAt, &prs, &stash, &c.Lane, &c.AgentRule, &c.Model,
-		&c.Spawner, &c.WorkerHandle, &c.Worktree, &c.OutputMode, &cleanupPending,
+		&c.Spawner, &c.WorkerHandle, &c.Worktree, &c.OutputMode, &cleanupPending, &claimPathRaw,
 	); err != nil {
 		return Claim{}, err //nolint:wrapcheck // internal factory error already carries context
 	}
@@ -619,6 +645,10 @@ func scanClaim(sc scanner) (Claim, error) {
 	c.CleanupPending, err = intToBool("claims.cleanup_pending", c.Source, c.ID, cleanupPending)
 	if err != nil {
 		return Claim{}, err
+	}
+	c.ClaimPath, err = decodeClaimPath(claimPathRaw)
+	if err != nil {
+		return Claim{}, fmt.Errorf("claim %s/%s: %w", c.Source, c.ID, err)
 	}
 	counted, err := stashCount(stash)
 	if err != nil {
@@ -695,6 +725,33 @@ func stashCount(raw sql.NullInt64) (*int, error) {
 	}
 	n := int(raw.Int64)
 	return &n, nil
+}
+
+func encodeClaimPath(path []string) (string, error) {
+	if len(path) == 0 {
+		return "", nil
+	}
+	for i, status := range path {
+		if status == "" {
+			return "", fmt.Errorf("claim path[%d]: expected a non-empty status, found empty", i)
+		}
+	}
+	raw, err := json.Marshal(path)
+	if err != nil {
+		return "", fmt.Errorf("claim path: %w", err)
+	}
+	return string(raw), nil
+}
+
+func decodeClaimPath(raw string) ([]string, error) {
+	if raw == "" || raw == "null" {
+		return nil, nil
+	}
+	var path []string
+	if err := json.Unmarshal([]byte(raw), &path); err != nil {
+		return nil, fmt.Errorf("claim_path_json: expected a JSON string array, found %q", raw)
+	}
+	return path, nil
 }
 
 func validateClaimPR(pr ClaimPR) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -38,6 +39,7 @@ type claimResult struct {
 	startedAt      time.Time
 	changedTracker bool
 	existing       *store.Claim
+	claimPath      source.ClaimPath
 }
 
 // claim records the agent rule and model from choice on the claim row.
@@ -57,13 +59,28 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		err := fmt.Errorf("get %s: expected id %q, found %q", id, id, live.ID)
 		return claimResult{}, refusedOutcome(id, err), err
 	}
-	if err := s.recheck(ctx, id, live, snap, opts, ownClaim); err != nil {
+	liveSnap, err := s.refreshLiveWorkflow(ctx, live, snap)
+	if err != nil {
+		return claimResult{}, refusedOutcome(id, err), err
+	}
+	if err := s.recheck(ctx, id, live, liveSnap, opts, ownClaim); err != nil {
 		if errors.Is(err, ErrStaleMirror) {
 			s.persistLiveItem(ctx, live)
 		}
 		return claimResult{}, refusedOutcome(id, err), err
 	}
-	if err := s.applyBackendClaim(ctx, id, live, snap.Me, opts); err != nil {
+	claimPath, _, err := ready.ClaimPathFor(live, liveSnap, s.Cfg)
+	if err != nil {
+		cerr := fmt.Errorf("start %s: not ready: claimable: %w", id, err)
+		return claimResult{}, refusedOutcome(id, cerr), cerr
+	}
+	if err := s.applyBackendClaim(ctx, id, live, snap.Me, opts, claimPath); err != nil {
+		var pce *source.PartialClaimError
+		if errors.As(err, &pce) && len(pce.Completed) > 0 && pce.CurrentStatus != "" {
+			updated := live
+			updated.State = pce.CurrentStatus
+			s.persistLiveItem(ctx, updated)
+		}
 		return claimResult{}, refusedOutcome(id, err), err
 	}
 	confirmed, err := s.Src.Get(ctx, id)
@@ -71,7 +88,8 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		cerr := claimed(id, fmt.Errorf("read claim %s: %w", id, err))
 		return claimResult{}, claimKeptOutcome(id, cerr), cerr
 	}
-	if err := s.confirm(confirmed, snap.Me); err != nil {
+	expectedStatus := s.expectedClaimStatus(id, claimPath)
+	if err := s.confirm(confirmed, snap.Me, expectedStatus); err != nil {
 		if errors.Is(err, ErrLostRace) && confirmed.ID == id {
 			s.persistLiveItem(ctx, confirmed)
 		}
@@ -82,6 +100,16 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 	stashed, err := s.stashCount(ctx, id)
 	if err != nil {
 		return claimResult{}, claimKeptOutcome(id, err), err
+	}
+	var recordedPath []string
+	if len(claimPath.Steps) > 0 {
+		recordedPath = claimPath.Statuses()
+	}
+	if !opts.JSON && len(claimPath.Steps) > 1 {
+		if _, err := io.WriteString(s.Out, claimPath.Via()+"\n"); err != nil {
+			cerr := claimed(id, fmt.Errorf("write start: %w", err))
+			return claimResult{}, claimKeptOutcome(id, cerr), cerr
+		}
 	}
 	if existing != nil {
 		row := store.Claim{
@@ -96,6 +124,7 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 			Model:      used.model,
 			Spawner:    s.effectiveSpawner(),
 			OutputMode: s.effectiveOutputMode(),
+			ClaimPath:  recordedPath,
 		}
 		if err := s.Store.RefreshClaim(ctx, row); err != nil {
 			cerr := claimed(id, fmt.Errorf("refresh claim: %w", err))
@@ -109,7 +138,7 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 				return claimResult{}, claimKeptOutcome(id, ferr), ferr
 			}
 		}
-		return claimResult{claimedAt: existing.ClaimedAt, startedAt: now, changedTracker: false, existing: existing}, Outcome{}, nil
+		return claimResult{claimedAt: existing.ClaimedAt, startedAt: now, changedTracker: false, existing: existing, claimPath: claimPath}, Outcome{}, nil
 	}
 	row := store.Claim{
 		Source:     s.Src.Name(),
@@ -124,6 +153,7 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		Model:      used.model,
 		Spawner:    s.effectiveSpawner(),
 		OutputMode: s.effectiveOutputMode(),
+		ClaimPath:  recordedPath,
 	}
 	if err := s.Store.InsertClaim(ctx, row); err != nil {
 		if errors.Is(err, store.ErrActiveClaim) {
@@ -140,21 +170,101 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 			return claimResult{}, claimKeptOutcome(id, ferr), ferr
 		}
 	}
-	return claimResult{claimedAt: now, startedAt: now, changedTracker: changed}, Outcome{}, nil
+	return claimResult{claimedAt: now, startedAt: now, changedTracker: changed, claimPath: claimPath}, Outcome{}, nil
 }
 
-func (s *Starter) applyBackendClaim(ctx context.Context, id string, live source.Item, me string, opts Options) error {
-	if s.Cfg.Claim == (config.Claim{}) && !opts.ForceTakeOwnership {
-		return s.Src.Claim(ctx, id) //nolint:wrapcheck // propagate context cancellation
+func (s *Starter) refreshLiveWorkflow(ctx context.Context, live source.Item, snap ready.Snapshot) (ready.Snapshot, error) {
+	claim := s.effectiveClaim()
+	if !claim.MarkInProgress {
+		return snap, nil
+	}
+	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(live.ID))
+	if targetStatus == "" && targetTransition == "" {
+		return snap, nil
+	}
+	if targetStatus != "" && live.State == targetStatus {
+		return snap, nil
+	}
+	wk := source.WorkflowKeyFor(live)
+	if wk.Project == "" {
+		return snap, nil
+	}
+	wf, err := source.ReadWorkflowTransitions(ctx, s.Src, wk.Project, wk.Workflow)
+	if err == nil {
+		if wf == nil {
+			wf = source.WorkflowGraph{}
+		}
+		if _, exists := wf[live.State]; !exists {
+			wf[live.State] = []source.Transition{}
+		}
+		return s.withWorkflowGraph(ctx, snap, wk, wf), nil
+	}
+	if !errors.Is(err, source.ErrNotSupported) {
+		return snap, fmt.Errorf("start %s: read workflow transitions: %w", live.ID, err)
+	}
+	trs, err := source.ReadTransitions(ctx, s.Src, live.ID)
+	if err == nil {
+		graph := snap.Workflows[wk].Clone()
+		if graph == nil && wk.Workflow != "" {
+			graph = snap.Workflows[source.WorkflowKey{Project: wk.Project}].Clone()
+		}
+		if graph == nil {
+			graph = source.WorkflowGraph{}
+		}
+		if trs == nil {
+			trs = []source.Transition{}
+		}
+		graph[live.State] = trs
+		return s.withWorkflowGraph(ctx, snap, wk, graph), nil
+	}
+	if !errors.Is(err, source.ErrNotSupported) {
+		return snap, fmt.Errorf("start %s: read transitions: %w", live.ID, err)
+	}
+	return snap, nil
+}
+
+func (s *Starter) withWorkflowGraph(ctx context.Context, snap ready.Snapshot, wk source.WorkflowKey, graph source.WorkflowGraph) ready.Snapshot {
+	workflows := make(map[source.WorkflowKey]source.WorkflowGraph, len(snap.Workflows)+1)
+	for k, v := range snap.Workflows {
+		workflows[k] = v
+	}
+	workflows[wk] = graph
+	snap.Workflows = workflows
+	if s.Store != nil {
+		if key := s.sourceKey(); key != "" {
+			if err := s.Store.UpsertWorkflowTransitions(ctx, key, map[source.WorkflowKey]source.WorkflowGraph{wk: graph}, s.clock()); err != nil {
+				slog.Warn("persist workflow transitions failed", "source", key, "project", wk.Project, "workflow", wk.Workflow, "err", err)
+			}
+		}
+	}
+	return snap
+}
+
+func (s *Starter) expectedClaimStatus(id string, path source.ClaimPath) string {
+	if path.Target != "" {
+		return path.Target
 	}
 	claim := s.effectiveClaim()
+	status, _, _ := claim.TargetForProject(source.ProjectKey(id))
+	return status
+}
+
+func (s *Starter) applyBackendClaim(ctx context.Context, id string, live source.Item, me string, opts Options, path source.ClaimPath) error {
+	claim := s.effectiveClaim()
+	targetStatus, targetTransition, mapped := claim.TargetForProject(source.ProjectKey(id))
+	if s.Cfg.Claim.IsZero() && !opts.ForceTakeOwnership && !mapped && len(path.Steps) == 0 {
+		return s.Src.Claim(ctx, id) //nolint:wrapcheck // propagate context cancellation
+	}
 	assign := claim.Assign
 	markInProgress := claim.MarkInProgress
 	createLabel := claim.CreateLabel
 	claimOpts := source.ClaimOptions{
-		Assign:         &assign,
-		MarkInProgress: &markInProgress,
-		CreateLabel:    &createLabel,
+		Assign:           &assign,
+		MarkInProgress:   &markInProgress,
+		CreateLabel:      &createLabel,
+		TargetStatus:     targetStatus,
+		TargetTransition: targetTransition,
+		Steps:            path.Steps,
 	}
 	if opts.ForceTakeOwnership && live.Assignee != "" && !strings.EqualFold(live.Assignee, me) {
 		claimOpts.RemoveAssignees = []string{live.Assignee}
@@ -283,7 +393,7 @@ func withLiveItem(snap ready.Snapshot, it source.Item) ready.Snapshot {
 	return snap
 }
 
-func (s *Starter) confirm(it source.Item, me string) error {
+func (s *Starter) confirm(it source.Item, me, expectedStatus string) error {
 	claim := s.effectiveClaim()
 	if claim.Assign && it.Assignee != me {
 		return fmt.Errorf("claim %s: expected assignee %q, found %q: %w", it.ID, me, it.Assignee, ErrLostRace)
@@ -293,8 +403,8 @@ func (s *Starter) confirm(it source.Item, me string) error {
 	}
 	switch s.Kind {
 	case "jira", "github":
-		if claim.Status != "" && it.State != claim.Status {
-			return fmt.Errorf("claim %s: expected status %q, found %q: %w", it.ID, claim.Status, it.State, ErrLostRace)
+		if expectedStatus != "" && it.State != expectedStatus {
+			return fmt.Errorf("claim %s: expected status %q, found %q: %w", it.ID, expectedStatus, it.State, ErrLostRace)
 		}
 		if claim.Label != "" && !slices.Contains(it.Labels, claim.Label) {
 			return fmt.Errorf("claim %s: expected label %q, found labels %q: %w", it.ID, claim.Label, it.Labels, ErrLostRace)

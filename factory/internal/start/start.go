@@ -155,7 +155,7 @@ func (s *Starter) Start(ctx context.Context, id string, snap ready.Snapshot, gat
 	}
 	choice := config.ChooseAgentArgs(it.Labels, it.Effort, s.effectiveDefaultArgs(), s.Rules, opts.AgentArgs, opts.AgentArgsSet)
 	if !opts.JSON {
-		if err := s.writePlan(ctx, it, ws, tab, prompt, false, choice, ownClaim); err != nil {
+		if err := s.writePlan(ctx, it, snap, ws, tab, prompt, false, choice, ownClaim); err != nil {
 			return err
 		}
 		if err := s.writeNotes(s.startNotes(it, snap, gateRes, opts)); err != nil {
@@ -255,6 +255,7 @@ func (s *Starter) applyStart(ctx context.Context, id, ws, tab, prompt, agent str
 		startedAt:      cl.startedAt,
 		changedTracker: cl.changedTracker,
 		existing:       cl.existing,
+		claimPath:      cl.claimPath,
 		ws:             ws,
 		tab:            tab,
 		agent:          agent,
@@ -470,7 +471,7 @@ func (s *Starter) validateConfig() error {
 	if claim.MarkInProgress {
 		switch s.Kind {
 		case "jira":
-			if claim.Status == "" && claim.Label == "" {
+			if claim.Status == "" && claim.Label == "" && len(claim.Projects) == 0 {
 				return errors.New("start: expected claim_status, found empty")
 			}
 		case "github":

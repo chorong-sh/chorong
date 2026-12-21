@@ -23,7 +23,7 @@ func (s *Starter) effectiveClaim() config.Claim {
 }
 
 func effectiveClaimFor(cfg config.Source, kind string) config.Claim {
-	if cfg.Claim == (config.Claim{}) {
+	if cfg.Claim.IsZero() {
 		assign := true
 		if kind == "jira" {
 			assign = cfg.ClaimAssign
@@ -117,7 +117,8 @@ func inProgressReason(it source.Item, claim config.Claim, _ string) string {
 		return ""
 	}
 	var parts []string
-	if claim.Status != "" && it.State == claim.Status {
+	targetStatus, _, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	if targetStatus != "" && it.State == targetStatus {
 		parts = append(parts, fmt.Sprintf("status %q", it.State))
 	}
 	if claim.Label != "" && slices.Contains(it.Labels, claim.Label) {
@@ -160,6 +161,9 @@ func checkSafety(id string, it source.Item, snap ready.Snapshot, cfg config.Sour
 	claim := effectiveClaimFor(cfg, kind)
 	if err := checkTrustForStart(id, it, snap, cfg, claim, ownClaim); err != nil {
 		return err
+	}
+	if c := ready.CheckClaimable(it, snap, cfg); !c.Pass {
+		return fmt.Errorf("start %s: not ready: %s", id, formatCheck(c))
 	}
 	if err := checkLeafAndBlockers(id, it, snap, cfg, kind, claim); err != nil {
 		return err
@@ -305,7 +309,8 @@ func readyFailureForStart(it source.Item, snap ready.Snapshot, cfg config.Source
 }
 
 func statusSkippedForStart(it source.Item, claim config.Claim, _ string, opts Options, ownClaim bool) bool {
-	if claim.Status == "" || it.State != claim.Status {
+	targetStatus, _, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	if targetStatus == "" || it.State != targetStatus {
 		return false
 	}
 	return opts.ForceTakeOwnership || ownClaim || claim.InProgressRule == config.InProgressAllow
@@ -324,15 +329,16 @@ func checkTrustForStart(id string, it source.Item, snap ready.Snapshot, cfg conf
 // interrupted claim (provided untrusted_ready_statuses is not explicitly empty),
 // while keeping tamper guards (e.g. locked) enforced.
 func trustConfigForStart(it source.Item, cfg config.Source, claim config.Claim, ownClaim bool) config.Source {
-	if cfg.Trust.Environment != config.TrustEnvUntrusted || !ownClaim || claim.Status == "" || it.State != claim.Status {
+	targetStatus, _, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	if cfg.Trust.Environment != config.TrustEnvUntrusted || !ownClaim || targetStatus == "" || it.State != targetStatus {
 		return cfg
 	}
 	statuses := cfg.Trust.EffectiveUntrustedReadyStatuses()
-	if len(statuses) == 0 || slices.Contains(statuses, claim.Status) {
+	if len(statuses) == 0 || slices.Contains(statuses, targetStatus) {
 		return cfg
 	}
 	out := cfg
-	out.Trust.UntrustedReadyStatuses = append(slices.Clone(statuses), claim.Status)
+	out.Trust.UntrustedReadyStatuses = append(slices.Clone(statuses), targetStatus)
 	return out
 }
 

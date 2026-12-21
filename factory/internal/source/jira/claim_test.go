@@ -2,6 +2,7 @@ package jira
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -368,6 +369,123 @@ func TestLatestClaimComment(t *testing.T) {
 		})
 		if _, err := src.LatestClaimComment(context.Background(), "PRJ-1"); err == nil || !strings.Contains(err.Error(), "expected ADF object or string") {
 			t.Fatalf("LatestClaimComment() error = %v", err)
+		}
+	})
+}
+
+func TestJiraTransitionsPerProjectAndMultiStepClaim(t *testing.T) {
+	t.Run("Transitions decodes statusCategory done flag", func(t *testing.T) {
+		body := `{
+			"transitions": [
+				{"id": "11", "name": "Select", "to": {"name": "Selected", "statusCategory": {"key": "new"}}},
+				{"id": "99", "name": "Close", "to": {"name": "Done", "statusCategory": {"key": "done"}}}
+			]
+		}`
+		src, _ := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions": {jsonBody(http.StatusOK, body)},
+		})
+		trs, err := src.Transitions(context.Background(), "PRJ-1")
+		if err != nil {
+			t.Fatalf("Transitions() error = %v", err)
+		}
+		if len(trs) != 2 || trs[0].ToDone || !trs[1].ToDone {
+			t.Fatalf("Transitions() = %+v", trs)
+		}
+	})
+
+	t.Run("per-project claim mapping uses mapped status and transition", func(t *testing.T) {
+		opsIssue := strings.ReplaceAll(claimIssueToDo, "PRJ-1", "OPS-1")
+		opsTransitions := `{
+			"transitions": [
+				{"id": "31", "name": "Start Doing", "to": {"name": "Doing"}},
+				{"id": "32", "name": "Alt Doing", "to": {"name": "Doing"}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/OPS-1":              {jsonBody(http.StatusOK, opsIssue)},
+			http.MethodGet + " /rest/api/3/issue/OPS-1/transitions":  {jsonBody(http.StatusOK, opsTransitions)},
+			http.MethodPost + " /rest/api/3/issue/OPS-1/transitions": {{status: http.StatusNoContent}},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         false,
+			MarkInProgress: true,
+			Status:         "In Progress",
+			Projects: map[string]config.ProjectClaim{
+				"OPS": {Status: "Doing", Transition: "Start Doing"},
+			},
+		}
+		if err := src.Claim(context.Background(), "OPS-1"); err != nil {
+			t.Fatalf("Claim() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 3 {
+			t.Fatalf("requests = %d, want 3", len(recs))
+		}
+		assertJSONCall(t, recs[2], http.MethodPost, "/rest/api/3/issue/OPS-1/transitions", `{"transition":{"id":"31"}}`)
+	})
+
+	t.Run("multi-step claim executes each step in order before assign", func(t *testing.T) {
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1": {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+				{status: http.StatusNoContent},
+			},
+			http.MethodGet + " " + myselfPath:                    {okFixture(t, "myself.json")},
+			http.MethodPut + " /rest/api/3/issue/PRJ-1/assignee": {{status: http.StatusNoContent}},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         true,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		steps := []source.ClaimStep{
+			{From: "To Do", To: "Selected", Transition: source.Transition{ID: "11", Name: "Select", To: "Selected"}},
+			{From: "Selected", To: "In Progress", Transition: source.Transition{ID: "21", Name: "Start", To: "In Progress"}},
+		}
+		if err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps}); err != nil {
+			t.Fatalf("ClaimWithOptions() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 5 {
+			t.Fatalf("requests = %d, want 5", len(recs))
+		}
+		assertJSONCall(t, recs[1], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"11"}}`)
+		assertJSONCall(t, recs[2], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"21"}}`)
+		assertJSONCall(t, recs[4], http.MethodPut, "/rest/api/3/issue/PRJ-1/assignee", `{"accountId":"`+testAccount+`"}`)
+	})
+
+	t.Run("multi-step partial failure reports failed step and resulting status without assigning", func(t *testing.T) {
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1": {jsonBody(http.StatusOK, claimIssueToDo)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {
+				{status: http.StatusNoContent},
+				jsonBody(http.StatusBadRequest, `{"errorMessages":["transition blocked"]}`),
+			},
+		})
+		src.cfg.Claim = config.Claim{
+			Assign:         true,
+			MarkInProgress: true,
+			Status:         "In Progress",
+		}
+		steps := []source.ClaimStep{
+			{From: "To Do", To: "Selected", Transition: source.Transition{ID: "11", Name: "Select", To: "Selected"}},
+			{From: "Selected", To: "In Progress", Transition: source.Transition{ID: "21", Name: "Start", To: "In Progress"}},
+		}
+		err := src.ClaimWithOptions(context.Background(), "PRJ-1", source.ClaimOptions{Steps: steps})
+		var pce *source.PartialClaimError
+		if !errors.As(err, &pce) {
+			t.Fatalf("err = %v, want *source.PartialClaimError", err)
+		}
+		if pce.StepIndex != 2 || pce.CurrentStatus != "Selected" || len(pce.Completed) != 1 {
+			t.Fatalf("PartialClaimError = %+v", pce)
+		}
+		if !strings.Contains(err.Error(), `item left in status "Selected"`) {
+			t.Fatalf("err = %q", err.Error())
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 3 {
+			t.Fatalf("requests = %d, want 3 (no assign call)", len(recs))
 		}
 	})
 }

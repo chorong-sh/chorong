@@ -125,6 +125,10 @@ claim_status     = "In Progress"
 # used when more than one transition lands in claim_status and no single
 # transition is named claim_status. A value that does not land there errors.
 # claim_transition = "start work"
+# Optional per-project claim overrides when one source spans multiple projects:
+#   [source.claim.projects.OPS]
+#   status = "Doing"
+#   transition = "Start Doing"
 claim_assign     = true
 # create_assignee = "me" # `factory file` assigns the new issue to you; "unassigned" to skip
 require_labels   = ["agent-ready"]

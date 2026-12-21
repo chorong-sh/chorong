@@ -59,7 +59,7 @@ type claimSettings struct {
 
 func (s *Source) effectiveClaim(opts source.ClaimOptions) claimSettings {
 	var st claimSettings
-	if s.cfg.Claim == (config.Claim{}) {
+	if s.cfg.Claim.IsZero() {
 		st = claimSettings{
 			assign:         true,
 			markInProgress: true,

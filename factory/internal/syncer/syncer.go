@@ -162,6 +162,10 @@ func syncOne(ctx context.Context, st *store.Store, name string, src source.Sourc
 		}
 		res.External = &ext
 	}
+	if err := refreshWorkflows(ctx, st, name, src, full, now); err != nil {
+		res.Err = err
+		return res
+	}
 	if err := recordState(ctx, st, name, items, lastSeen, lastFull, full, me, now); err != nil {
 		res.Err = err
 	}

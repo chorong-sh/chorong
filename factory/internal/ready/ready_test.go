@@ -18,6 +18,7 @@ var ruleOrder = []Rule{
 	RuleLabels,
 	RuleAssignee,
 	RuleStatus,
+	RuleClaimable,
 	RuleTrust,
 	RuleBlockers,
 	RuleParent,
@@ -31,7 +32,7 @@ var ruleOrder = []Rule{
 func TestRuleNames(t *testing.T) {
 	t.Parallel()
 
-	want := []string{"done", "type", "labels", "assignee", "status", "trust", "blockers", "parent", "children", "claimed", "tab", "pr", "not_before"}
+	want := []string{"done", "type", "labels", "assignee", "status", "claimable", "trust", "blockers", "parent", "children", "claimed", "tab", "pr", "not_before"}
 	if len(ruleOrder) != len(want) {
 		t.Fatalf("rules = %d, want %d", len(ruleOrder), len(want))
 	}
@@ -75,7 +76,13 @@ func TestEvaluateRunsEveryRule(t *testing.T) {
 	it.Type = "Epic"
 	it.Labels = []string{"needs-human"}
 	it.Assignee = "bob"
-	it.State = "In Progress"
+	it.State = "Review"
+	cfg.ClaimStatus = "In Progress"
+	snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+		{Project: "PRJ", Workflow: "Epic"}: {
+			"Review": {{ID: "9", Name: "Close", To: "Done", ToDone: true}},
+		},
+	}
 	it.Author = "mallory"
 	it.AuthorAssociation = "NONE"
 	cfg.Trust = config.Trust{Environment: config.TrustEnvUntrusted}
@@ -98,8 +105,9 @@ func TestEvaluateRunsEveryRule(t *testing.T) {
 		{Rule: RuleType, Detail: `type "Epic" in skip_types`},
 		{Rule: RuleLabels, Detail: "missing agent-ready; excluded needs-human"},
 		{Rule: RuleAssignee, Detail: `assignee "bob", want empty or "alice"`},
-		{Rule: RuleStatus, Detail: `status "In Progress" not in ready_statuses`},
-		{Rule: RuleTrust, Detail: `untrusted author "mallory" requires status in [Todo] (got "In Progress"); untrusted author "mallory" requires locked issue`},
+		{Rule: RuleStatus, Detail: `status "Review" not in ready_statuses`},
+		{Rule: RuleClaimable, Detail: "no transition to In Progress; available: Done"},
+		{Rule: RuleTrust, Detail: `untrusted author "mallory" requires status in [Todo] (got "Review"); untrusted author "mallory" requires locked issue`},
 		{Rule: RuleBlockers, Detail: "blocker PRJ-9 not in mirror"},
 		{Rule: RuleParent, Detail: "parent PRJ-100 is done"},
 		{Rule: RuleChildren, Detail: "has open child PRJ-2"},

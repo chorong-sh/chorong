@@ -215,8 +215,8 @@ func TestNextExplainGolden(t *testing.T) {
 	if !strings.Contains(stdout, "score  priority=2  unblocks=0  parent_rank=0  created=2026-10-01T00:00:00Z\n") {
 		t.Fatalf("missing score:\n%s", stdout)
 	}
-	if strings.Count(stdout, "\n") != 18 {
-		t.Fatalf("lines = %d, want 18\n%s", strings.Count(stdout, "\n"), stdout)
+	if strings.Count(stdout, "\n") != 19 {
+		t.Fatalf("lines = %d, want 19\n%s", strings.Count(stdout, "\n"), stdout)
 	}
 	if !strings.Contains(stdout, "args     (default)\n") {
 		t.Fatalf("missing agent args:\n%s", stdout)
@@ -932,6 +932,8 @@ func TestNextHumanJiraDueDate(t *testing.T) {
 			body = myself
 		case http.MethodPost + " /rest/api/3/search/jql":
 			body = search
+		case http.MethodGet + " /rest/api/3/issue/PRJ-15/transitions":
+			body = []byte(`{"transitions":[{"id":"11","name":"Start","to":{"name":"In Progress"}}]}`)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			http.Error(w, "unexpected", http.StatusInternalServerError)

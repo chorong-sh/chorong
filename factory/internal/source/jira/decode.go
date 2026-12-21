@@ -106,16 +106,18 @@ type transitionsBody struct {
 }
 
 type transitionItem struct {
-	ID   string     `json:"id"`
-	Name string     `json:"name"`
-	To   *jiraNamed `json:"to"`
+	ID   string      `json:"id"`
+	Name string      `json:"name"`
+	To   *jiraStatus `json:"to"`
 }
 
-// transitionChoice is one transition's id, its own name, and its target status.
+// transitionChoice is one transition's id, its own name, its target status,
+// and whether the target status is in Jira's "done" status category.
 type transitionChoice struct {
-	ID   string
-	Name string
-	To   string
+	ID     string
+	Name   string
+	To     string
+	ToDone bool
 }
 
 const (
@@ -177,7 +179,7 @@ func decodeTransitions(raw []byte) ([]transitionChoice, error) {
 		if tr.To == nil {
 			return nil, fmt.Errorf("jira transitions: transitions[%d]: expected to, found missing", i)
 		}
-		out = append(out, transitionChoice{ID: tr.ID, Name: tr.Name, To: tr.To.Name})
+		out = append(out, transitionChoice{ID: tr.ID, Name: tr.Name, To: tr.To.Name, ToDone: done(tr.To)})
 	}
 	return out, nil
 }

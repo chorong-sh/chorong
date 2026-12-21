@@ -88,6 +88,47 @@ type Claim struct {
 	Transition string `toml:"transition"`
 	// Label is the claim label (reconciles with claim_label).
 	Label string `toml:"label"`
+	// Projects maps a project key (such as "OPS") to its per-project claim
+	// status and/or transition, falling back to Status/Transition when absent.
+	Projects map[string]ProjectClaim `toml:"projects"`
+}
+
+// ProjectClaim configures the claim status and/or transition for one project key.
+type ProjectClaim struct {
+	Status     string `toml:"status"`
+	Transition string `toml:"transition"`
+}
+
+// IsZero reports whether every field of c is at its zero value.
+func (c Claim) IsZero() bool {
+	return !c.RequireLeaf &&
+		!c.RequireUnblocked &&
+		!c.SourceContainment &&
+		!c.Assign &&
+		c.OwnershipRule == "" &&
+		!c.MarkInProgress &&
+		c.InProgressRule == "" &&
+		!c.CreateLabel &&
+		!c.Comment &&
+		c.Nickname == "" &&
+		c.CommentTemplate == "" &&
+		c.Status == "" &&
+		c.Transition == "" &&
+		c.Label == "" &&
+		len(c.Projects) == 0
+}
+
+// TargetForProject returns the effective claim status and transition for
+// project, plus mapped=true when project matches an entry in Projects.
+// A mapped project uses its own Status and Transition without mixing in
+// the source's fallback Status or Transition.
+func (c Claim) TargetForProject(project string) (status, transition string, mapped bool) {
+	if project != "" && len(c.Projects) > 0 {
+		if pc, ok := c.Projects[project]; ok {
+			return pc.Status, pc.Transition, true
+		}
+	}
+	return c.Status, c.Transition, false
 }
 
 // rawClaim is the top-level [claim] table.
@@ -105,22 +146,29 @@ type rawClaim struct {
 	CommentTemplate   *string `toml:"comment_template"`
 }
 
+// rawProjectClaim is one entry in [source.claim.projects].
+type rawProjectClaim struct {
+	Status     *string `toml:"status"`
+	Transition *string `toml:"transition"`
+}
+
 // rawSourceClaim is the per-source [source.claim] table.
 type rawSourceClaim struct {
-	RequireLeaf       *bool   `toml:"require_leaf"`
-	RequireUnblocked  *bool   `toml:"require_unblocked"`
-	SourceContainment *bool   `toml:"source_containment"`
-	Assign            *bool   `toml:"assign"`
-	OwnershipRule     *string `toml:"ownership_rule"`
-	MarkInProgress    *bool   `toml:"mark_in_progress"`
-	InProgressRule    *string `toml:"in_progress_rule"`
-	CreateLabel       *bool   `toml:"create_label"`
-	Comment           *bool   `toml:"comment"`
-	Nickname          *string `toml:"nickname"`
-	CommentTemplate   *string `toml:"comment_template"`
-	Status            *string `toml:"status"`
-	Transition        *string `toml:"transition"`
-	Label             *string `toml:"label"`
+	RequireLeaf       *bool                      `toml:"require_leaf"`
+	RequireUnblocked  *bool                      `toml:"require_unblocked"`
+	SourceContainment *bool                      `toml:"source_containment"`
+	Assign            *bool                      `toml:"assign"`
+	OwnershipRule     *string                    `toml:"ownership_rule"`
+	MarkInProgress    *bool                      `toml:"mark_in_progress"`
+	InProgressRule    *string                    `toml:"in_progress_rule"`
+	CreateLabel       *bool                      `toml:"create_label"`
+	Comment           *bool                      `toml:"comment"`
+	Nickname          *string                    `toml:"nickname"`
+	CommentTemplate   *string                    `toml:"comment_template"`
+	Status            *string                    `toml:"status"`
+	Transition        *string                    `toml:"transition"`
+	Label             *string                    `toml:"label"`
+	Projects          map[string]rawProjectClaim `toml:"projects"`
 }
 
 func defaultClaim() Claim {
@@ -195,6 +243,16 @@ func (raw rawSourceClaim) over(base Claim) Claim {
 	}
 	if raw.Label != nil {
 		base.Label = *raw.Label
+	}
+	if raw.Projects != nil {
+		projects := make(map[string]ProjectClaim, len(raw.Projects))
+		for k, v := range raw.Projects {
+			projects[k] = ProjectClaim{
+				Status:     str(v.Status),
+				Transition: str(v.Transition),
+			}
+		}
+		base.Projects = projects
 	}
 	return base
 }
@@ -368,6 +426,20 @@ func validClaim(where string, c Claim) error {
 	}
 	if err := ValidCommentTemplate(c.CommentTemplate); err != nil {
 		return fmt.Errorf("%s.comment_template: %w", where, err)
+	}
+	for project, pc := range c.Projects {
+		if strings.TrimSpace(project) == "" || strings.TrimSpace(project) != project {
+			return fmt.Errorf("%s.projects: expected a non-empty project key without surrounding spaces, found %q", where, project)
+		}
+		if pc.Status != "" && strings.TrimSpace(pc.Status) != pc.Status {
+			return fmt.Errorf("%s.projects.%s.status: expected no leading or trailing spaces, found %q", where, project, pc.Status)
+		}
+		if pc.Transition != "" && strings.TrimSpace(pc.Transition) != pc.Transition {
+			return fmt.Errorf("%s.projects.%s.transition: expected no leading or trailing spaces, found %q", where, project, pc.Transition)
+		}
+		if strings.TrimSpace(pc.Status) == "" && strings.TrimSpace(pc.Transition) == "" {
+			return fmt.Errorf("%s.projects.%s: expected status or transition, found neither", where, project)
+		}
 	}
 	return nil
 }

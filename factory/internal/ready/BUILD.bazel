@@ -21,6 +21,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "claimable_test.go",
         "parentblock_test.go",
         "ready_test.go",
         "tabref_test.go",

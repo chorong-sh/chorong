@@ -14,6 +14,7 @@ go_library(
         "runs.go",
         "schema.go",
         "store.go",
+        "workflows.go",
     ],
     importpath = "github.com/chorong-sh/chorong/factory/internal/store",
     visibility = ["//factory:__subpackages__"],
@@ -34,6 +35,7 @@ go_test(
         "notify_test.go",
         "pragma_test.go",
         "store_test.go",
+        "workflows_test.go",
     ],
     embed = [":go_default_library"],
     deps = [

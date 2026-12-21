@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,13 +24,13 @@ func TestLoadClaimDefaults(t *testing.T) {
 		CreateLabel:       false,
 		Comment:           true,
 	}
-	if cfg.Claim != wantTop {
+	if !reflect.DeepEqual(cfg.Claim, wantTop) {
 		t.Fatalf("top claim = %+v, want %+v", cfg.Claim, wantTop)
 	}
 
 	wantJira := wantTop
 	wantJira.Status = "In Progress"
-	if cfg.Sources[0].Claim != wantJira {
+	if !reflect.DeepEqual(cfg.Sources[0].Claim, wantJira) {
 		t.Fatalf("jira claim = %+v, want %+v", cfg.Sources[0].Claim, wantJira)
 	}
 	if !cfg.Sources[0].ClaimAssign || cfg.Sources[0].ClaimStatus != "In Progress" || cfg.Sources[0].AssigneeOK != "me" {
@@ -38,7 +39,7 @@ func TestLoadClaimDefaults(t *testing.T) {
 
 	wantGH := wantTop
 	wantGH.Status = config.DefaultGitHubClaimStatus
-	if cfg.Sources[1].Claim != wantGH {
+	if !reflect.DeepEqual(cfg.Sources[1].Claim, wantGH) {
 		t.Fatalf("github claim = %+v, want %+v", cfg.Sources[1].Claim, wantGH)
 	}
 	if !cfg.Sources[1].ClaimAssign || cfg.Sources[1].ClaimStatus != config.DefaultGitHubClaimStatus || cfg.Sources[1].ClaimLabel != "" || cfg.Sources[1].AssigneeOK != "me" {
@@ -87,7 +88,7 @@ func TestLoadClaimInheritanceAndOverrides(t *testing.T) {
 			Nickname:          "mac-mini-1",
 			CommentTemplate:   "Claimed {id} ({source}) by {agent} on {nickname} at {timestamp}.",
 		}
-		if cfg.Claim != wantTop {
+		if !reflect.DeepEqual(cfg.Claim, wantTop) {
 			t.Fatalf("top claim = %+v, want %+v", cfg.Claim, wantTop)
 		}
 		for i, src := range cfg.Sources {
@@ -97,7 +98,7 @@ func TestLoadClaimInheritanceAndOverrides(t *testing.T) {
 			} else {
 				want.Status = config.DefaultGitHubClaimStatus
 			}
-			if src.Claim != want {
+			if !reflect.DeepEqual(src.Claim, want) {
 				t.Fatalf("source[%d] claim = %+v, want %+v", i, src.Claim, want)
 			}
 			if src.ClaimAssign != false || src.AssigneeOK != "unassigned" {
@@ -459,4 +460,85 @@ func TestLoadClaimValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadClaimProjects(t *testing.T) {
+	t.Run("valid per-project claim mappings", func(t *testing.T) {
+		lines := cat(
+			jiraLines(),
+			[]string{
+				"[source.claim.projects.OPS]",
+				`status = "Doing"`,
+				`transition = "Start Doing"`,
+				"[source.claim.projects.INFRA]",
+				`status = "Active"`,
+				"[source.claim.projects.SUP]",
+				`transition = "Begin Support"`,
+			},
+		)
+		cfg, err := newFake(t).load(tomlDoc(lines))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Sources[0].Claim.Projects
+		want := map[string]config.ProjectClaim{
+			"OPS":   {Status: "Doing", Transition: "Start Doing"},
+			"INFRA": {Status: "Active"},
+			"SUP":   {Transition: "Begin Support"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("projects = %+v, want %+v", got, want)
+		}
+		if st, tr, mapped := cfg.Sources[0].Claim.TargetForProject("OPS"); !mapped || st != "Doing" || tr != "Start Doing" {
+			t.Fatalf("TargetForProject(OPS) = %q, %q, %v", st, tr, mapped)
+		}
+		if st, tr, mapped := cfg.Sources[0].Claim.TargetForProject("SUP"); !mapped || st != "" || tr != "Begin Support" {
+			t.Fatalf("TargetForProject(SUP) = %q, %q, %v", st, tr, mapped)
+		}
+		if st, tr, mapped := cfg.Sources[0].Claim.TargetForProject("PRJ"); mapped || st != "In Progress" || tr != "" {
+			t.Fatalf("TargetForProject(PRJ) = %q, %q, %v", st, tr, mapped)
+		}
+	})
+
+	t.Run("rejects invalid project mappings", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			lines   []string
+			wantErr string
+		}{
+			{
+				name:    "empty project entry",
+				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]"}),
+				wantErr: `source "acme" claim.projects.OPS: expected status or transition, found neither`,
+			},
+			{
+				name:    "whitespace status",
+				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]", `status = " Doing "`}),
+				wantErr: `source "acme" claim.projects.OPS.status: expected no leading or trailing spaces`,
+			},
+			{
+				name:    "whitespace transition",
+				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]", `transition = " Start "`}),
+				wantErr: `source "acme" claim.projects.OPS.transition: expected no leading or trailing spaces`,
+			},
+			{
+				name:    "top level claim rejects projects",
+				lines:   cat([]string{"[claim.projects.OPS]", `status = "Doing"`}, jiraLines()),
+				wantErr: "unknown key claim.projects",
+			},
+			{
+				name:    "unknown key inside project mapping",
+				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]", `status = "Doing"`, `bogus = "x"`}),
+				wantErr: "unknown key source.claim.projects.OPS.bogus",
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := newFake(t).load(tomlDoc(tc.lines))
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+			})
+		}
+	})
 }

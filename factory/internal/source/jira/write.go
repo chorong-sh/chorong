@@ -71,9 +71,9 @@ type jiraClaimSettings struct {
 	legacy         bool
 }
 
-func (s *Source) effectiveClaim(opts source.ClaimOptions, forRelease bool) jiraClaimSettings {
+func (s *Source) effectiveClaim(key string, opts source.ClaimOptions, forRelease bool) jiraClaimSettings {
 	var st jiraClaimSettings
-	if s.cfg.Claim == (config.Claim{}) {
+	if s.cfg.Claim.IsZero() {
 		assign := s.cfg.ClaimAssign
 		if forRelease {
 			assign = true
@@ -99,6 +99,10 @@ func (s *Source) effectiveClaim(opts source.ClaimOptions, forRelease bool) jiraC
 		if label == "" {
 			label = s.cfg.ClaimLabel
 		}
+		if projStatus, projTrans, mapped := s.cfg.Claim.TargetForProject(source.ProjectKey(key)); mapped {
+			status = projStatus
+			transition = projTrans
+		}
 		st = jiraClaimSettings{
 			assign:         s.cfg.Claim.Assign,
 			markInProgress: s.cfg.Claim.MarkInProgress,
@@ -106,6 +110,10 @@ func (s *Source) effectiveClaim(opts source.ClaimOptions, forRelease bool) jiraC
 			transition:     transition,
 			label:          label,
 		}
+	}
+	if opts.TargetStatus != "" || opts.TargetTransition != "" {
+		st.status = opts.TargetStatus
+		st.transition = opts.TargetTransition
 	}
 	if opts.Assign != nil {
 		st.assign = *opts.Assign
@@ -138,14 +146,44 @@ type createFields struct {
 	Assignee    *jiraAssignee `json:"assignee,omitempty"`
 }
 
+// Transitions returns the workflow transitions currently available for key.
+func (s *Source) Transitions(ctx context.Context, key string) ([]source.Transition, error) {
+	if err := requireCtx(ctx, "transitions"); err != nil {
+		return nil, err
+	}
+	if err := requireKey(key, "transitions"); err != nil {
+		return nil, err
+	}
+	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/transitions"
+	raw, err := s.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("jira transitions %s: %w", key, err)
+	}
+	list, err := decodeTransitions(raw)
+	if err != nil {
+		return nil, fmt.Errorf("jira transitions %s: %w", key, err)
+	}
+	out := make([]source.Transition, len(list))
+	for i, tr := range list {
+		out[i] = source.Transition{
+			ID:     tr.ID,
+			Name:   tr.Name,
+			To:     tr.To,
+			ToDone: tr.ToDone,
+		}
+	}
+	return out, nil
+}
+
 // Claim marks the issue taken using the source's configured [claim] settings.
 func (s *Source) Claim(ctx context.Context, key string) error {
 	return s.ClaimWithOptions(ctx, key, source.ClaimOptions{})
 }
 
 // ClaimWithOptions transitions the issue to claim status (when mark_in_progress
-// is enabled and a claim status is configured), adds any configured claim
-// label, and assigns the authenticated account (when assign is enabled).
+// is enabled and a claim status or transition is configured), adds any
+// configured claim label, and assigns the authenticated account (when assign
+// is enabled).
 func (s *Source) ClaimWithOptions(ctx context.Context, key string, opts source.ClaimOptions) error {
 	if err := requireCtx(ctx, "claim"); err != nil {
 		return err
@@ -153,9 +191,9 @@ func (s *Source) ClaimWithOptions(ctx context.Context, key string, opts source.C
 	if err := requireKey(key, "claim"); err != nil {
 		return err
 	}
-	st := s.effectiveClaim(opts, false)
+	st := s.effectiveClaim(key, opts, false)
 	if st.markInProgress {
-		if err := s.markClaimInProgress(ctx, key, st); err != nil {
+		if err := s.markClaimInProgress(ctx, key, st, opts.Steps); err != nil {
 			return err
 		}
 	}
@@ -169,11 +207,15 @@ func (s *Source) ClaimWithOptions(ctx context.Context, key string, opts source.C
 	return s.putAssignee(ctx, "claim", key, &account)
 }
 
-func (s *Source) markClaimInProgress(ctx context.Context, key string, st jiraClaimSettings) error {
-	if st.legacy && st.status == "" && st.label == "" {
+func (s *Source) markClaimInProgress(ctx context.Context, key string, st jiraClaimSettings, steps []source.ClaimStep) error {
+	if st.legacy && st.status == "" && st.transition == "" && st.label == "" && len(steps) == 0 {
 		return errors.New("jira claim: expected claim_status, found empty")
 	}
-	if st.status != "" {
+	if len(steps) > 0 {
+		if err := s.transitionClaimSteps(ctx, key, steps, st.status); err != nil {
+			return err
+		}
+	} else if st.status != "" || st.transition != "" {
 		live, err := s.Get(ctx, key)
 		if err != nil {
 			return fmt.Errorf("jira claim: %w", err)
@@ -182,7 +224,7 @@ func (s *Source) markClaimInProgress(ctx context.Context, key string, st jiraCla
 			return fmt.Errorf("jira claim: expected key %q, found %q", key, live.ID)
 		}
 		// Already in claim status: do not post a transition. Label and assignment still run.
-		if live.State != st.status {
+		if st.status == "" || live.State != st.status {
 			if err := s.transitionClaim(ctx, key, st.status, st.transition); err != nil {
 				return err
 			}
@@ -190,6 +232,81 @@ func (s *Source) markClaimInProgress(ctx context.Context, key string, st jiraCla
 	}
 	if st.label != "" {
 		return s.updateLabel(ctx, "claim", key, labelOp{Add: st.label})
+	}
+	return nil
+}
+
+func (s *Source) transitionClaimSteps(ctx context.Context, key string, steps []source.ClaimStep, targetStatus string) error {
+	live, err := s.Get(ctx, key)
+	if err != nil {
+		return fmt.Errorf("jira claim: %w", err)
+	}
+	if live.ID != key {
+		return fmt.Errorf("jira claim: expected key %q, found %q", key, live.ID)
+	}
+	if targetStatus != "" && live.State == targetStatus {
+		return nil
+	}
+	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/transitions"
+	current := live.State
+	completed := make([]source.ClaimStep, 0, len(steps))
+	for i, step := range steps {
+		if current == step.To {
+			continue
+		}
+		trID := step.Transition.ID
+		if trID == "" {
+			raw, err := s.do(ctx, http.MethodGet, path, nil)
+			if err != nil {
+				return &source.PartialClaimError{
+					ItemID:        key,
+					FailedStep:    step,
+					StepIndex:     i + 1,
+					TotalSteps:    len(steps),
+					Completed:     completed,
+					CurrentStatus: current,
+					Err:           err,
+				}
+			}
+			list, err := decodeTransitions(raw)
+			if err != nil {
+				return &source.PartialClaimError{
+					ItemID:        key,
+					FailedStep:    step,
+					StepIndex:     i + 1,
+					TotalSteps:    len(steps),
+					Completed:     completed,
+					CurrentStatus: current,
+					Err:           err,
+				}
+			}
+			chosen, _, _, err := chooseClaimTransition(step.To, step.Transition.Name, list)
+			if err != nil {
+				return &source.PartialClaimError{
+					ItemID:        key,
+					FailedStep:    step,
+					StepIndex:     i + 1,
+					TotalSteps:    len(steps),
+					Completed:     completed,
+					CurrentStatus: current,
+					Err:           err,
+				}
+			}
+			trID = chosen.ID
+		}
+		if err := s.postTransition(ctx, "claim", path, trID); err != nil {
+			return &source.PartialClaimError{
+				ItemID:        key,
+				FailedStep:    step,
+				StepIndex:     i + 1,
+				TotalSteps:    len(steps),
+				Completed:     completed,
+				CurrentStatus: current,
+				Err:           err,
+			}
+		}
+		current = step.To
+		completed = append(completed, step)
 	}
 	return nil
 }
@@ -267,7 +384,7 @@ func (s *Source) Release(ctx context.Context, key string) error {
 	if err := requireKey(key, "release"); err != nil {
 		return err
 	}
-	st := s.effectiveClaim(source.ClaimOptions{}, true)
+	st := s.effectiveClaim(key, source.ClaimOptions{}, true)
 	if st.markInProgress {
 		if st.status != "" || len(s.cfg.ReadyStatuses) > 0 {
 			if err := s.transitionTo(ctx, "release", key, s.cfg.ReadyStatuses); err != nil {
@@ -466,6 +583,13 @@ func (s *Source) transitionClaim(ctx context.Context, key, status, claimTransiti
 	if err != nil {
 		return fmt.Errorf("jira claim: %w", err)
 	}
+	if status == "" && claimTransition != "" {
+		chosen, err := matchTransitionByIDOrName(claimTransition, list)
+		if err != nil {
+			return fmt.Errorf("jira claim %s: %w", key, err)
+		}
+		return s.postTransition(ctx, "claim", path, chosen.ID)
+	}
 	chosen, unused, warn, err := chooseClaimTransition(status, claimTransition, list)
 	if err != nil {
 		return fmt.Errorf("jira claim %s: %w", key, err)
@@ -594,6 +718,28 @@ func chooseClaimTransition(status, claimTransition string, list []transitionChoi
 		return transitionChoice{}, nil, false, err
 	}
 	return chosen, unused, true, nil
+}
+
+func matchTransitionByIDOrName(want string, list []transitionChoice) (transitionChoice, error) {
+	var hits []transitionChoice
+	names := make([]string, 0, len(list))
+	for _, tr := range list {
+		names = append(names, tr.Name)
+		if tr.ID == want || tr.Name == want {
+			hits = append(hits, tr)
+		}
+	}
+	switch len(hits) {
+	case 1:
+		if err := requireTransitionID(want, hits[0]); err != nil {
+			return transitionChoice{}, err
+		}
+		return hits[0], nil
+	case 0:
+		return transitionChoice{}, fmt.Errorf("expected transition %q, found %s", want, quoted(names))
+	default:
+		return transitionChoice{}, fmt.Errorf("expected one transition matching %q, found %d", want, len(hits))
+	}
 }
 
 func matchClaimTransition(status, want string, list, landing []transitionChoice) (transitionChoice, error) {

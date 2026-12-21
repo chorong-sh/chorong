@@ -6,6 +6,7 @@ go_library(
         "external.go",
         "refresh.go",
         "syncer.go",
+        "workflows.go",
     ],
     importpath = "github.com/chorong-sh/chorong/factory/internal/syncer",
     visibility = ["//factory:__subpackages__"],
@@ -21,6 +22,7 @@ go_test(
         "external_test.go",
         "refresh_test.go",
         "syncer_test.go",
+        "workflows_test.go",
     ],
     deps = [
         ":go_default_library",

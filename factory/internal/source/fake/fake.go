@@ -76,8 +76,21 @@ type Source struct {
 	// FailOn, when set, makes the named method return that error before it
 	// changes Items. Names are Me, Sync, IDs, Get, Claim, ClaimWithOptions,
 	// PostClaimComment, LatestClaimComment, Release, Finish, Close, Link,
-	// Unlink, Create, and SetPriority.
+	// Unlink, Create, SetPriority, Transitions, and WorkflowTransitions.
 	FailOn map[string]error
+
+	// Workflows optionally configures per-(project, workflow) transition graphs.
+	// When nil, Transitions and WorkflowTransitions return source.ErrNotSupported
+	// without recording a call, preserving legacy fake behavior.
+	Workflows map[source.WorkflowKey]source.WorkflowGraph
+
+	// FailOnTransition, when set, is called before each transition step during
+	// Claim/ClaimWithOptions. Returning a non-nil error stops execution partway
+	// and leaves the item in the status reached by prior completed steps.
+	FailOnTransition func(id string, step source.ClaimStep) error
+
+	// AppliedTransitions records each transition step executed on an item.
+	AppliedTransitions map[string][]source.ClaimStep
 
 	next    int
 	claimed map[string]claimSnap
@@ -91,9 +104,11 @@ type claimSnap struct {
 
 // Compile-time checks that Source implements source interfaces.
 var (
-	_ source.Source        = (*Source)(nil)
-	_ source.ContentReader = (*Source)(nil)
-	_ source.StatusSetter  = (*Source)(nil)
+	_ source.Source           = (*Source)(nil)
+	_ source.ContentReader    = (*Source)(nil)
+	_ source.StatusSetter     = (*Source)(nil)
+	_ source.TransitionReader = (*Source)(nil)
+	_ source.WorkflowReader   = (*Source)(nil)
 )
 
 // Name returns SourceName.
@@ -214,6 +229,63 @@ func (s *Source) SetStatus(ctx context.Context, id, status string) error {
 	return nil
 }
 
+// Transitions returns the outgoing workflow transitions for id from Workflows.
+// When Workflows is nil, it returns source.ErrNotSupported without recording a call.
+func (s *Source) Transitions(ctx context.Context, id string) ([]source.Transition, error) {
+	s.mu.Lock()
+	hasWorkflows := s.Workflows != nil
+	s.mu.Unlock()
+	if !hasWorkflows {
+		return nil, source.ErrNotSupported
+	}
+	unlock, err := s.pre(ctx, "Transitions", id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	it, ok := s.Items[id]
+	if !ok {
+		return nil, fmt.Errorf("transitions %q: %w", id, source.ErrNotFound)
+	}
+	graph := s.workflowGraphLocked(source.ProjectKey(it.ID), it.Type)
+	trs := graph[it.State]
+	out := make([]source.Transition, len(trs))
+	copy(out, trs)
+	return out, nil
+}
+
+// WorkflowTransitions returns the cached workflow transition graph for
+// (project, workflow) from Workflows. When Workflows is nil, it returns
+// source.ErrNotSupported without recording a call.
+func (s *Source) WorkflowTransitions(ctx context.Context, project, workflow string) (source.WorkflowGraph, error) {
+	s.mu.Lock()
+	hasWorkflows := s.Workflows != nil
+	s.mu.Unlock()
+	if !hasWorkflows {
+		return nil, source.ErrNotSupported
+	}
+	unlock, err := s.pre(ctx, "WorkflowTransitions", project, workflow)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	return s.workflowGraphLocked(project, workflow).Clone(), nil
+}
+
+func (s *Source) workflowGraphLocked(project, workflow string) source.WorkflowGraph {
+	if g, ok := s.Workflows[source.WorkflowKey{Project: project, Workflow: workflow}]; ok {
+		return g
+	}
+	if workflow != "" {
+		if g, ok := s.Workflows[source.WorkflowKey{Project: project}]; ok {
+			return g
+		}
+	}
+	return source.WorkflowGraph{}
+}
+
 // Claim sets State to "In Progress" and Assignee to Account.
 // A second Claim keeps the original state, so one Release restores it.
 func (s *Source) Claim(ctx context.Context, id string) error {
@@ -241,37 +313,92 @@ func (s *Source) claimLocked(id string, opts source.ClaimOptions) error {
 	if !ok {
 		return fmt.Errorf("claim %q: %w", id, source.ErrNotFound)
 	}
-	if s.claimed == nil {
-		s.claimed = map[string]claimSnap{}
-	}
-	if _, already := s.claimed[id]; !already {
-		s.claimed[id] = claimSnap{
-			state:    it.State,
-			assignee: it.Assignee,
-			labels:   cloneStrings(it.Labels),
-		}
+	origSnap := claimSnap{
+		state:    it.State,
+		assignee: it.Assignee,
+		labels:   cloneStrings(it.Labels),
 	}
 	if s.LastClaimOptions == nil {
 		s.LastClaimOptions = map[string]source.ClaimOptions{}
 	}
 	optsCopy := opts
 	optsCopy.RemoveAssignees = cloneStrings(opts.RemoveAssignees)
+	if len(opts.Steps) > 0 {
+		optsCopy.Steps = append([]source.ClaimStep(nil), opts.Steps...)
+	}
 	s.LastClaimOptions[id] = optsCopy
 
 	assign := opts.Assign == nil || *opts.Assign
 	markInProgress := opts.MarkInProgress == nil || *opts.MarkInProgress
 	if markInProgress {
-		status := s.ClaimStatus
-		if status == "" {
-			status = inProgress
+		steps := opts.Steps
+		if len(steps) == 0 && s.Workflows != nil {
+			targetStatus := opts.TargetStatus
+			targetTransition := opts.TargetTransition
+			if targetStatus == "" && targetTransition == "" {
+				targetStatus = s.ClaimStatus
+				if targetStatus == "" {
+					targetStatus = inProgress
+				}
+			}
+			graph := s.workflowGraphLocked(source.ProjectKey(it.ID), it.Type)
+			path, err := source.FindClaimPath(it.State, targetStatus, targetTransition, graph)
+			if err != nil {
+				return err
+			}
+			steps = path.Steps
 		}
-		it.State = status
+		if len(steps) > 0 {
+			completed := make([]source.ClaimStep, 0, len(steps))
+			for i, step := range steps {
+				if it.State == step.To {
+					continue
+				}
+				if s.FailOnTransition != nil {
+					if err := s.FailOnTransition(id, step); err != nil {
+						if len(completed) > 0 {
+							s.Items[id] = it
+						}
+						return &source.PartialClaimError{
+							ItemID:        id,
+							FailedStep:    step,
+							StepIndex:     i + 1,
+							TotalSteps:    len(steps),
+							Completed:     completed,
+							CurrentStatus: it.State,
+							Err:           err,
+						}
+					}
+				}
+				it.State = step.To
+				completed = append(completed, step)
+				if s.AppliedTransitions == nil {
+					s.AppliedTransitions = map[string][]source.ClaimStep{}
+				}
+				s.AppliedTransitions[id] = append(s.AppliedTransitions[id], step)
+			}
+		} else if s.Workflows == nil {
+			status := opts.TargetStatus
+			if status == "" {
+				status = s.ClaimStatus
+			}
+			if status == "" {
+				status = inProgress
+			}
+			it.State = status
+		}
 		if s.ClaimLabel != "" && !hasString(it.Labels, s.ClaimLabel) {
 			it.Labels = append(it.Labels, s.ClaimLabel)
 		}
 	}
 	if assign {
 		it.Assignee = s.Account
+	}
+	if s.claimed == nil {
+		s.claimed = map[string]claimSnap{}
+	}
+	if _, already := s.claimed[id]; !already {
+		s.claimed[id] = origSnap
 	}
 	s.Items[id] = it
 	return nil

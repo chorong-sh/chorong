@@ -92,8 +92,11 @@ func New(cfg config.Source, hc *http.Client) *Source {
 	}
 }
 
-// Compile-time check that Source implements source.Source.
-var _ source.Source = (*Source)(nil)
+// Compile-time checks that Source implements source interfaces.
+var (
+	_ source.Source           = (*Source)(nil)
+	_ source.TransitionReader = (*Source)(nil)
+)
 
 // Name returns the configured source name.
 func (s *Source) Name() string {

@@ -28,6 +28,9 @@ type Snapshot struct {
 	External map[string]store.ExternalBlocker
 	// Approvals holds local content-hash approvals for this source, keyed by item ID.
 	Approvals map[string]store.Approval
+	// Workflows holds cached workflow transition graphs keyed by (Project, Workflow).
+	// Nil or absent entries skip the claimable check (for example on GitHub sources).
+	Workflows map[source.WorkflowKey]source.WorkflowGraph
 	// Now is the clock for the not-before rule. Zero uses time.Now.
 	Now time.Time
 }
@@ -46,6 +49,8 @@ const (
 	RuleAssignee Rule = "assignee"
 	// RuleStatus is the "status" rule.
 	RuleStatus Rule = "status"
+	// RuleClaimable is the "claimable" rule: workflow has a transition path into claim_status.
+	RuleClaimable Rule = "claimable"
 	// RuleTrust is the "trust" rule: untrusted-author gating and tamper guards.
 	RuleTrust Rule = "trust"
 	// RuleBlockers is the "blockers" rule.
@@ -87,6 +92,7 @@ func Evaluate(it source.Item, snap Snapshot, cfg config.Source, kind string) Res
 		checkLabels(it, cfg),
 		checkAssignee(it, snap, cfg),
 		checkStatus(it, cfg),
+		CheckClaimable(it, snap, cfg),
 		CheckTrust(it, snap, cfg),
 		checkBlockers(it, snap, cfg),
 		checkParent(it, snap, cfg),
@@ -148,7 +154,7 @@ func checkType(it source.Item, cfg config.Source) Check {
 }
 
 func effectiveClaim(cfg config.Source) config.Claim {
-	if cfg.Claim == (config.Claim{}) {
+	if cfg.Claim.IsZero() {
 		return config.Claim{
 			RequireLeaf:       true,
 			RequireUnblocked:  true,
@@ -241,10 +247,71 @@ func checkStatus(it source.Item, cfg config.Source) Check {
 		return Check{Rule: RuleStatus, Pass: false, Detail: fmt.Sprintf("status %q not in ready_statuses", it.State)}
 	}
 	claim := effectiveClaim(cfg)
-	if claim.MarkInProgress && claim.InProgressRule != config.InProgressAllow && claim.Status != "" && it.State == claim.Status {
+	targetStatus, _, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	if claim.MarkInProgress && claim.InProgressRule != config.InProgressAllow && targetStatus != "" && it.State == targetStatus {
 		return Check{Rule: RuleStatus, Pass: false, Detail: fmt.Sprintf("status %q is already in progress", it.State)}
 	}
 	return Check{Rule: RuleStatus, Pass: true}
+}
+
+// ClaimPathFor resolves the workflow transition path from it.State to the
+// item's effective claim target using snap.Workflows.
+// It returns checked=false when claiming does not transition status or when
+// snap.Workflows has no cached workflow graph for it.
+func ClaimPathFor(it source.Item, snap Snapshot, cfg config.Source) (source.ClaimPath, bool, error) {
+	claim := effectiveClaim(cfg)
+	if !claim.MarkInProgress {
+		return source.ClaimPath{}, false, nil
+	}
+	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	if targetStatus == "" && targetTransition == "" {
+		return source.ClaimPath{}, false, nil
+	}
+	if targetStatus != "" && it.State == targetStatus {
+		return source.ClaimPath{Start: it.State, Target: targetStatus}, true, nil
+	}
+	graph, ok := workflowGraphFor(snap.Workflows, it)
+	if !ok {
+		return source.ClaimPath{}, false, nil
+	}
+	path, err := source.FindClaimPath(it.State, targetStatus, targetTransition, graph)
+	if err != nil {
+		return source.ClaimPath{}, true, err //nolint:wrapcheck // caller formats ready check or start error
+	}
+	return path, true, nil
+}
+
+// CheckClaimable verifies that the cached workflow graph for it contains a
+// direct or multi-step forward transition path into the item's effective claim
+// target (per-project mapping or source claim_status).
+func CheckClaimable(it source.Item, snap Snapshot, cfg config.Source) Check {
+	path, checked, err := ClaimPathFor(it, snap, cfg)
+	if !checked {
+		return Check{Rule: RuleClaimable, Pass: true}
+	}
+	if err != nil {
+		return Check{Rule: RuleClaimable, Pass: false, Detail: err.Error()}
+	}
+	if len(path.Steps) > 1 {
+		return Check{Rule: RuleClaimable, Pass: true, Detail: path.String()}
+	}
+	return Check{Rule: RuleClaimable, Pass: true}
+}
+
+func workflowGraphFor(workflows map[source.WorkflowKey]source.WorkflowGraph, it source.Item) (source.WorkflowGraph, bool) {
+	if len(workflows) == 0 {
+		return nil, false
+	}
+	wk := source.WorkflowKeyFor(it)
+	if g, ok := workflows[wk]; ok {
+		return g, true
+	}
+	if wk.Workflow != "" {
+		if g, ok := workflows[source.WorkflowKey{Project: wk.Project}]; ok {
+			return g, true
+		}
+	}
+	return nil, false
 }
 
 // IsTrustedAuthor reports whether it's author is trusted in snap under cfg:
@@ -485,7 +552,7 @@ func Classify(res Result) (open, blocked, notEligible int) {
 			return 0, 0, 0
 		case RuleBlockers:
 			return 1, 1, 0
-		case RuleType, RuleLabels, RuleAssignee, RuleStatus, RuleTrust, RuleParent, RuleChildren:
+		case RuleType, RuleLabels, RuleAssignee, RuleStatus, RuleClaimable, RuleTrust, RuleParent, RuleChildren:
 			return 1, 0, 1
 		default:
 			return 1, 0, 0

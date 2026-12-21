@@ -335,6 +335,9 @@ func formatClaim(claim store.Claim, found bool) string {
 	if claim.OutputMode != "" {
 		text += fmt.Sprintf("  output: %s\n", claim.OutputMode)
 	}
+	if len(claim.ClaimPath) > 1 {
+		text += fmt.Sprintf("  claimed_via: %s\n", source.FormatClaimPath(claim.ClaimPath))
+	}
 	return text
 }
 

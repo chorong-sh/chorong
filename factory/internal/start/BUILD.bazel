@@ -35,6 +35,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "claim_safety_test.go",
+        "claimable_test.go",
         "duplicate_test.go",
         "fixpass_test.go",
         "github_status_test.go",

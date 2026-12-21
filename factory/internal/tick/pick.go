@@ -329,8 +329,13 @@ func (e *Engine) readySource(ctx context.Context, cfg config.Source, claims []st
 	if err != nil {
 		return nil, err //nolint:wrapcheck // propagate context cancellation
 	}
+	workflows, err := e.Store.WorkflowTransitions(ctx, key)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // propagate context cancellation
+	}
 	snap := ready.Snapshot{
 		External:   external,
+		Workflows:  workflows,
 		Items:      byID,
 		Claims:     states,
 		Tabs:       tabs,

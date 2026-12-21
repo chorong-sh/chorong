@@ -88,6 +88,7 @@ go_test(
     srcs = [
         "adopt_test.go",
         "approve_test.go",
+        "claimable_test.go",
         "claimpr_test.go",
         "close_test.go",
         "deferred_test.go",

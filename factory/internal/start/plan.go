@@ -106,11 +106,11 @@ func (s *Starter) WriteBlocked(it source.Item, opts Options) error {
 		return err
 	}
 	choice := config.ChooseAgentArgs(it.Labels, it.Effort, s.Defaults.AgentArgs, s.Rules, opts.AgentArgs, opts.AgentArgsSet)
-	return s.writePlan(context.Background(), it, ws, tab, prompt, true, choice, false)
+	return s.writePlan(context.Background(), it, ready.Snapshot{}, ws, tab, prompt, true, choice, false)
 }
 
-func (s *Starter) writePlan(ctx context.Context, it source.Item, ws, tab, prompt string, blocked bool, choice config.AgentArgChoice, ownClaim bool) error {
-	claimLine, err := claimText(it.ID, s.Cfg, s.Kind)
+func (s *Starter) writePlan(ctx context.Context, it source.Item, snap ready.Snapshot, ws, tab, prompt string, blocked bool, choice config.AgentArgChoice, ownClaim bool) error {
+	claimLine, viaLine, err := claimPlanLines(it, snap, s.Cfg, s.Kind)
 	if err != nil {
 		return err
 	}
@@ -133,8 +133,9 @@ func (s *Starter) writePlan(ctx context.Context, it source.Item, ws, tab, prompt
 	if it.Effort != "" {
 		effortLine = fmt.Sprintf("%-8s %s\n", "effort", it.Effort)
 	}
-	text := fmt.Sprintf("%-8s %s\n%s%-8s %s\n%-8s %s\n%s%s%-8s %s\n",
+	text := fmt.Sprintf("%-8s %s\n%s%s%-8s %s\n%-8s %s\n%s%s%-8s %s\n",
 		"claim", claimLine,
+		viaLine,
 		commentLine,
 		targetLabel, targetValue,
 		"agent", s.effectiveAgent(),
@@ -242,17 +243,25 @@ func laneText(lane, machine string) string {
 	return lane + " (herdr --machine " + machine + ")"
 }
 
-func claimText(id string, cfg config.Source, kind string) (string, error) {
+func claimPlanLines(it source.Item, snap ready.Snapshot, cfg config.Source, kind string) (claimLine, viaLine string, err error) {
 	claim := effectiveClaimFor(cfg, kind)
+	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(it.ID))
+	path, checked, pathErr := ready.ClaimPathFor(it, snap, cfg)
+	displayTarget := targetStatus
+	if checked && pathErr == nil && path.Target != "" {
+		displayTarget = path.Target
+	} else if displayTarget == "" && targetTransition != "" {
+		displayTarget = targetTransition
+	}
 	var marks []string
 	switch kind {
 	case "jira", "github":
 		if claim.MarkInProgress {
-			if claim.Status != "" {
-				marks = append(marks, claim.Status)
+			if displayTarget != "" {
+				marks = append(marks, displayTarget)
 			}
 			if claim.Label != "" {
-				if claim.Status != "" {
+				if displayTarget != "" {
 					marks = append(marks, "label "+claim.Label)
 				} else {
 					marks = append(marks, claim.Label)
@@ -260,9 +269,9 @@ func claimText(id string, cfg config.Source, kind string) (string, error) {
 			}
 		}
 	default:
-		return "", fmt.Errorf("start: expected kind jira or github, found %q", kind)
+		return "", "", fmt.Errorf("start: expected kind jira or github, found %q", kind)
 	}
-	text := id
+	text := it.ID
 	if len(marks) > 0 {
 		text += " → " + strings.Join(marks, ", ")
 	}
@@ -272,7 +281,10 @@ func claimText(id string, cfg config.Source, kind string) (string, error) {
 	case len(marks) == 0:
 		text += " (no tracker changes)"
 	}
-	return text, nil
+	if checked && pathErr == nil && len(path.Steps) > 1 {
+		viaLine = fmt.Sprintf("%-8s %s\n", "via", path.Via())
+	}
+	return text, viaLine, nil
 }
 
 // callerOnly reports whether tmpl reports back with {caller} alone, which
