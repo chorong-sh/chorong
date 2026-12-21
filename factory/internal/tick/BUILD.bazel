@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "enqueue.go",
+        "fastforward.go",
         "housekeeping.go",
         "lanes.go",
         "notify.go",
@@ -37,6 +38,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "enqueue_test.go",
+        "fastforward_test.go",
         "lanes_test.go",
         "lease_gate_test.go",
         "notify_test.go",

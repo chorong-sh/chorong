@@ -382,6 +382,7 @@ func buildEngine(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st
 		Git:            gate.GitStatus(deps.Exec),
 		GitBranch:      gate.GitBranch(deps.Exec),
 		GitAhead:       gate.GitAhead(deps.Exec),
+		GitFastForward: gate.GitFastForward(deps.Exec),
 		Stash:          gate.GitStashCount(deps.Exec),
 		GitMerge:       verify.FindLinearCommit(deps.Exec),
 		RemoteGitMerge: remoteMergeChecker(deps.Exec),

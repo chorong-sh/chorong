@@ -80,7 +80,10 @@ type Engine struct {
 	Git       func(context.Context, string) (string, error)
 	GitBranch func(context.Context, string) (string, error)      // Short name of HEAD when gate.base_branch is set.
 	GitAhead  func(context.Context, string, string) (int, error) // Commits on HEAD that are not on origin/base.
-	Stash     func(context.Context, string) (int, error)         // Stash list length recorded when a start applies.
+	// GitFastForward fetches origin/<base> (best-effort) and fast-forwards
+	// local <base> in dir to origin/<base>. Nil skips fast-forwarding.
+	GitFastForward func(ctx context.Context, dir, base string) error
+	Stash          func(context.Context, string) (int, error) // Stash list length recorded when a start applies.
 	// GitMerge checks origin/<base> for a linear commit matching a merge-mode claim.
 	GitMerge MergeChecker
 	// RemoteGitMerge returns a MergeChecker for a remote lane using lane.Exec.

@@ -182,22 +182,23 @@ func (e *Engine) releaseDoneClaims(ctx context.Context, claims []store.Claim, re
 		if err := e.writeLine(line); err != nil {
 			return err
 		}
-		if claim.Worktree != "" {
-			cfg, err := e.configFor(claim.Source)
-			if err != nil {
-				return err
+		cfg, err := e.configFor(claim.Source)
+		if err != nil {
+			return err
+		}
+		lane, err := e.claimLane(claim.Lane)
+		if err != nil {
+			return err
+		}
+		if !lane.Remote() {
+			cwd := cfg.Cwd
+			if lane.Checkout != "" {
+				cwd = lane.Checkout
 			}
-			lane, err := e.claimLane(claim.Lane)
-			if err != nil {
-				return err
-			}
-			if !lane.Remote() {
-				cwd := cfg.Cwd
-				if lane.Checkout != "" {
-					cwd = lane.Checkout
-				}
+			if claim.Worktree != "" {
 				e.cleanupOneWorktree(ctx, claim.ID, cwd, claim.Worktree)
 			}
+			e.fastForwardCheckout(ctx, cwd, cfg.Base)
 		}
 	}
 	return nil
@@ -426,6 +427,7 @@ func (e *Engine) settleOne(ctx context.Context, target settleTarget, snaps machi
 	}
 	if subagentOnly(target.claims) {
 		e.cleanupTargetWorktree(ctx, target, lane)
+		e.fastForwardTarget(ctx, target, lane)
 	} else {
 		if err := e.settleTabAndWorktree(ctx, target, lane, snaps); err != nil {
 			return err
@@ -633,6 +635,7 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 	}
 	if !found {
 		e.cleanupTargetWorktree(ctx, target, lane)
+		e.fastForwardTarget(ctx, target, lane)
 		return nil
 	}
 	mode := targetOutputMode(target, lane)
@@ -673,6 +676,7 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 			return errors.New("settle: expected a tab closer, found nil")
 		}
 		e.cleanupTargetWorktree(ctx, target, lane)
+		e.fastForwardTarget(ctx, target, lane)
 		_, err := e.closeSettledTab(ctx, m, tab, snap.panes, lane.Name, mode, true)
 		return err
 	}
@@ -682,6 +686,7 @@ func (e *Engine) settleTabAndWorktree(ctx context.Context, target settleTarget, 
 	}
 	if closedOrGone {
 		e.cleanupTargetWorktree(ctx, target, lane)
+		e.fastForwardTarget(ctx, target, lane)
 	} else {
 		e.warnWorktreeLeftForTab(target, lane, fmt.Sprintf("worker tab %s (%s) is still open", tab.Label, tab.ID))
 	}

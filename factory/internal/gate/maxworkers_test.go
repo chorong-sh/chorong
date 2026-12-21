@@ -56,7 +56,11 @@ func TestGateMaxWorkers(t *testing.T) {
 func TestGitWorktreeAddAndRemove(t *testing.T) {
 	t.Parallel()
 	mock := executor.NewMockExecutor()
-	mock.ExpectCommandWithArgs("git", "-C", "/repo", "worktree", "add", "-b", "factory/PRJ-1", "/repo-wt/PRJ-1", "main").
+	mock.ExpectCommandWithArgs("git", "-C", "/repo", "fetch", "origin", "main").
+		WillSucceed("", 0).Once().Build()
+	mock.ExpectCommandWithArgs("git", "-C", "/repo", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main").
+		WillSucceed("abc1234\n", 0).Once().Build()
+	mock.ExpectCommandWithArgs("git", "-C", "/repo", "worktree", "add", "-b", "factory/PRJ-1", "/repo-wt/PRJ-1", "origin/main").
 		WillSucceed("", 0).Once().Build()
 	mock.ExpectCommandWithArgs("git", "-C", "/repo", "worktree", "remove", "/repo-wt/PRJ-1").
 		WillSucceed("", 0).Once().Build()
@@ -68,6 +72,9 @@ func TestGitWorktreeAddAndRemove(t *testing.T) {
 	rm := GitWorktreeRemove(mock)
 	if err := rm(context.Background(), "/repo", "/repo-wt/PRJ-1"); err != nil {
 		t.Fatalf("GitWorktreeRemove: %v", err)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -83,9 +84,17 @@ func GitStashCount(exec executor.Executor) func(context.Context, string) (int, e
 }
 
 // GitWorktreeAdd creates a git worktree at worktreeDir on a new branch from
-// base (or HEAD when base is empty).
+// origin/<base> when base is non-empty (fetching origin <base> first and
+// falling back to local base when origin/<base> does not exist), or from HEAD
+// when base is empty.
 func GitWorktreeAdd(exec executor.Executor) func(ctx context.Context, repoDir, worktreeDir, branch, base string) error {
 	return func(ctx context.Context, repoDir, worktreeDir, branch, base string) error {
+		if exec == nil {
+			return errors.New("git worktree add: expected an executor, found nil")
+		}
+		if repoDir == "" {
+			return errors.New("git worktree add: expected a directory, found empty")
+		}
 		if worktreeDir == "" {
 			return errors.New("git worktree add: expected a worktree directory, found empty")
 		}
@@ -94,11 +103,77 @@ func GitWorktreeAdd(exec executor.Executor) func(ctx context.Context, repoDir, w
 		}
 		args := []string{"worktree", "add", "-b", branch, worktreeDir}
 		if base != "" {
-			args = append(args, base)
+			startPoint, err := worktreeStartPoint(ctx, exec, repoDir, base)
+			if err != nil {
+				return err
+			}
+			args = append(args, startPoint)
 		}
 		_, err := gitOutput(ctx, exec, "git worktree add", repoDir, args...)
 		return err
 	}
+}
+
+// GitFastForward fetches origin/<base> (best-effort) and fast-forwards the
+// current branch in dir to origin/<base> with `git merge --ff-only`.
+// A non-zero exit from fetch is ignored so a local origin/<base> ref (for
+// example after a local push while offline) can still fast-forward.
+func GitFastForward(exec executor.Executor) func(ctx context.Context, dir, base string) error {
+	return func(ctx context.Context, dir, base string) error {
+		if exec == nil {
+			return errors.New("git merge --ff-only: expected an executor, found nil")
+		}
+		if dir == "" {
+			return errors.New("git merge --ff-only: expected a directory, found empty")
+		}
+		branch := strings.TrimPrefix(base, "origin/")
+		if branch == "" {
+			return errors.New("git merge --ff-only: expected a branch, found empty")
+		}
+		if err := gitFetchBestEffort(ctx, exec, dir, branch); err != nil {
+			return err
+		}
+		_, err := gitOutput(ctx, exec, "git merge --ff-only", dir, "merge", "--ff-only", "origin/"+branch)
+		return err
+	}
+}
+
+func worktreeStartPoint(ctx context.Context, exec executor.Executor, repoDir, base string) (string, error) {
+	branch := strings.TrimPrefix(base, "origin/")
+	if branch == "" {
+		return base, nil
+	}
+	if err := gitFetchBestEffort(ctx, exec, repoDir, branch); err != nil {
+		return "", err
+	}
+	remoteRef := "origin/" + branch
+	ok, err := gitRefExists(ctx, exec, repoDir, "refs/remotes/"+remoteRef)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		return remoteRef, nil
+	}
+	return base, nil
+}
+
+func gitFetchBestEffort(ctx context.Context, exec executor.Executor, dir, branch string) error {
+	result, err := gitExecute(ctx, exec, "git fetch", dir, "fetch", "origin", branch)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		slog.Debug("git fetch origin failed; continuing with local refs", "dir", dir, "branch", branch, "err", gitFailure("git fetch", result))
+	}
+	return nil
+}
+
+func gitRefExists(ctx context.Context, exec executor.Executor, dir, ref string) (bool, error) {
+	result, err := gitExecute(ctx, exec, "git rev-parse", dir, "rev-parse", "--verify", "--quiet", ref)
+	if err != nil {
+		return false, err
+	}
+	return result.ExitCode == 0, nil
 }
 
 // GitWorktreeRemove removes a git worktree at worktreeDir.
@@ -123,11 +198,22 @@ func stashLines(out string) int {
 }
 
 func gitOutput(ctx context.Context, exec executor.Executor, label, dir string, args ...string) (string, error) {
+	result, err := gitExecute(ctx, exec, label, dir, args...)
+	if err != nil {
+		return "", err
+	}
+	if result.ExitCode != 0 {
+		return "", gitFailure(label, result)
+	}
+	return result.Output, nil
+}
+
+func gitExecute(ctx context.Context, exec executor.Executor, label, dir string, args ...string) (*executor.ExecutionResult, error) {
 	if exec == nil {
-		return "", fmt.Errorf("%s: expected an executor, found nil", label)
+		return nil, fmt.Errorf("%s: expected an executor, found nil", label)
 	}
 	if dir == "" {
-		return "", fmt.Errorf("%s: expected a directory, found empty", label)
+		return nil, fmt.Errorf("%s: expected a directory, found empty", label)
 	}
 	full := make([]string, 0, len(args)+2)
 	full = append(full, "-C", dir)
@@ -138,15 +224,12 @@ func gitOutput(ctx context.Context, exec executor.Executor, label, dir string, a
 		Timeout: gitCommandTimeout,
 	})
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	if result == nil {
-		return "", fmt.Errorf("%s: expected an execution result, found nil", label)
+		return nil, fmt.Errorf("%s: expected an execution result, found nil", label)
 	}
-	if result.ExitCode != 0 {
-		return "", gitFailure(label, result)
-	}
-	return result.Output, nil
+	return result, nil
 }
 
 func gitFailure(label string, result *executor.ExecutionResult) error {

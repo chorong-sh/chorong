@@ -670,3 +670,99 @@ func TestSettleDoneWithoutPRAndWithOpenPRCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestSettleFastForwardsCleanMainCheckoutCLI(t *testing.T) {
+	t.Run("clean main checkout fast-forwards after merge-mode worktree settle", func(t *testing.T) {
+		cfgPath, cwd := writeStartConfig(t, "", "")
+		appendConfig(t, cfgPath, "\n[output]\nmode = \"merge\"\n")
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		wtDir := filepath.Join(filepath.Dir(cwd), "."+filepath.Base(cwd)+"-worktrees", "slot-1")
+		src := startFake()
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedDB(t, dbPath, func(st *store.Store) {
+			if err := st.InsertClaim(context.Background(), store.Claim{
+				Source:      "jira:acme",
+				ID:          "PRJ-1",
+				ClaimedAt:   time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				UpdatedAt:   time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				Machine:     "test-host",
+				TabID:       "w1:t1",
+				WorkspaceID: "w1",
+				Worktree:    wtDir,
+				State:       store.Started,
+				OutputMode:  "merge",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommandWithArgs("git", "-C", wtDir, "log", "origin/main", "-n", "100", "--format=%H%x1f%P%x1f%B%x1e").
+			WillSucceed("abc1234\x1f0000000\x1f[PRJ-1] Fix it\x1e\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(rankWorkspaces, 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabsJSON(tabSpec{id: "w1:t1", label: "PRJ-1", status: "idle"}), 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "close", "w1:t1").WillSucceed(`{"id":"cli:tab:close","result":{"type":"tab_closed","tab_id":"w1:t1","workspace_id":"w1"}}`, 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", wtDir, "status", "--porcelain").WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "worktree", "remove", wtDir).WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "status", "--porcelain").WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD").WillSucceed("main\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "fetch", "origin", "main").WillSucceed("", 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "merge", "--ff-only", "origin/main").WillSucceed("Fast-forward\n", 0).Once().Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-1", "--config", cfgPath, "--db", dbPath)
+		if code != ExitOK || stderr != "" {
+			t.Fatalf("code = %d, stderr = %q, stdout = %q", code, stderr, stdout)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("dirty main checkout skips fast-forward without failing settle", func(t *testing.T) {
+		cfgPath, cwd := writeStartConfig(t, "", "")
+		appendConfig(t, cfgPath, "\n[output]\nmode = \"merge\"\n")
+		dbPath := filepath.Join(t.TempDir(), "factory.db")
+		src := startFake()
+		useSources(t, map[string]*fake.Source{"acme": src})
+		seedDB(t, dbPath, func(st *store.Store) {
+			if err := st.InsertClaim(context.Background(), store.Claim{
+				Source:      "jira:acme",
+				ID:          "PRJ-1",
+				ClaimedAt:   time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				UpdatedAt:   time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+				Machine:     "test-host",
+				TabID:       "w1:t1",
+				WorkspaceID: "w1",
+				State:       store.Started,
+				OutputMode:  "merge",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		mock := executor.NewMockExecutor()
+		mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "log", "origin/main", "-n", "100", "--format=%H%x1f%P%x1f%B%x1e").
+			WillSucceed("abc1234\x1f0000000\x1f[PRJ-1] Fix it\x1e\n", 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(rankWorkspaces, 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabsJSON(tabSpec{id: "w1:t1", label: "PRJ-1", status: "idle"}), 0).Once().Build()
+		mock.ExpectCommandWithArgs("herdr", "tab", "close", "w1:t1").WillSucceed(`{"id":"cli:tab:close","result":{"type":"tab_closed","tab_id":"w1:t1","workspace_id":"w1"}}`, 0).Once().Build()
+		mock.ExpectCommandWithArgs("git", "-C", cwd, "status", "--porcelain").WillSucceed(" M dirty.go\n", 0).Once().Build()
+		useExec(t, mock)
+
+		stdout, stderr, code := runCmd(t, "settle", "PRJ-1", "--config", cfgPath, "--db", dbPath)
+		if code != ExitOK || stderr != "" {
+			t.Fatalf("code = %d, stderr = %q, stdout = %q", code, stderr, stdout)
+		}
+		if err := mock.AssertExpectationsMet(); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range mock.GetCallHistory() {
+			if call.Config.Command == "git" && len(call.Config.Args) >= 3 && call.Config.Args[2] == "merge" {
+				t.Fatalf("unexpected git merge call on dirty checkout: %v", call.Config.Args)
+			}
+		}
+	})
+}
