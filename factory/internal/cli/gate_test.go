@@ -1041,12 +1041,12 @@ min_start_interval = "0s"
 	)
 
 	// 1 running worker in jira:cub (max_workers 3) plus 2 unrelated claims in jira:acme -> OK.
-	mock := gateMockPanes(t, tabs, panes, "", "", nil)
+	mock := gateNoGitMockPanes(t, tabs, panes)
 	stdout, stderr, code := runCmd(t, "gate", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" || stdout != "OK: 3 in flight (max 10)\n" {
 		t.Fatalf("1/3 cub workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
 	}
-	assertGateCalls(t, mock, cwds["jira:cub"])
+	assertGateNoGitCalls(t, mock)
 
 	// Add 2 more running workers in jira:cub (now 3/3 in jira:cub, 5/10 in flight) -> refused by max_workers.
 	seedDB(t, dbPath, func(st *store.Store) {
@@ -1074,15 +1074,15 @@ min_start_interval = "0s"
 		paneSpec{id: "w1:p2", tab: "w1:t2", status: "working", cwd: cwds["jira:cub"]},
 		paneSpec{id: "w1:p3", tab: "w1:t3", status: "working", cwd: cwds["jira:cub"]},
 	)
-	mock = gateMockPanes(t, tabs3, panes3, "", "", nil)
+	mock = gateNoGitMockPanes(t, tabs3, panes3)
 	stdout, stderr, code = runCmd(t, "gate", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" || stdout != "3 running workers (max_workers 3)\n" {
 		t.Fatalf("3/3 cub workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
 	}
-	assertGateCalls(t, mock, cwds["jira:cub"])
+	assertGateNoGitCalls(t, mock)
 
 	// JSON output agrees with text output.
-	mock = gateMockPanes(t, tabs3, panes3, "", "", nil)
+	mock = gateNoGitMockPanes(t, tabs3, panes3)
 	stdout, stderr, code = runCmd(t, "gate", "--json", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("3/3 cub workers json: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
@@ -1097,7 +1097,7 @@ min_start_interval = "0s"
 	if got.OK || !slices.Equal(got.Reasons, []string{"3 running workers (max_workers 3)"}) {
 		t.Fatalf("json = %+v, want ok=false reasons=[3 running workers (max_workers 3)]", got)
 	}
-	assertGateCalls(t, mock, cwds["jira:cub"])
+	assertGateNoGitCalls(t, mock)
 }
 
 func TestGateSingleSourceMaxWorkersWithoutFlag(t *testing.T) {
@@ -1131,10 +1131,56 @@ min_start_interval = "0s"
 		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
 	)
 
-	mock := gateMockPanes(t, tabs, panes, "", "", nil)
+	mock := gateNoGitMockPanes(t, tabs, panes)
 	stdout, stderr, code := runCmd(t, "gate", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" || stdout != "OK: 2 in flight (max 10)\n" {
 		t.Fatalf("single source 1/2 workers: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
 	}
-	assertGateCalls(t, mock, cwds["jira:cub"])
+	assertGateNoGitCalls(t, mock)
+}
+
+func gateNoGitMockPanes(t *testing.T, tabs, panes string) *executor.MockExecutor {
+	t.Helper()
+	mock := executor.NewMockExecutor()
+	mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+	mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabs, 0).Once().Build()
+	mock.ExpectCommandWithArgs("herdr", "pane", "list").WillSucceed(panes, 0).Once().Build()
+	mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Once().Build()
+	useExec(t, mock)
+	return mock
+}
+
+func assertGateNoGitCalls(t *testing.T, mock *executor.MockExecutor) {
+	t.Helper()
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+	calls := mock.Executions()
+	if len(calls) != 3 {
+		t.Fatalf("executions = %d, want 3 (no git or agentbus calls)", len(calls))
+	}
+}
+
+func TestGateWorktreeSkipsMainLeaseAndCheckout(t *testing.T) {
+	for _, mode := range []string{"auto", "required"} {
+		t.Run(mode, func(t *testing.T) {
+			cfgPath, _ := writeGateConfig(t, `
+[lease]
+gate = "`+mode+`"
+[gate]
+base_branch = "main"
+require = "clean_against_base"
+`, gateSrc{
+				name:  "cub",
+				extra: "[source.worker]\nworktree = true\nmax_workers = 3\n",
+			})
+			dbPath := filepath.Join(t.TempDir(), "factory.db")
+			mock := gateNoGitMockPanes(t, emptyTabs, emptyPanes)
+			stdout, stderr, code := runCmd(t, "gate", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+			if code != ExitOK || stderr != "" || stdout != "OK: 0 in flight (max 3)\n" {
+				t.Fatalf("exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+			}
+			assertGateNoGitCalls(t, mock)
+		})
+	}
 }

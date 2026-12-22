@@ -169,10 +169,16 @@ type Result struct {
 // It evaluates every condition. A git failure is a reason, not a panic.
 // d supplies the WIP limit and the minimum time since the last start.
 // An empty BaseBranch does not run a branch check.
+// When in.Worktree is true, workers run in isolated git worktrees branched off
+// origin/<base> and never touch the main checkout, so main-checkout lease and
+// dirty/branch checks are skipped.
 func Check(ctx context.Context, in Inputs, cwd string, d config.Defaults) Result {
 	reasons := holdFileReasons(in)
 	reasons = append(reasons, holdTabReasons(in)...)
-	lease := leaseCheck(ctx, in, cwd)
+	var lease leaseOutcome
+	if !in.Worktree {
+		lease = leaseCheck(ctx, in, cwd)
+	}
 	notes := slices.Clone(lease.notes)
 	hasWorking := leaseHasHolder(lease)
 	var runningWorkers int
@@ -188,7 +194,7 @@ func Check(ctx context.Context, in Inputs, cwd string, d config.Defaults) Result
 		hasWorking = hasWorking || working
 	}
 	var ckReasons []string
-	if !lease.skipCheckout {
+	if !in.Worktree && !lease.skipCheckout {
 		ckReasons = checkoutReasons(ctx, in, cwd)
 		reasons = append(reasons, ckReasons...)
 	}

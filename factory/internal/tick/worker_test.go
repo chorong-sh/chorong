@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chorong-sh/chorong/factory/internal/agentbus"
 	"github.com/chorong-sh/chorong/factory/internal/config"
 	"github.com/chorong-sh/chorong/factory/internal/herdr"
 	"github.com/chorong-sh/chorong/factory/internal/source"
@@ -382,4 +383,116 @@ func TestTickSourceMaxWorkersIgnoresUnrelatedSources(t *testing.T) {
 	if out := env.out.String(); !strings.Contains(out, "gate: 3 running workers (max_workers 3)") {
 		t.Fatalf("second tick output = %q, want gate: 3 running workers (max_workers 3)", out)
 	}
+}
+
+func TestTickWorktreeSkipsMainLeaseAndCheckoutGates(t *testing.T) {
+	t.Run("worktree=true starts despite leased and dirty off-base main checkout", func(t *testing.T) {
+		for _, mode := range []string{config.LeaseGateAuto, config.LeaseGateRequired} {
+			t.Run(mode, func(t *testing.T) {
+				env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "First")}, true, false)
+				repoDir := filepath.Join(t.TempDir(), "tactics")
+				env.eng.Config.Defaults.MaxInFlight = 3
+				env.eng.Config.Defaults.MinStartInterval = 0
+				env.eng.Config.Lease.Gate = mode
+				env.eng.Config.Gate.BaseBranch = "main"
+				env.eng.Config.Gate.Require = config.GateCleanAgainstBase
+				env.eng.Config.Sources[0].Cwd = repoDir
+				env.eng.Config.Sources[0].Worker = config.Worker{
+					Spawner:    config.SpawnerSubagent,
+					Agent:      "claude",
+					MaxWorkers: 3,
+					Worktree:   true,
+				}
+				env.eng.Agent = nil
+
+				var gitCalls, leaseCalls int
+				env.eng.Git = func(context.Context, string) (string, error) {
+					gitCalls++
+					return " M main-dirty.go\n", nil
+				}
+				env.eng.GitBranch = func(context.Context, string) (string, error) {
+					gitCalls++
+					return "other-branch", nil
+				}
+				env.eng.GitAhead = func(context.Context, string, string) (int, error) {
+					gitCalls++
+					return 2, nil
+				}
+				env.eng.Lease = func(context.Context, string) (agentbus.Reading, error) {
+					leaseCalls++
+					return agentbus.Reading{
+						Guarded: true,
+						Status: agentbus.Status{
+							Checkout: "local:" + repoDir,
+							State:    agentbus.StateHeld,
+							Holder: &agentbus.Holder{
+								Handle:   "herdr:local/default/wM:p39",
+								Deadline: "2026-10-31T20:57:00Z",
+								Why:      "stale lease",
+							},
+						},
+					}, nil
+				}
+				env.eng.WorktreeAdd = func(_ context.Context, _, worktreeDir, _, _ string) error {
+					return os.MkdirAll(worktreeDir, 0o755)
+				}
+
+				if err := env.eng.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if gitCalls != 0 || leaseCalls != 0 {
+					t.Fatalf("gitCalls=%d leaseCalls=%d, want 0, 0", gitCalls, leaseCalls)
+				}
+				if got := env.src.claimIDs(); len(got) != 1 || got[0] != "PRJ-1" {
+					t.Fatalf("claims = %v, want [PRJ-1]; out:\n%s", got, env.out.String())
+				}
+				wantSlot, _ := start.WorktreeSlotSpec(repoDir, "PRJ-1", 1)
+				if c := claimRow(t, env.st, "PRJ-1"); c.Worktree != wantSlot {
+					t.Fatalf("claim worktree = %q, want %q", c.Worktree, wantSlot)
+				}
+			})
+		}
+	})
+
+	t.Run("worktree=false still gates on main checkout lease and dirty tree", func(t *testing.T) {
+		env := newTickEnv(t, []source.Item{readyItem("PRJ-1", "First")}, true, false)
+		repoDir := filepath.Join(t.TempDir(), "tactics")
+		env.eng.Config.Lease.Gate = config.LeaseGateAuto
+		env.eng.Config.Sources[0].Cwd = repoDir
+		env.eng.Config.Sources[0].Worker = config.Worker{
+			Spawner:    config.SpawnerSubagent,
+			Agent:      "claude",
+			MaxWorkers: 3,
+			Worktree:   false,
+		}
+		env.eng.Agent = nil
+		env.eng.Git = func(context.Context, string) (string, error) {
+			return " M main-dirty.go\n", nil
+		}
+		env.eng.Lease = func(context.Context, string) (agentbus.Reading, error) {
+			return agentbus.Reading{
+				Guarded: true,
+				Status: agentbus.Status{
+					Checkout: "local:" + repoDir,
+					State:    agentbus.StateHeld,
+					Holder: &agentbus.Holder{
+						Handle:   "herdr:local/default/wM:p39",
+						Deadline: "2026-10-31T20:57:00Z",
+						Why:      "stale lease",
+					},
+				},
+			}, nil
+		}
+
+		if err := env.eng.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := env.src.claimIDs(); len(got) != 0 {
+			t.Fatalf("claims = %v, want none", got)
+		}
+		out := env.out.String()
+		if !strings.Contains(out, "has uncommitted changes") || !strings.Contains(out, "lease held by") {
+			t.Fatalf("stdout = %q, want dirty-tree and lease-held gate reasons", out)
+		}
+	})
 }

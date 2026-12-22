@@ -1245,8 +1245,8 @@ min_start_interval = "0s"
 		paneSpec{id: "w1:p1", tab: "w1:t1", status: "working", cwd: cwds["jira:cub"]},
 	)
 
-	// 1/3 running workers in jira:cub + 2 in jira:acme -> start passes gate.
-	mock := startMockFull(t, rankWorkspaces, tabs1, panes1, false, cwds["jira:cub"], nil)
+	// 1/3 running workers in jira:cub + 2 in jira:acme -> start passes gate without running git/agentbus on main checkout.
+	mock := startNoGitMock(t, rankWorkspaces, tabs1, panes1)
 	stdout, stderr, code := runCmd(t, "start", "CUB-4", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("1/3 cub workers start: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
@@ -1284,13 +1284,74 @@ min_start_interval = "0s"
 		paneSpec{id: "w1:p2", tab: "w1:t2", status: "working", cwd: cwds["jira:cub"]},
 		paneSpec{id: "w1:p3", tab: "w1:t3", status: "working", cwd: cwds["jira:cub"]},
 	)
-	mock = startMockFull(t, rankWorkspaces, tabs3, panes3, false, cwds["jira:cub"], nil)
+	mock = startNoGitMock(t, rankWorkspaces, tabs3, panes3)
 	stdout, stderr, code = runCmd(t, "start", "CUB-4", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
 	if code != ExitStartRefused {
 		t.Fatalf("3/3 cub workers start: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
 	}
 	if !strings.Contains(stdout, "blocked  yes") || !strings.Contains(stderr, "3 running workers (max_workers 3)") {
 		t.Fatalf("3/3 cub workers start: stdout = %q stderr = %q", stdout, stderr)
+	}
+	if err := mock.AssertExpectationsMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startNoGitMock(t *testing.T, workspaces, tabs, panes string) *executor.MockExecutor {
+	t.Helper()
+	mock := executor.NewMockExecutor()
+	mock.SetDefaultBehavior(nil, errors.New("unexpected command"))
+	mock.ExpectCommandWithArgs("herdr", "workspace", "list").WillSucceed(workspaces, 0).Once().Build()
+	mock.ExpectCommandWithArgs("herdr", "tab", "list").WillSucceed(tabs, 0).Once().Build()
+	mock.ExpectCommand("gh").WillSucceed(emptyPRs, 0).Once().Build()
+	mock.ExpectCommandWithArgs("herdr", "pane", "list").WillSucceed(panes, 0).Once().Build()
+	useExec(t, mock)
+	return mock
+}
+
+func TestStartWorktreeSkipsMainLeaseAndCheckout(t *testing.T) {
+	cfgPath, _ := writeGateConfig(t, `
+[lease]
+gate = "required"
+[gate]
+base_branch = "main"
+require = "clean_against_base"
+`, gateSrc{
+		name:  "cub",
+		extra: "[source.worker]\nworktree = true\nmax_workers = 3\n",
+	})
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	seedDB(t, dbPath, func(st *store.Store) {
+		ctx := context.Background()
+		items := []source.Item{
+			{Source: "jira:cub", ID: "CUB-4", Title: "Fourth cub", URL: "https://example.test/browse/CUB-4", Type: "Task", State: "To Do"},
+		}
+		if err := st.UpsertItems(ctx, "jira:cub", items); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncState(ctx, "jira:cub", day1, day1); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMe(ctx, "jira:cub", "ada"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cubSrc := &fake.Source{
+		SourceName: "jira:cub",
+		Account:    "ada",
+		Items: map[string]source.Item{
+			"CUB-4": {Source: "jira:cub", ID: "CUB-4", Title: "Fourth cub", State: "To Do"},
+		},
+	}
+	useSources(t, map[string]*fake.Source{"cub": cubSrc})
+
+	mock := startNoGitMock(t, rankWorkspaces, emptyTabs, emptyPanes)
+	stdout, stderr, code := runCmd(t, "start", "CUB-4", "--source", "jira:cub", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("worktree start: exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "claim    CUB-4") {
+		t.Fatalf("stdout = %q", stdout)
 	}
 	if err := mock.AssertExpectationsMet(); err != nil {
 		t.Fatal(err)
