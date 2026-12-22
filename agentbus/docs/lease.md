@@ -46,7 +46,7 @@ agentbus lease install-hook
 | `in-use <path>` | Read-only workspace check (never starts the daemon). Canonicalizes `<path>` and each lease checkout on this machine (`local` or `machine` in hub mode) and matches on whole path components (`/a/b` covers `/a/b` and `/a/b/c`, not `/a/bc`). Prints one short line and exits `0` (`in use: lease`) when a `held`, `paused`, `releasing`, or `needs-adopt` lease covers `<path>`, `1` (`not in use`) when none does, or `2` on any doubt (missing path, unreachable daemon/hub, parse failure, unknown state, or 5s timeout). |
 | `release` | Holder only. Leave the checkout clean on the default branch and hand it to the next waiter, or hand a `needs-adopt` lease on without adopting. See [Release](#release). |
 | `adopt [--force]` | `needs-adopt` leases only (refuses `held`, `releasing`, and `paused`): the needs-adopt holder, or the user from a plain terminal pane or outside herdr. Save leftovers to a backup ref, then reset the checkout. See [Takeover and adopt](#takeover-and-adopt). |
-| `takeover [--force]` | The user only (plain terminal pane or outside herdr). Escape hatch to move a stale/overdue or gone-pane `held`/`releasing` lease to `needs-adopt` with a backup ref regardless of `lease_takeover`, queue length, or `pane unknown` (`--force` also takes over a live non-overdue holder). See [Takeover and adopt](#takeover-and-adopt). |
+| `takeover [--force]` | The user only (plain terminal pane or outside herdr). Escape hatch to move a stale/overdue, session-mismatched, or gone-pane `held`, `releasing`, or assigned `needs-adopt` lease to `needs-adopt` with a backup ref (evicting the holder without requeuing it), regardless of `lease_takeover`, queue length, or `pane unknown` (`--force` also takes over a live non-overdue holder). See [Takeover and adopt](#takeover-and-adopt). |
 | `pause [--with <pane or name>]...` | The user only. Take the checkout, or go to the front of the queue and ask the holder to release. See [User pause and resume](#user-pause-and-resume). |
 | `unshare <pane or name>...` | The user only. Take panes off the pause's `--with` list. |
 | `resume [--as-is]` | The user only. Release for the user. |
@@ -324,7 +324,10 @@ also gets a relay item in the decide inbox (~decide ask --long-lines
 If the adopter's pane goes `gone` before it adopts, the lease passes to
 the next waiter, still `needs-adopt` with the same backup ref. With
 nobody waiting it stays `needs-adopt` with no holder, and the next
-`claim` gets it.
+`claim` gets it. An overdue `needs-adopt` lease is also reclaimed
+automatically (with `lease_takeover = "on"`) when the adopter's pane is
+`gone`, its session UUID no longer matches the live pane, or it stays
+idle and silent past `lease_idle_grace`.
 
 `lease adopt` runs on the checkout's machine:
 
@@ -357,19 +360,22 @@ nobody waiting it stays `needs-adopt` with no holder, and the next
 
 The user may always run `adopt` from a plain terminal pane (with no
 running agent) or from outside herdr; the checkout is then held by
-`user`, and an agent that was to adopt goes back to the front of the
-queue. `adopt` only applies to `needs-adopt` leases (it refuses `held`,
+`user`, and a live non-overdue agent that was to adopt goes back to the
+front of the queue (an overdue or gone/session-mismatched adopter is
+dropped instead so `resume` does not re-grant a stuck `needs-adopt`
+holder). `adopt` only applies to `needs-adopt` leases (it refuses `held`,
 `releasing`, and `paused` leases).
 
-To recover a stale or wedged `held` (or `releasing`) lease manually —
-even when `lease_takeover = "log"`, `0` waiters are queued, or the
-holder's pane reports `unknown` — run `agentbus lease takeover` from a
-plain terminal pane or outside herdr (pass `--force` if the holder is
-still live and before its bid end, or is a job). That moves the lease
-directly to `needs-adopt` with a backup ref (granting the first live
-waiter if any, else unassigned). Then run `agentbus lease adopt` to save
-leftovers and reset the checkout, followed by `agentbus lease resume` to
-free it.
+To recover a stale or wedged `held`, `releasing`, or assigned
+`needs-adopt` lease manually — even when `lease_takeover = "log"`, `0`
+waiters are queued, or the holder's pane reports `unknown` — run
+`agentbus lease takeover` from a plain terminal pane or outside herdr
+(pass `--force` if the holder is still live and before its bid end, or
+is a job). That moves the lease to `needs-adopt` with a backup ref
+(evicting the current holder without requeuing it and granting the first
+live waiter if any, else unassigned). Then run `agentbus lease adopt` to
+save leftovers and reset the checkout, followed by `agentbus lease
+resume` to free it.
 
 `lease status` lists the checkout's backup refs; the tool never deletes
 them. Look at one with `git show <ref>` or `git log -p <ref>`, and get

@@ -102,7 +102,7 @@ func (t *Table) Unshare(a Args) (Reply, error) {
 	return t.update(a.Checkout, func(rec *record, _ time.Time) (Reply, []eventlog.Event, error) {
 		var events []eventlog.Event
 		for _, w := range a.With {
-			i := slices.Index(rec.With, w)
+			i := slices.IndexFunc(rec.With, func(x string) bool { return samePaneHandle(x, w) })
 			if i < 0 {
 				return Reply{}, nil, fmt.Errorf("%s is not shared with %s", a.Checkout, w)
 			}
@@ -191,12 +191,14 @@ func userHolds(rec *record, checkout string) error {
 // queued pause granted by takeover is held, not paused, once the user
 // adopts; its list applies too.
 func (r *record) sharedWith(caller string) bool {
-	return (r.State == StatePaused || r.State == StateHeld) && r.Holder != nil && r.Holder.Handle == UserHolder && slices.Contains(r.With, caller)
+	return (r.State == StatePaused || r.State == StateHeld) && r.Holder != nil && r.Holder.Handle == UserHolder &&
+		slices.ContainsFunc(r.With, func(w string) bool { return samePaneHandle(w, caller) })
 }
 
 // notHolder is the error for caller doing what only the holder may.
 func notHolder(rec *record, caller, verb, checkout string) error {
-	if rec.Holder != nil && rec.Holder.Handle == UserHolder && slices.Contains(rec.With, caller) {
+	if rec.Holder != nil && rec.Holder.Handle == UserHolder &&
+		slices.ContainsFunc(rec.With, func(w string) bool { return samePaneHandle(w, caller) }) {
 		return fmt.Errorf("the user holds %s and shares it with you; only the user can %s it", checkout, verb)
 	}
 	return fmt.Errorf("only the holder can %s %s", verb, checkout)

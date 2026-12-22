@@ -172,6 +172,19 @@ func AsPostErrorChecker(ad Adapter) (PostErrorChecker, bool) {
 	return c, ok
 }
 
+// PaneAgentReader is optional. Adapters that can look up the live agent
+// currently occupying handle's pane (without scanning every machine)
+// implement it.
+type PaneAgentReader interface {
+	PaneAgent(ctx context.Context, handle string) (Agent, bool, error)
+}
+
+// AsPaneAgentReader returns ad's pane-agent reader when implemented.
+func AsPaneAgentReader(ad Adapter) (PaneAgentReader, bool) {
+	r, ok := ad.(PaneAgentReader)
+	return r, ok
+}
+
 // Adapter is one transport. Identify reads the caller's environment.
 // The caller does not type its own handle.
 //

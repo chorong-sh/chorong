@@ -749,3 +749,81 @@ func TestIdentifyPlainShellPaneWrapsErrNoAgent(t *testing.T) {
 		t.Fatalf("Identify(down) err = %v, want non-ErrNoAgent error", err)
 	}
 }
+
+func TestIdentifyAgyPrefersRootConversationIDOverSubagentSession(t *testing.T) {
+	const (
+		parentUUID   = "a64cb56d-1111-2222-3333-444444444444"
+		subagentUUID = "63462b65-4075-4313-aca0-fb17d4d66ad4"
+	)
+	makeAdapter := func(kind, session string) *Adapter {
+		return &Adapter{Run: func(_ context.Context, _ []string) (string, string, int, error) {
+			return fmt.Sprintf(
+				`{"result":{"agents":[{"pane_id":"wM:p39","tab_id":"wM:t1","agent":%q,"agent_status":"working","agent_session":{"value":%q}}]}}`,
+				kind, session,
+			), "", 0, nil
+		}}
+	}
+
+	tests := []struct {
+		name       string
+		kind       string
+		herdrSess  string
+		env        []string
+		wantHandle string
+		wantNoAg   bool
+	}{
+		{
+			name:       "agy uses ANTIGRAVITY_ROOT_CONVERSATION_ID over active subagent UUID",
+			kind:       "agy",
+			herdrSess:  subagentUUID,
+			env:        []string{"HERDR_PANE_ID=wM:p39", "ANTIGRAVITY_CONVERSATION_ID=" + subagentUUID, "ANTIGRAVITY_ROOT_CONVERSATION_ID=" + parentUUID},
+			wantHandle: "herdr:local/" + parentUUID + "/wM:p39",
+		},
+		{
+			name:       "agy falls back to ANTIGRAVITY_SOURCE_METADATA rootConversationId",
+			kind:       "agy",
+			herdrSess:  subagentUUID,
+			env:        []string{"HERDR_PANE_ID=wM:p39", `ANTIGRAVITY_SOURCE_METADATA={"conversationId":"` + subagentUUID + `","rootConversationId":"` + parentUUID + `"}`},
+			wantHandle: "herdr:local/" + parentUUID + "/wM:p39",
+		},
+		{
+			name:       "agy ignores invalid root conversation id with slash",
+			kind:       "agy",
+			herdrSess:  subagentUUID,
+			env:        []string{"HERDR_PANE_ID=wM:p39", "ANTIGRAVITY_ROOT_CONVERSATION_ID=bad/id"},
+			wantHandle: "herdr:local/" + subagentUUID + "/wM:p39",
+		},
+		{
+			name:       "claude ignores ANTIGRAVITY_ROOT_CONVERSATION_ID",
+			kind:       "claude",
+			herdrSess:  subagentUUID,
+			env:        []string{"HERDR_PANE_ID=wM:p39", "ANTIGRAVITY_ROOT_CONVERSATION_ID=" + parentUUID},
+			wantHandle: "herdr:local/" + subagentUUID + "/wM:p39",
+		},
+		{
+			name:      "plain shell pane with empty session still returns ErrNoAgent",
+			kind:      "agy",
+			herdrSess: "",
+			env:       []string{"HERDR_PANE_ID=wM:p39", "ANTIGRAVITY_ROOT_CONVERSATION_ID=" + parentUUID},
+			wantNoAg:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := makeAdapter(tc.kind, tc.herdrSess).Identify(t.Context(), tc.env)
+			if tc.wantNoAg {
+				if !errors.Is(err, adapter.ErrNoAgent) {
+					t.Fatalf("Identify err = %v, want ErrNoAgent", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Identify err = %v", err)
+			}
+			if got != tc.wantHandle {
+				t.Fatalf("Identify = %q, want %q", got, tc.wantHandle)
+			}
+		})
+	}
+}

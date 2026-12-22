@@ -322,3 +322,50 @@ func TestConcurrentClaimsQueueEveryone(t *testing.T) {
 		t.Fatalf("status = %+v", s)
 	}
 }
+
+func TestSamePaneParentMatchesSubagentHolderOwnership(t *testing.T) {
+	const (
+		subagent  = "herdr:local/63462b65-4075-4313-aca0-fb17d4d66ad4/wM:p39"
+		parent    = "herdr:local/a64cb56d-1111-2222-3333-444444444444/wM:p39"
+		otherPane = "herdr:local/a64cb56d-1111-2222-3333-444444444444/wM:p40"
+		otherMach = "herdr:mac/a64cb56d-1111-2222-3333-444444444444/wM:p39"
+		twoPartA  = "paseo:local/ag-1"
+		twoPartB  = "paseo:local/ag-2"
+	)
+	c := &clock{now: t0()}
+	tbl := openTable(t, t.TempDir(), c)
+
+	mustClaim(t, tbl, subagent, Args{For: "40m", Why: "work"})
+
+	// Same pane with parent session passes check, extend, claim (healing handle), and release.
+	if r, err := tbl.Check(parent, Args{Checkout: key}); err != nil || r.Result != ResultAllowed {
+		t.Fatalf("Check(parent) = %+v, %v; want allowed", r, err)
+	}
+	if r, err := tbl.Check(otherPane, Args{Checkout: key}); err != nil || r.Result != ResultDenied {
+		t.Fatalf("Check(otherPane) = %+v, %v; want denied", r, err)
+	}
+	if r, err := tbl.Check(otherMach, Args{Checkout: key}); err != nil || r.Result != ResultDenied {
+		t.Fatalf("Check(otherMach) = %+v, %v; want denied", r, err)
+	}
+	if r, err := tbl.Extend(parent, Args{Checkout: key, For: "20m"}); err != nil || r.Result != ResultExtended || r.Lease.Holder.Handle != parent {
+		t.Fatalf("Extend(parent) = %+v, %v; want extended and healed to parent", r, err)
+	}
+
+	// Re-claim from subagent/parent on same pane updates instead of queueing behind itself.
+	mustClaim(t, tbl, subagent, Args{For: "15m"})
+	if r, err := tbl.BeginRelease(parent, Args{Checkout: key}); err != nil || r.Result != ResultReleasing {
+		t.Fatalf("BeginRelease(parent) = %+v, %v", r, err)
+	}
+	if r, err := tbl.Release(parent, Args{Checkout: key}, noneGone); err != nil || r.Result != ResultReleased || r.Lease.State != StateFree {
+		t.Fatalf("Release(parent) = %+v, %v; want released/free", r, err)
+	}
+
+	// Two-part handles only match by exact equality.
+	mustClaim(t, tbl, twoPartA, Args{For: "20m"})
+	if r, err := tbl.Check(twoPartB, Args{Checkout: key}); err != nil || r.Result != ResultDenied {
+		t.Fatalf("Check(twoPartB) = %+v, %v; want denied", r, err)
+	}
+	if _, err := tbl.Release(twoPartB, Args{Checkout: key}, noneGone); err == nil {
+		t.Fatal("Release(twoPartB) succeeded on twoPartA lease")
+	}
+}

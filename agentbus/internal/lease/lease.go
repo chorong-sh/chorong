@@ -250,7 +250,7 @@ const reclaimWindow = time.Hour
 func (r *record) granted(handle, branch string, now time.Time, reply *Reply) {
 	p := r.Released
 	r.Released = nil
-	if p == nil || p.Holder != handle || branch == "" || p.Branch == branch || now.Sub(p.At) > reclaimWindow {
+	if p == nil || !samePaneHandle(p.Holder, handle) || branch == "" || p.Branch == branch || now.Sub(p.At) > reclaimWindow {
 		return
 	}
 	reply.PreviousBranch, reply.ReleasedAt = p.Branch, stamp(p.At)
@@ -344,7 +344,8 @@ func (t *Table) Claim(caller string, a Args) (Reply, error) {
 			r := Reply{Result: ResultGranted}
 			rec.granted(caller, a.Branch, now, &r)
 			return r, []eventlog.Event{claim, grant}, nil
-		case rec.Holder.Handle == caller:
+		case samePaneHandle(rec.Holder.Handle, caller):
+			rec.Holder.Handle = caller
 			rec.Holder.Deadline = now.Add(d)
 			rec.Holder.For = d
 			rec.Holder.Why = a.Why
@@ -355,6 +356,7 @@ func (t *Table) Claim(caller string, a Args) (Reply, error) {
 		events := []eventlog.Event{claim}
 		var skip string
 		if i := rec.find(caller); i >= 0 {
+			rec.Queue[i].Handle = caller
 			rec.Queue[i].For = d
 			rec.Queue[i].Why = a.Why
 			rec.Queue[i].Urgent = a.Urgent
@@ -386,9 +388,10 @@ func (t *Table) Extend(caller string, a Args) (Reply, error) {
 		return Reply{}, err
 	}
 	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
-		if rec.Holder == nil || rec.Holder.Handle != caller {
+		if rec.Holder == nil || !samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{}, nil, notHolder(rec, caller, "extend the lease on", a.Checkout)
 		}
+		rec.Holder.Handle = caller
 		rec.Holder.Deadline = now.Add(d)
 		rec.Holder.For = d
 		rec.Holder.answered()
@@ -410,7 +413,7 @@ func (t *Table) Leave(caller string, a Args, gone func(handle string) bool) (Rep
 		gone = func(string) bool { return false }
 	}
 	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
-		if rec.Holder != nil && rec.Holder.Handle == caller {
+		if rec.Holder != nil && samePaneHandle(rec.Holder.Handle, caller) {
 			if rec.State != StateNeedsAdopt {
 				return Reply{}, nil, fmt.Errorf("you hold %s; release it instead of leaving the queue", a.Checkout)
 			}
@@ -432,7 +435,7 @@ func (t *Table) Leave(caller string, a Args, gone func(handle string) bool) (Rep
 // pause is shared with.
 func (t *Table) Check(caller string, a Args) (Reply, error) {
 	return t.update(a.Checkout, func(rec *record, _ time.Time) (Reply, []eventlog.Event, error) {
-		if caller != "" && rec.State == StateHeld && rec.Holder != nil && rec.Holder.Handle == caller {
+		if caller != "" && rec.State == StateHeld && rec.Holder != nil && samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{Result: ResultAllowed}, nil, nil
 		}
 		if caller != "" && rec.sharedWith(caller) {
@@ -508,7 +511,7 @@ func (t *Table) Release(caller string, a Args, gone func(handle string) bool) (R
 		gone = func(string) bool { return false }
 	}
 	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
-		if rec.Holder == nil || rec.Holder.Handle != caller {
+		if rec.Holder == nil || !samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{}, nil, notHolder(rec, caller, "release", a.Checkout)
 		}
 		if rec.State == StateNeedsAdopt {
@@ -541,7 +544,7 @@ func (t *Table) HandOn(caller string, a Args, gone func(handle string) bool) (Re
 		gone = func(string) bool { return false }
 	}
 	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
-		if rec.Holder == nil || rec.Holder.Handle != caller {
+		if rec.Holder == nil || !samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{}, nil, notHolder(rec, caller, "release", a.Checkout)
 		}
 		if rec.State != StateNeedsAdopt {
@@ -690,7 +693,7 @@ func (t *Table) holderUpdate(caller string, a Args, change func(*record) Reply) 
 		return Reply{}, err
 	}
 	return t.update(a.Checkout, func(rec *record, _ time.Time) (Reply, []eventlog.Event, error) {
-		if rec.Holder == nil || rec.Holder.Handle != caller {
+		if rec.Holder == nil || !samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{}, nil, notHolder(rec, caller, "release", a.Checkout)
 		}
 		return change(rec), nil, nil
@@ -801,7 +804,36 @@ func (r *record) sortQueue() {
 }
 
 func (r *record) find(handle string) int {
-	return slices.IndexFunc(r.Queue, func(w waiter) bool { return w.Handle == handle })
+	return slices.IndexFunc(r.Queue, func(w waiter) bool { return samePaneHandle(w.Handle, handle) })
+}
+
+// SamePaneHandle reports whether a and b name the same holder: exact match, or
+// the same (scheme, machine, pane) for 3-part pane handles
+// (<scheme>:<machine>/<session>/<pane>). Two-part handles (such as
+// paseo:local/ag-1), user, and job handles match only by exact equality.
+func SamePaneHandle(a, b string) bool {
+	return samePaneHandle(a, b)
+}
+
+func samePaneHandle(a, b string) bool {
+	if a == b {
+		return true
+	}
+	s1, m1, _, p1, ok1 := splitPaneHandle(a)
+	s2, m2, _, p2, ok2 := splitPaneHandle(b)
+	return ok1 && ok2 && s1 == s2 && m1 == m2 && p1 == p2
+}
+
+func splitPaneHandle(handle string) (scheme, machine, session, pane string, ok bool) {
+	scheme, rest, found := strings.Cut(handle, ":")
+	if !found || scheme == "" || rest == "" {
+		return "", "", "", "", false
+	}
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return "", "", "", "", false
+	}
+	return scheme, parts[0], parts[1], parts[2], true
 }
 
 func (r *record) clone() *record {

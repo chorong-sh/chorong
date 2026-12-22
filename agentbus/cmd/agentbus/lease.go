@@ -134,13 +134,15 @@ adopt [--force]
 takeover [--force]
          the user only (a plain terminal pane with no agent, or outside
          herdr; refused from an agent's pane): escape hatch to recover
-         a stale/overdue or gone-pane held/releasing lease immediately,
+         a stale/overdue, session-mismatched, or gone-pane held,
+         releasing, or assigned needs-adopt lease immediately,
          regardless of lease_takeover, queue length, or pane unknown.
-         Moves the lease to needs-adopt with a backup ref (granting the
-         first live waiter if any, else unassigned). A live holder
-         whose bid has not ended (or a job holder) requires --force
-         (default: false). Follow with 'agentbus lease adopt' (and
-         'agentbus lease resume' to free the checkout).
+         Moves the lease to needs-adopt with a backup ref (evicting the
+         current holder without requeuing it and granting the first live
+         waiter if any, else unassigned). A live holder whose bid has
+         not ended (or a job holder) requires --force (default: false).
+         Follow with 'agentbus lease adopt' (and 'agentbus lease resume'
+         to free the checkout).
 pause [--with <pane or name>]...
          the user only (a pane with no agent, or outside herdr; refused
          from an agent's pane): take the checkout. Free: it is paused,
@@ -748,7 +750,7 @@ func denyReason(s lease.Status, caller string, now time.Time) string {
 	switch {
 	case s.Holder == nil:
 		return "nobody holds " + s.Checkout + "; " + hint
-	case s.State == lease.StateNeedsAdopt && s.Holder.Handle == caller:
+	case s.State == lease.StateNeedsAdopt && lease.SamePaneHandle(s.Holder.Handle, caller):
 		return s.Checkout + " needs adopt before any change; run: agentbus lease adopt"
 	case s.State == lease.StateNeedsAdopt:
 		return s.Checkout + " needs adopt by " + holderLabel(s.Holder, now) + "; " + hint

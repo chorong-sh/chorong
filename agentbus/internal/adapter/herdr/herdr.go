@@ -222,9 +222,50 @@ func (a *Adapter) Identify(ctx context.Context, env []string) (string, error) {
 		if item.Session.Value == "" {
 			return "", fmt.Errorf("herdr pane %s has no agent session id: %w", pane, adapter.ErrNoAgent)
 		}
-		return handle(localMachine, item.Session.Value, pane), nil
+		session := item.Session.Value
+		if item.Agent == "agy" {
+			if root := agyRootConversationID(env); root != "" {
+				session = root
+			}
+		}
+		return handle(localMachine, session, pane), nil
 	}
 	return "", fmt.Errorf("herdr pane %s is not in the agent list: %w", pane, adapter.ErrNoAgent)
+}
+
+// agyRootConversationID returns the pane's primary Antigravity conversation ID
+// from env when present and valid, avoiding transient subagent session UUIDs
+// reported by herdr while a subagent is active in the same pane.
+func agyRootConversationID(env []string) string {
+	if id := envValue(env, "ANTIGRAVITY_ROOT_CONVERSATION_ID"); validSessionValue(id) {
+		return id
+	}
+	raw := envValue(env, "ANTIGRAVITY_SOURCE_METADATA")
+	if raw == "" {
+		return ""
+	}
+	var meta struct {
+		RootConversationID string `json:"rootConversationId"`
+	}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return ""
+	}
+	if validSessionValue(meta.RootConversationID) {
+		return meta.RootConversationID
+	}
+	return ""
+}
+
+func validSessionValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r <= 0x20 || r >= 0x7f || r == '/' {
+			return false
+		}
+	}
+	return true
 }
 
 // AsHandleEnv names the hub-mode caller handle in a command's environment.

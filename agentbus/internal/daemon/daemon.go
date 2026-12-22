@@ -1210,43 +1210,104 @@ func (s *server) wake(caller string, args lease.Args, r lease.Reply) {
 }
 
 // paneGone reports whether the adapter owning handle's scheme says
-// handle is gone. An error, an unknown state, or a missing adapter is
-// not gone.
+// handle is gone, or that handle's session UUID no longer matches an
+// idle/non-busy live pane. An error, an unknown state, or a missing
+// adapter is not gone.
 func (s *server) paneGone(handle string) bool {
+	obs, _ := s.paneObservation(handle)
+	return obs.Pane == lease.PaneGone || (obs.SessionMismatch && obs.Pane != lease.PaneBusy)
+}
+
+// paneObservation reads handle's state from the adapter owning handle's
+// scheme, returning the lease pane observation (including whether the
+// live pane's session UUID differs from handle) and, when unknown, a
+// short diagnostic reason naming the adapter or error.
+func (s *server) paneObservation(handle string) (lease.PaneObservation, string) {
+	scheme, ok := adapter.Scheme(handle)
+	if !ok {
+		return lease.PaneObservation{Pane: lease.PaneUnknown}, "handle has no transport scheme"
+	}
 	ad, ok := adapter.ForHandle(s.adapters, handle)
+	if !ok {
+		return lease.PaneObservation{Pane: lease.PaneUnknown}, fmt.Sprintf("no %s transport configured", scheme)
+	}
+	state, err := ad.State(s.ctx, handle)
+	switch {
+	case err != nil:
+		return lease.PaneObservation{Pane: lease.PaneUnknown}, fmt.Sprintf("%s: %s", ad.Name(), err)
+	case state == adapter.StateUnknown:
+		return lease.PaneObservation{Pane: lease.PaneUnknown}, fmt.Sprintf("%s returned unknown", ad.Name())
+	case state == adapter.StateGone:
+		return lease.PaneObservation{Pane: lease.PaneGone}, ""
+	}
+	p := lease.PaneIdle
+	if state == adapter.StateWorking || state == adapter.StateBlocked {
+		p = lease.PaneBusy
+	}
+	return lease.PaneObservation{Pane: p, SessionMismatch: s.sessionMismatch(ad, handle)}, ""
+}
+
+// sessionMismatch reports whether handle is a 3-part pane handle whose
+// live pane currently reports a different non-empty session UUID.
+func (s *server) sessionMismatch(ad adapter.Adapter, handle string) bool {
+	scheme, machine, session, pane, ok := splitPaneHandle(handle)
 	if !ok {
 		return false
 	}
-	state, err := ad.State(s.ctx, handle)
-	return err == nil && state == adapter.StateGone
+	if reader, ok := adapter.AsPaneAgentReader(ad); ok {
+		ag, found, err := reader.PaneAgent(s.ctx, handle)
+		if err != nil || !found || ag.SessionID == "" {
+			return false
+		}
+		return ag.SessionID != session
+	}
+	agents, invErr := ad.Inventory(s.ctx)
+	var warn *adapter.InventoryWarning
+	if invErr != nil && !errors.As(invErr, &warn) {
+		return false
+	}
+	for _, ag := range agents {
+		if ag.Handle == handle {
+			return false
+		}
+	}
+	prefix := scheme + ":" + machine + "/"
+	for _, ag := range agents {
+		agPane, agSess := ag.PaneID, ag.SessionID
+		if agPane == "" || agSess == "" {
+			if s2, m2, sess2, p2, ok2 := splitPaneHandle(ag.Handle); ok2 && s2 == scheme && m2 == machine {
+				agPane, agSess = p2, sess2
+			}
+		}
+		if agPane == "" || agPane != pane || agSess == "" || agSess == session {
+			continue
+		}
+		if ag.Handle != "" && !strings.HasPrefix(ag.Handle, prefix) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func splitPaneHandle(handle string) (scheme, machine, session, pane string, ok bool) {
+	scheme, rest, found := strings.Cut(handle, ":")
+	if !found || scheme == "" || rest == "" {
+		return "", "", "", "", false
+	}
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return "", "", "", "", false
+	}
+	return scheme, parts[0], parts[1], parts[2], true
 }
 
 // paneState reads handle's state from the adapter owning handle's
 // scheme, returning the lease pane state and, when unknown, a short
 // diagnostic reason naming the adapter or error.
 func (s *server) paneState(handle string) (lease.Pane, string) {
-	scheme, ok := adapter.Scheme(handle)
-	if !ok {
-		return lease.PaneUnknown, "handle has no transport scheme"
-	}
-	ad, ok := adapter.ForHandle(s.adapters, handle)
-	if !ok {
-		return lease.PaneUnknown, fmt.Sprintf("no %s transport configured", scheme)
-	}
-	state, err := ad.State(s.ctx, handle)
-	switch {
-	case err != nil:
-		return lease.PaneUnknown, fmt.Sprintf("%s: %s", ad.Name(), err)
-	case state == adapter.StateUnknown:
-		return lease.PaneUnknown, fmt.Sprintf("%s returned unknown", ad.Name())
-	case state == adapter.StateWorking || state == adapter.StateBlocked:
-		return lease.PaneBusy, ""
-	case state == adapter.StateGone:
-		return lease.PaneGone, ""
-	default:
-		// idle, done, no-agent
-		return lease.PaneIdle, ""
-	}
+	obs, detail := s.paneObservation(handle)
+	return obs.Pane, detail
 }
 
 // pane reads handle's state for the soft deadline from the adapter
@@ -1300,7 +1361,8 @@ func (s *server) checkLeases() {
 		if s.ctx.Err() != nil {
 			return
 		}
-		d, err := s.leases.Observe(w, s.pane(w.Holder), timing)
+		obs, _ := s.paneObservation(w.Holder)
+		d, err := s.leases.ObservePane(w, obs, timing)
 		if err != nil {
 			continue
 		}
@@ -1421,12 +1483,35 @@ func (s *server) leaseAdopt(req Request, args lease.Args) Response {
 	}
 	var r lease.Reply
 	if req.Op == "lease-adopt-begin" {
-		r, err = s.leases.BeginAdopt(caller, args)
+		var stale map[string]bool
+		if caller == lease.UserHolder {
+			stale = s.staleNeedsAdoptHolder(args.Checkout)
+		}
+		r, err = s.leases.BeginAdoptChecked(caller, args, func(handle string) bool { return stale[handle] })
 	} else {
 		r, err = s.leases.Adopt(caller, args)
 	}
 	r.Caller = caller
 	return leaseResponse(r, err)
+}
+
+// staleNeedsAdoptHolder checks, before the table is locked, whether the
+// current needs-adopt holder's pane is gone or its session UUID no
+// longer matches the live pane.
+func (s *server) staleNeedsAdoptHolder(checkout string) map[string]bool {
+	st, err := s.leases.Status(lease.Args{Checkout: checkout})
+	if err != nil || len(st.Leases) == 0 {
+		return nil
+	}
+	cur := st.Leases[0]
+	if cur.State != lease.StateNeedsAdopt || cur.Holder == nil || !lease.IsPaneHolder(cur.Holder.Handle) {
+		return nil
+	}
+	obs, _ := s.paneObservation(cur.Holder.Handle)
+	if obs.Pane == lease.PaneGone || obs.SessionMismatch {
+		return map[string]bool{cur.Holder.Handle: true}
+	}
+	return nil
 }
 
 // adoptCaller identifies the caller of a user or adopt lease op. A
@@ -1547,15 +1632,15 @@ func (s *server) forceTakeOverLease(args lease.Args) (lease.Reply, error) {
 	if err != nil {
 		return lease.Reply{}, fmt.Errorf("read lease status: %w", err)
 	}
-	pane := lease.PaneUnknown
+	obs := lease.PaneObservation{Pane: lease.PaneUnknown}
 	if h := st.Leases[0].Holder; h != nil && lease.IsPaneHolder(h.Handle) {
-		pane = s.pane(h.Handle)
+		obs, _ = s.paneObservation(h.Handle)
 	}
 	gone := map[string]bool{}
 	for _, w := range st.Leases[0].Queue {
 		gone[w.Handle] = s.paneGone(w.Handle)
 	}
-	tk, r, err := s.leases.ForceTakeOver(args, pane, func(handle string) bool { return gone[handle] })
+	tk, r, err := s.leases.ForceTakeOverObserved(args, obs, func(handle string) bool { return gone[handle] })
 	if err != nil {
 		return lease.Reply{}, err //nolint:wrapcheck // the table's errors are the reply
 	}
@@ -1598,7 +1683,11 @@ func (s *server) withHandles(env []string, targets []string) ([]string, error) {
 		}
 		paneEnv := []string{"HERDR_PANE_ID=" + target}
 		for _, kv := range env {
-			if !strings.HasPrefix(kv, "HERDR_PANE_ID=") && !strings.HasPrefix(kv, "AGENTBUS_AS_HANDLE=") {
+			if !strings.HasPrefix(kv, "HERDR_PANE_ID=") &&
+				!strings.HasPrefix(kv, "AGENTBUS_AS_HANDLE=") &&
+				!strings.HasPrefix(kv, "ANTIGRAVITY_ROOT_CONVERSATION_ID=") &&
+				!strings.HasPrefix(kv, "ANTIGRAVITY_CONVERSATION_ID=") &&
+				!strings.HasPrefix(kv, "ANTIGRAVITY_SOURCE_METADATA=") {
 				paneEnv = append(paneEnv, kv)
 			}
 		}

@@ -203,7 +203,10 @@ func resolveWith(ctx context.Context, machine string, targets, env []string) []s
 func withoutPane(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "HERDR_PANE_ID=") {
+		if !strings.HasPrefix(kv, "HERDR_PANE_ID=") &&
+			!strings.HasPrefix(kv, "ANTIGRAVITY_ROOT_CONVERSATION_ID=") &&
+			!strings.HasPrefix(kv, "ANTIGRAVITY_CONVERSATION_ID=") &&
+			!strings.HasPrefix(kv, "ANTIGRAVITY_SOURCE_METADATA=") {
 			out = append(out, kv)
 		}
 	}

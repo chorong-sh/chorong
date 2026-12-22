@@ -68,9 +68,12 @@ func leaseHook(ctx context.Context, args, env []string, stdin io.Reader, stdout,
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return 0
 	}
-	format, tool, targets := hookTargets(raw, env)
+	format, tool, rootConvID, targets := hookTargets(raw, env)
 	if len(targets) == 0 {
 		return 0
+	}
+	if format == hookFormatAgy && rootConvID != "" && envGet(env, "ANTIGRAVITY_ROOT_CONVERSATION_ID") == "" {
+		env = append(slices.Clone(env), "ANTIGRAVITY_ROOT_CONVERSATION_ID="+rootConvID)
 	}
 	cfg, err := hubSettings(env)
 	if err != nil {
@@ -265,11 +268,12 @@ func printDeny(stdout io.Writer, format hookFormat, reason string) {
 }
 
 // hookTargets reads a PreToolUse input (Claude Code or Antigravity) and
-// returns its format, tool name, and the paths the call would change.
-func hookTargets(raw []byte, env []string) (hookFormat, string, []hookTarget) {
+// returns its format, tool name, optional root conversation ID, and the paths
+// the call would change.
+func hookTargets(raw []byte, env []string) (hookFormat, string, string, []hookTarget) {
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return hookFormatClaude, "", nil
+		return hookFormatClaude, "", "", nil
 	}
 	format := hookFormatClaude
 	if isAgyHookDoc(doc) {
@@ -279,34 +283,35 @@ func hookTargets(raw []byte, env []string) (hookFormat, string, []hookTarget) {
 	if cwd == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return format, "", nil
+			return format, "", "", nil
 		}
 		cwd = wd
 	}
 	if format == hookFormatAgy {
+		rootConvID, _ := doc["rootConversationId"].(string)
 		toolCall, _ := doc["toolCall"].(map[string]any)
 		tool, _ := toolCall["name"].(string)
 		args, _ := toolCall["args"].(map[string]any)
 		switch tool {
 		case "write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content":
-			return format, tool, toolPathFirst(cwd, args, "Path", "path", "TargetFile", "file_path")
+			return format, tool, rootConvID, toolPathFirst(cwd, args, "Path", "path", "TargetFile", "file_path")
 		case "run_command":
-			return format, tool, gitTargets(firstString(args, "CommandLine", "command", "commandLine"), cwd, env)
+			return format, tool, rootConvID, gitTargets(firstString(args, "CommandLine", "command", "commandLine"), cwd, env)
 		}
-		return format, tool, nil
+		return format, tool, rootConvID, nil
 	}
 	tool, _ := doc["tool_name"].(string)
 	input, _ := doc["tool_input"].(map[string]any)
 	switch tool {
 	case "Edit", "Write", "MultiEdit":
-		return format, tool, toolPathFirst(cwd, input, "file_path")
+		return format, tool, "", toolPathFirst(cwd, input, "file_path")
 	case "NotebookEdit":
-		return format, tool, toolPathFirst(cwd, input, "notebook_path")
+		return format, tool, "", toolPathFirst(cwd, input, "notebook_path")
 	case "Bash":
 		command, _ := input["command"].(string)
-		return format, tool, gitTargets(command, cwd, env)
+		return format, tool, "", gitTargets(command, cwd, env)
 	}
-	return format, tool, nil
+	return format, tool, "", nil
 }
 
 func gitTargets(command, cwd string, env []string) []hookTarget {

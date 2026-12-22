@@ -134,23 +134,35 @@ func (t *Table) TakeOver(w Watch, reason string, gone func(handle string) bool) 
 }
 
 // ForceTakeOver is the user-only escape hatch (`agentbus lease takeover`)
-// that moves a held or releasing lease to needs-adopt with a backup ref
+// that moves a held, releasing, or assigned needs-adopt lease to needs-adopt
+// with a backup ref (evicting the current holder without requeuing it),
 // regardless of lease_takeover mode, queue length, or pane unknown.
 // Unless a.Force is set, a live agent holder whose bid has not ended
 // (and any job holder) is refused.
 func (t *Table) ForceTakeOver(a Args, p Pane, gone func(handle string) bool) (Takeover, Reply, error) {
+	return t.ForceTakeOverObserved(a, PaneObservation{Pane: p}, gone)
+}
+
+// ForceTakeOverObserved is ForceTakeOver using the full PaneObservation
+// (so a holder whose session UUID no longer matches the live pane can
+// be evicted without --force).
+func (t *Table) ForceTakeOverObserved(a Args, obs PaneObservation, gone func(handle string) bool) (Takeover, Reply, error) {
 	if gone == nil {
 		gone = func(string) bool { return false }
 	}
+	p := obs.Pane
 	var tk Takeover
 	r, err := t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
 		h := rec.Holder
 		switch {
-		case rec.State == StateNeedsAdopt:
+		case rec.State == StateNeedsAdopt && h == nil:
 			return Reply{}, nil, fmt.Errorf("%s already needs adopt; run: agentbus lease adopt", a.Checkout)
 		case rec.State == StateFree || h == nil:
 			return Reply{}, nil, fmt.Errorf("%s is free; nothing to take over", a.Checkout)
 		case h.Handle == UserHolder:
+			if rec.State == StateNeedsAdopt {
+				return Reply{}, nil, fmt.Errorf("%s already needs adopt by the user; run: agentbus lease adopt", a.Checkout)
+			}
 			return Reply{}, nil, fmt.Errorf("%s is held by the user; run: agentbus lease resume", a.Checkout)
 		case IsJobHolder(h.Handle):
 			if !a.Force {
@@ -158,8 +170,11 @@ func (t *Table) ForceTakeOver(a Args, p Pane, gone func(handle string) bool) (Ta
 			}
 		default:
 			overdue := !h.Deadline.IsZero() && !now.Before(h.Deadline)
-			if !a.Force && p != PaneGone && !overdue {
+			if !a.Force && p != PaneGone && !obs.SessionMismatch && !overdue {
 				end := h.Deadline.Local().Format("15:04")
+				if rec.State == StateNeedsAdopt {
+					return Reply{}, nil, fmt.Errorf("%s needs adopt by %s (bid ends %s, pane %s); run 'agentbus lease adopt' or rerun with --force", a.Checkout, h.Handle, end, p)
+				}
 				return Reply{}, nil, fmt.Errorf("%s is held by %s (bid ends %s, pane %s); wait for release, run 'agentbus lease pause', or rerun with --force", a.Checkout, h.Handle, end, p)
 			}
 		}
@@ -167,6 +182,8 @@ func (t *Table) ForceTakeOver(a Args, p Pane, gone func(handle string) bool) (Ta
 		switch {
 		case p == PaneGone:
 			reason = "user takeover (pane gone)"
+		case obs.SessionMismatch:
+			reason = "user takeover (session mismatch)"
 		case !h.Deadline.IsZero() && !now.Before(h.Deadline):
 			reason = "user takeover (overdue)"
 		case a.Force:
@@ -226,11 +243,22 @@ func (t *Table) applyTakeover(rec *record, checkout, actor, detailPrefix, reason
 // BeginAdopt starts caller's adopt of a needs-adopt checkout and
 // returns the backup ref to save the leftovers to. Only the holder, the
 // assigned adopter, may adopt, except the user, who may always adopt:
-// the user then holds the checkout and an agent adopter goes back to
-// the front of the queue.
+// the user then holds the checkout and a live non-overdue agent adopter
+// goes back to the front of the queue (overdue or stale/gone adopters
+// are evicted instead of requeued).
 func (t *Table) BeginAdopt(caller string, a Args) (Reply, error) {
+	return t.BeginAdoptChecked(caller, a, nil)
+}
+
+// BeginAdoptChecked is BeginAdopt with a stale-holder predicate checked
+// when the user steps in to adopt. stale runs under the table lock, so
+// it must answer from what the caller already knows.
+func (t *Table) BeginAdoptChecked(caller string, a Args, stale func(handle string) bool) (Reply, error) {
 	if err := checkCaller(caller); err != nil {
 		return Reply{}, err
+	}
+	if stale == nil {
+		stale = func(string) bool { return false }
 	}
 	return t.update(a.Checkout, func(rec *record, now time.Time) (Reply, []eventlog.Event, error) {
 		if rec.State != StateNeedsAdopt {
@@ -244,16 +272,23 @@ func (t *Table) BeginAdopt(caller string, a Args) (Reply, error) {
 		}
 		var events []eventlog.Event
 		switch {
-		case rec.Holder != nil && rec.Holder.Handle == caller:
+		case rec.Holder != nil && samePaneHandle(rec.Holder.Handle, caller):
+			rec.Holder.Handle = caller
 		case caller == UserHolder:
+			detail := "needs-adopt; the user adopts"
 			if h := rec.Holder; h != nil {
-				// Seq 0 puts the adopter ahead of every normal waiter.
-				rec.Queue = append(rec.Queue, waiter{Handle: h.Handle, For: h.For, Why: h.Why, Since: h.Since})
-				rec.sortQueue()
+				overdue := !h.Deadline.IsZero() && !now.Before(h.Deadline)
+				if overdue || stale(h.Handle) {
+					detail += " (dropped stale adopter " + h.Handle + ")"
+				} else {
+					// Seq 0 puts the live non-overdue adopter ahead of every normal waiter.
+					rec.Queue = append(rec.Queue, waiter{Handle: h.Handle, For: h.For, Why: h.Why, Since: h.Since})
+					rec.sortQueue()
+				}
 			}
 			rec.Queue = deleteWaiter(rec.Queue, UserHolder)
 			rec.Holder = &holder{Handle: UserHolder, Since: now}
-			events = append(events, eventlog.Event{Event: eventlog.EventLeaseGrant, Actor: UserHolder, Detail: "needs-adopt; the user adopts"})
+			events = append(events, eventlog.Event{Event: eventlog.EventLeaseGrant, Actor: UserHolder, Detail: detail})
 		case rec.Holder == nil:
 			return Reply{}, nil, fmt.Errorf("nobody holds %s; claim it first with: agentbus lease claim --for <duration>", a.Checkout)
 		default:
@@ -273,9 +308,10 @@ func (t *Table) Adopt(caller string, a Args) (Reply, error) {
 		return Reply{}, err
 	}
 	return t.update(a.Checkout, func(rec *record, _ time.Time) (Reply, []eventlog.Event, error) {
-		if rec.State != StateNeedsAdopt || rec.Holder == nil || rec.Holder.Handle != caller {
+		if rec.State != StateNeedsAdopt || rec.Holder == nil || !samePaneHandle(rec.Holder.Handle, caller) {
 			return Reply{}, nil, fmt.Errorf("only the adopter of a needs-adopt checkout can adopt %s", a.Checkout)
 		}
+		rec.Holder.Handle = caller
 		rec.State, rec.BackupRef = StateHeld, ""
 		rec.Holder.answered()
 		detail := "adopted; nothing to save"

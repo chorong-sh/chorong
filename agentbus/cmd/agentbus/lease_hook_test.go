@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -763,5 +764,46 @@ func TestLeaseInstallHookAntigravityAndAll(t *testing.T) {
 		if code, _, _ := runCmd([]string{"lease", "install-hook", "--agent", bad}, env); code != 2 {
 			t.Errorf("--agent %q exited %d, want 2", bad, code)
 		}
+	}
+}
+
+func TestLeaseHookAgyForwardsRootConversationID(t *testing.T) {
+	t.Parallel()
+	const (
+		parentUUID   = "a64cb56d-1111-2222-3333-444444444444"
+		subagentUUID = "63462b65-4075-4313-aca0-fb17d4d66ad4"
+	)
+	w := newLeaseWorld(t)
+	var gotEnv []string
+	oldDial := dialDaemon
+	w.hooks.dialDaemon = func(ctx context.Context, sock string, req daemon.Request) (daemon.Response, error) {
+		if req.Op == "lease-check" {
+			gotEnv = slices.Clone(req.Env)
+		}
+		return oldDial(ctx, sock, req)
+	}
+	stop := startDaemon(t, w.dirs, w.cfg)
+	defer stop()
+
+	raw, err := json.Marshal(map[string]any{
+		"conversationId":     subagentUUID,
+		"rootConversationId": parentUUID,
+		"hookEventName":      "PreToolUse",
+		"cwd":                w.repo,
+		"toolCall": map[string]any{
+			"id":   "toolu_01",
+			"name": "write_file",
+			"args": map[string]any{"Path": filepath.Join(w.repo, "a.txt")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runCmdInCtx(withCmdHooks(context.Background(), w.hooks), []string{"lease", "hook"}, w.as("p1"), strings.NewReader(string(raw)))
+	if code != 0 || stderr != "" {
+		t.Fatalf("lease hook = %d, stderr %q", code, stderr)
+	}
+	if !slices.Contains(gotEnv, "ANTIGRAVITY_ROOT_CONVERSATION_ID="+parentUUID) {
+		t.Fatalf("lease-check env missing ANTIGRAVITY_ROOT_CONVERSATION_ID=%s; got %v", parentUUID, gotEnv)
 	}
 }

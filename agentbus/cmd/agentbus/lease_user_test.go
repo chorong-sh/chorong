@@ -254,3 +254,49 @@ func TestLeaseTakeoverFromPlainHerdrPaneAndAdoptRecovery(t *testing.T) {
 		t.Fatalf("resume after takeover+adopt = %q", res)
 	}
 }
+
+func TestLeaseAdoptAndResumeOnOverdueNeedsAdoptDoesNotRegrantStuckHolder(t *testing.T) {
+	t.Parallel()
+	w := newLeaseWorld(t).userPane()
+	w.noProcs()
+	now := w.cfg.Now()
+	w.cfg.Now = func() time.Time { return now }
+	stop := startDaemon(t, w.dirs, w.cfg)
+	defer stop()
+
+	w.dirty(t)
+	w.mustLease(t, "p1", "claim", "--for", "15m")
+	w.mustLease(t, "p2", "claim", "--for", "20m")
+
+	// Advance past p1's bid so p1 is a stuck overdue needs-adopt holder.
+	now = now.Add(40 * time.Minute)
+	w.mustLease(t, "p5", "adopt")
+	res := w.mustLease(t, "p5", "resume")
+	if !strings.Contains(res, "granted to "+leaseBob) || strings.Contains(res, leaseAlice) {
+		t.Fatalf("resume after user adopt of overdue needs-adopt = %q, want granted to %s", res, leaseBob)
+	}
+}
+
+func TestLeaseTakeoverOnStuckNeedsAdoptEvictsHolder(t *testing.T) {
+	t.Parallel()
+	w := newLeaseWorld(t).userPane()
+	w.noProcs()
+	now := w.cfg.Now()
+	w.cfg.Now = func() time.Time { return now }
+	stop := startDaemon(t, w.dirs, w.cfg)
+	defer stop()
+
+	w.dirty(t)
+	w.mustLease(t, "p1", "claim", "--for", "15m")
+	now = now.Add(40 * time.Minute)
+
+	out := w.mustLease(t, "p5", "takeover")
+	if !strings.Contains(out, "took over local:"+w.repo+" from "+leaseAlice) {
+		t.Fatalf("takeover of overdue needs-adopt = %q", out)
+	}
+	w.mustLease(t, "p5", "adopt")
+	res := w.mustLease(t, "p5", "resume")
+	if !strings.Contains(res, "checkout free") {
+		t.Fatalf("resume after takeover+adopt = %q, want checkout free", res)
+	}
+}

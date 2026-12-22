@@ -93,9 +93,23 @@ type Decision struct {
 	Notify   string
 }
 
+// PaneObservation is what the transport reported for a holder's pane.
+// SessionMismatch is true when the pane is occupied by a different
+// session UUID than the holder handle records.
+type PaneObservation struct {
+	Pane            Pane
+	SessionMismatch bool
+}
+
 // CheckInText is the message a holder gets when its bid ends.
 func CheckInText(checkout string) string {
 	return "[lease] your bid on " + checkout + " ended. Run 'agentbus lease extend --for <d>' or 'agentbus lease release'."
+}
+
+// AdoptCheckInText is the message an overdue needs-adopt holder gets
+// when its bid ends without adopting.
+func AdoptCheckInText(checkout string) string {
+	return "[lease] your bid on " + checkout + " ended while needs-adopt. Run 'agentbus lease adopt', 'agentbus lease extend --for <d>', or 'agentbus lease release'."
 }
 
 // Watched lists the agent holders whose pane state Observe needs: those
@@ -119,7 +133,7 @@ func (t *Table) Watched() []Watch {
 		watch := false
 		switch {
 		case rec.State == StateNeedsAdopt:
-			watch = waiting && takeable(rec.State)
+			watch = waiting || overdue
 		case !h.TakeoverAt.IsZero():
 			watch = (waiting || overdue) && takeable(rec.State)
 		case active(rec.State):
@@ -147,18 +161,25 @@ func (t *Table) Watched() []Watch {
 // holder changes. A pending takeover from a run with takeover on is
 // ignored, so check-ins and auto-extend go on.
 func (t *Table) Observe(w Watch, p Pane, tm Timing) (Decision, error) {
+	return t.ObservePane(w, PaneObservation{Pane: p}, tm)
+}
+
+// ObservePane applies the soft-deadline rules to w's holder given its
+// full pane observation (including whether the live pane's session UUID
+// no longer matches the holder handle).
+func (t *Table) ObservePane(w Watch, obs PaneObservation, tm Timing) (Decision, error) {
 	tm = tm.WithDefaults()
 	return t.decide(w.Checkout, func(rec *record, now time.Time) (Decision, []eventlog.Event) {
 		h := rec.Holder
 		if !takeable(rec.State) || !paneHolder(h) || h.Handle != w.Holder {
 			return Decision{}, nil
 		}
-		d, events := softDeadline(rec, w.Checkout, p, tm, now)
+		d, events := softDeadline(rec, w.Checkout, obs, tm, now)
 		if d.TakeOver == "" {
 			return d, events
 		}
 		if tm.Takeover == TakeoverOn {
-			if h.TakeoverAt.IsZero() && rec.State != StateNeedsAdopt {
+			if h.TakeoverAt.IsZero() {
 				h.TakeoverAt = now
 			}
 			return d, events
@@ -186,8 +207,9 @@ func (t *Table) Observe(w Watch, p Pane, tm Timing) (Decision, error) {
 
 // softDeadline applies the soft-deadline rules to rec's holder and returns
 // what to do. It does not mark a takeover decided.
-func softDeadline(rec *record, checkout string, p Pane, tm Timing, now time.Time) (Decision, []eventlog.Event) {
+func softDeadline(rec *record, checkout string, obs PaneObservation, tm Timing, now time.Time) (Decision, []eventlog.Event) {
 	h := rec.Holder
+	p := obs.Pane
 	waiting := len(rec.Queue) > 0
 	overdue := !h.Deadline.IsZero() && !now.Before(h.Deadline)
 	switch {
@@ -197,10 +219,21 @@ func softDeadline(rec *record, checkout string, p Pane, tm Timing, now time.Time
 		}
 		return Decision{}, nil
 	case rec.State == StateNeedsAdopt:
-		if p == PaneGone && waiting {
+		if p == PaneGone && (waiting || overdue) {
 			return Decision{TakeOver: "adopter pane gone"}, nil
 		}
-		return Decision{}, nil
+		if !overdue {
+			return Decision{}, nil
+		}
+		if obs.SessionMismatch {
+			return Decision{TakeOver: "adopter session no longer matches live pane"}, nil
+		}
+		o := &observation{h: h, checkout: checkout, needsAdopt: true, now: now, tm: tm}
+		if h.CheckedIn.IsZero() {
+			o.checkIn("bid ended at " + h.Deadline.Format(time.RFC3339))
+		}
+		o.pane(p)
+		return o.d, o.events
 	}
 	if p == PaneGone && (waiting || overdue) {
 		return Decision{TakeOver: "pane gone"}, nil
@@ -227,7 +260,7 @@ func TakeoverBlockedReason(s Status, mode TakeoverMode, now time.Time) string {
 	if s.Holder == nil || !IsPaneHolder(s.Holder.Handle) {
 		return ""
 	}
-	if s.State != StateHeld && s.State != StateReleasing {
+	if s.State != StateHeld && s.State != StateReleasing && s.State != StateNeedsAdopt {
 		return ""
 	}
 	if s.Holder.Pane == PaneBusy {
@@ -250,7 +283,7 @@ func TakeoverBlockedReason(s Status, mode TakeoverMode, now time.Time) string {
 			reasons = append(reasons, "pane unknown")
 		}
 	case PaneIdle:
-		if len(s.Queue) == 0 {
+		if s.State != StateNeedsAdopt && len(s.Queue) == 0 {
 			reasons = append(reasons, "0 queued (idle holder is only taken over when a waiter is queued)")
 		}
 	case PaneGone:
@@ -357,17 +390,22 @@ func shellArg(s string) string {
 
 // observation is one Observe of an overrun holder.
 type observation struct {
-	h        *holder
-	checkout string
-	now      time.Time
-	tm       Timing
-	d        Decision
-	events   []eventlog.Event
+	h          *holder
+	checkout   string
+	needsAdopt bool
+	now        time.Time
+	tm         Timing
+	d          Decision
+	events     []eventlog.Event
 }
 
 func (o *observation) checkIn(detail string) {
 	o.h.CheckedIn = o.now
-	o.d.CheckIn = CheckInText(o.checkout)
+	if o.needsAdopt {
+		o.d.CheckIn = AdoptCheckInText(o.checkout)
+	} else {
+		o.d.CheckIn = CheckInText(o.checkout)
+	}
 	o.events = append(o.events, eventlog.Event{Event: eventlog.EventLeaseCheckIn, Actor: o.h.Handle, Detail: detail})
 }
 

@@ -130,9 +130,8 @@ func TestNeedsAdoptPassesToTheNextWaiterWhenTheAdopterIsGone(t *testing.T) {
 	if err != nil || first.To != bob {
 		t.Fatalf("takeover = %+v, %v", first, err)
 	}
-	c.now = t0().Add(time.Hour)
-
-	// The adopter is watched while someone waits; busy or idle does nothing.
+	// Before the adopter's 20m bid ends, busy/idle/unknown do nothing; gone passes on.
+	c.now = t0().Add(10 * time.Minute)
 	for _, p := range []Pane{PaneBusy, PaneIdle, PaneUnknown} {
 		if d := observe(t, tbl, p); d != (Decision{}) {
 			t.Fatalf("%s adopter = %+v", p, d)
@@ -466,5 +465,103 @@ func TestObserveExtendsAWorkingReleasingHolder(t *testing.T) {
 		if got, want := holderDeadline(t, tbl), c.now.Add(2*time.Minute).Format(time.RFC3339); got != want {
 			t.Fatalf("tick %d deadline = %s, want %s", i, got, want)
 		}
+	}
+}
+
+func TestForceTakeOverClearsStuckAssignedNeedsAdopt(t *testing.T) {
+	c := &clock{now: t0()}
+	tbl := openTable(t, t.TempDir(), c)
+	mustClaim(t, tbl, alice, Args{For: "15m", Tree: "dirty"})
+	mustClaim(t, tbl, bob, Args{For: "20m"})
+
+	// Non-overdue live needs-adopt holder is refused without --force, evicted with --force.
+	c.now = t0().Add(5 * time.Minute)
+	if _, _, err := tbl.ForceTakeOver(Args{Checkout: key}, PaneIdle, noneGone); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("non-overdue needs-adopt takeover without --force = %v", err)
+	}
+	tk, r, err := tbl.ForceTakeOver(Args{Checkout: key, Force: true}, PaneIdle, noneGone)
+	if err != nil || !tk.Done || r.Result != ResultTakenOver || r.From != alice || r.Granted != bob {
+		t.Fatalf("forced takeover of needs-adopt = tk=%+v r=%+v err=%v", tk, r, err)
+	}
+	if s := mustStatus(t, tbl); s.State != StateNeedsAdopt || s.Holder == nil || s.Holder.Handle != bob || len(s.Queue) != 0 {
+		t.Fatalf("status after forced needs-adopt takeover = %+v", s)
+	}
+
+	// Overdue needs-adopt holder is evicted without --force and NOT requeued.
+	c.now = c.now.Add(25 * time.Minute)
+	tk, r, err = tbl.ForceTakeOver(Args{Checkout: key}, PaneIdle, noneGone)
+	if err != nil || !tk.Done || r.From != bob || r.Granted != "" {
+		t.Fatalf("overdue needs-adopt takeover = tk=%+v r=%+v err=%v", tk, r, err)
+	}
+	if s := mustStatus(t, tbl); s.State != StateNeedsAdopt || s.Holder != nil || len(s.Queue) != 0 {
+		t.Fatalf("status after overdue needs-adopt takeover = %+v", s)
+	}
+}
+
+func TestUserAdoptAndResumeDoesNotRegrantOverdueNeedsAdoptHolder(t *testing.T) {
+	c := &clock{now: t0()}
+	tbl := openTable(t, t.TempDir(), c)
+	mustClaim(t, tbl, alice, Args{For: "15m", Tree: "dirty"})
+	mustClaim(t, tbl, bob, Args{For: "20m"})
+
+	// Advance past alice's bid so alice is an overdue stuck needs-adopt holder.
+	c.now = t0().Add(40 * time.Minute)
+	r, err := tbl.BeginAdopt(UserHolder, Args{Checkout: key})
+	if err != nil || r.Lease.Holder.Handle != UserHolder {
+		t.Fatalf("user begin adopt on overdue needs-adopt = %+v, %v", r, err)
+	}
+	if got := queueHandles(r.Lease); len(got) != 1 || got[0] != bob {
+		t.Fatalf("queue after user adopt on overdue needs-adopt = %v, want only [%s]", got, bob)
+	}
+	if _, err := tbl.Adopt(UserHolder, Args{Checkout: key}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tbl.BeginResume(Args{Checkout: key}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := tbl.Resume(Args{Checkout: key}, noneGone)
+	if err != nil || res.Granted != bob {
+		t.Fatalf("resume = %+v, %v; want granted to %s (not evicted %s)", res, err, bob, alice)
+	}
+}
+
+func TestObserveReclaimsOverdueNeedsAdoptIdlePastGrace(t *testing.T) {
+	c := &clock{now: t0()}
+	tbl := openTable(t, t.TempDir(), c)
+	mustClaim(t, tbl, alice, Args{For: "15m", Tree: "dirty"})
+	mustClaim(t, tbl, bob, Args{For: "20m"})
+
+	deadline := t0().Add(15 * time.Minute)
+	for _, m := range []int{0, 2, 4} {
+		c.now = deadline.Add(time.Duration(m) * time.Minute)
+		if d := observe(t, tbl, PaneIdle); d.TakeOver != "" {
+			t.Fatalf("overdue needs-adopt idle %dm took over too early: %+v", m, d)
+		}
+	}
+	c.now = deadline.Add(5 * time.Minute)
+	d := observe(t, tbl, PaneIdle)
+	if d.TakeOver == "" {
+		t.Fatalf("overdue needs-adopt idle past grace = %+v, want takeover", d)
+	}
+	tk, err := tbl.TakeOver(Watch{Checkout: key, Holder: alice}, d.TakeOver, noneGone)
+	if err != nil || !tk.Done || tk.To != bob {
+		t.Fatalf("takeover = %+v, %v", tk, err)
+	}
+
+	// Also reclaim overdue needs-adopt with 0 waiters when idle past grace.
+	bobDeadline := c.now.Add(20 * time.Minute)
+	c.now = bobDeadline
+	observe(t, tbl, PaneIdle)
+	c.now = bobDeadline.Add(5 * time.Minute)
+	d2 := observe(t, tbl, PaneIdle)
+	if d2.TakeOver == "" {
+		t.Fatalf("overdue needs-adopt idle past grace with 0 waiters = %+v, want takeover", d2)
+	}
+	tk2, err := tbl.TakeOver(Watch{Checkout: key, Holder: bob}, d2.TakeOver, noneGone)
+	if err != nil || !tk2.Done || tk2.To != "" {
+		t.Fatalf("takeover with 0 waiters = %+v, %v", tk2, err)
+	}
+	if s := mustStatus(t, tbl); s.State != StateNeedsAdopt || s.Holder != nil {
+		t.Fatalf("status = %+v, want unassigned needs-adopt", s)
 	}
 }
