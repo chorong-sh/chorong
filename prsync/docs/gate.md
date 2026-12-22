@@ -266,6 +266,22 @@ holds the gate instead, with `detail` `cannot read the lease: <error>`,
 and the tab signals are checked too. `gate_lease=off` never runs
 agentbus.
 
+When `prsync` watches pull requests in more than one repository and a PR's
+repository differs from the dispatch checkout's repository, it does not wait
+on the main checkout's workdir lease:
+
+- If that repository has its own checkout listed in agentbus
+  `lease_checkouts` — configured with a per-repository entry in
+  `open_tabs_cwd` (`owner/repo=/path` or `machine:owner/repo=/path`) or
+  `machine_checkouts` (`machine:owner/repo=/path`), matched from the PR tab's
+  working directory, or discovered from `agentbus lease status --all` — the
+  gate checks that checkout's workdir lease instead.
+- Otherwise, the PR is treated as unguarded by the main checkout's lease: the
+  lease check is skipped and the other gate signals apply as for an unguarded
+  checkout.
+
+A PR in the same repository as the dispatch checkout is unchanged.
+
 ### Process patterns
 
 `gate_ignore_procs` and `gate_build_tool_ignore` are comma-separated

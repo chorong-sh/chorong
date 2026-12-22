@@ -83,7 +83,7 @@ func planOpen(c Candidate, cfg config.Config, st State, req Request, now time.Ti
 		machine:   cfg.GateMachine(),
 		label:     label,
 		workspace: cfg.OpenTabWorkspace(cfg.GateMachine()),
-		cwd:       cfg.OpenTabCwd(cfg.GateMachine()),
+		cwd:       cfg.OpenTabCwdForRepo(cfg.GateMachine(), c.Repo),
 	}
 	if plan.cwd == "" && plan.machine == "" {
 		plan.cwd = gateConfig(cfg, c.Repo).Checkout

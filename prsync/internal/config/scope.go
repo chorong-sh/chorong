@@ -58,6 +58,11 @@ func validateScope(c Config) error {
 			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("unknown machine %q; list it in machines", m)}
 		}
 	}
+	for m := range c.MachineRepoCheckouts {
+		if !slices.Contains(c.Machines, m) {
+			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("unknown machine %q; list it in machines", m)}
+		}
+	}
 	switch c.Untabbed {
 	case "", "include", "exclude":
 	default:
@@ -87,23 +92,69 @@ func ParseJobs(val string) []string {
 	return out
 }
 
-// applyMachineCheckouts reads comma- or space-separated machine=path
-// entries. Each path is absolute, on that machine.
+// HasMachineCheckout reports whether machine has a default or per-repo
+// checkout configured in machine_checkouts (or open_tabs_cwd per-repo).
+func (c Config) HasMachineCheckout(machine string) bool {
+	if machine == "" {
+		return false
+	}
+	return c.MachineCheckouts[machine] != "" || len(c.MachineRepoCheckouts[machine]) > 0 || len(c.OpenTabsRepoCwd[machine]) > 0
+}
+
+// RepoCheckout returns an explicit per-repository checkout path configured
+// for (machine, repo). Empty machine means LocalMachine.
+func (c Config) RepoCheckout(machine, repo string) (string, bool) {
+	if repo == "" {
+		return "", false
+	}
+	m := machineKey(machine)
+	if m != LocalMachine {
+		if dir := c.MachineRepoCheckouts[m][repo]; dir != "" {
+			return dir, true
+		}
+	}
+	if dir := c.OpenTabsRepoCwd[m][repo]; dir != "" {
+		return dir, true
+	}
+	return "", false
+}
+
+// applyMachineCheckouts reads comma- or space-separated machine=path and
+// machine:owner/repo=path entries. Each path is absolute, on that machine.
 func applyMachineCheckouts(cfg *Config, val string) error {
 	out := make(map[string]string)
+	var byRepo map[string]map[string]string
 	for _, entry := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-		machine, dir, ok := strings.Cut(entry, "=")
+		lhs, dir, ok := strings.Cut(entry, "=")
+		if !ok || lhs == "" || dir == "" {
+			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("invalid entry %q; want machine=/path/to/checkout or machine:owner/repo=/path/to/checkout", entry)}
+		}
+		machine, repo, hasRepo := strings.Cut(lhs, ":")
 		switch {
-		case !ok || machine == "" || dir == "":
-			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("invalid entry %q; want machine=/path/to/checkout", entry)}
+		case machine == "":
+			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("invalid entry %q; missing machine name", entry)}
 		case machine == LocalMachine:
 			return &KeyError{Key: "machine_checkouts", Reason: `"local" uses the local checkout; list only other machines`}
+		case hasRepo && !repoPattern.MatchString(repo):
+			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("invalid repo %q in %q; want owner/repo", repo, entry)}
 		case !path.IsAbs(dir):
-			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("checkout %q for %s is not an absolute path", dir, machine)}
+			return &KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf("checkout %q for %s is not an absolute path", dir, lhs)}
 		}
-		out[machine] = path.Clean(dir)
+		cleanDir := path.Clean(dir)
+		if hasRepo {
+			if byRepo == nil {
+				byRepo = make(map[string]map[string]string)
+			}
+			if byRepo[machine] == nil {
+				byRepo[machine] = make(map[string]string)
+			}
+			byRepo[machine][repo] = cleanDir
+		} else {
+			out[machine] = cleanDir
+		}
 	}
 	cfg.MachineCheckouts = out
+	cfg.MachineRepoCheckouts = byRepo
 	return nil
 }
 

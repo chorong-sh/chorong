@@ -154,6 +154,9 @@ type Config struct {
 	// dispatch repo. The gate of a TabMachine run on another machine
 	// uses it instead of the local checkout.
 	MachineCheckouts map[string]string
+	// MachineRepoCheckouts maps machine -> owner/repo -> checkout path,
+	// parsed from machine:owner/repo=/path entries in machine_checkouts.
+	MachineRepoCheckouts map[string]map[string]string
 	// JobMachines maps local or one of Machines to its machine name in
 	// the agentbus job queue, for scan --emit-jobs. A missing machine
 	// keeps its own name.
@@ -175,6 +178,10 @@ type Config struct {
 	// the local server) to the workspace and directory of a new tab.
 	OpenTabsWorkspace map[string]string
 	OpenTabsCwd       map[string]string
+	// OpenTabsRepoCwd maps machine (LocalMachine or one of Machines) ->
+	// owner/repo -> checkout path, parsed from owner/repo=/path or
+	// machine:owner/repo=/path entries in open_tabs_cwd.
+	OpenTabsRepoCwd map[string]map[string]string
 	// OpenTabsAgent is the agent argv: a herdr agent kind, then its
 	// arguments.
 	OpenTabsAgent []string
@@ -195,7 +202,13 @@ type Config struct {
 	ConcurrencyCwd string
 	// Checkout is the dispatch repo's checkout. It is not a file key.
 	// checkout mode counts an agent only when cwd or foreground_cwd is inside it.
-	Checkout               string
+	Checkout string
+	// TargetRepo is the PR repository (owner/repo) currently being gated.
+	// It is not a file key. Empty means the gate is not scoped to one PR.
+	TargetRepo string
+	// TargetPane is the PR tab's herdr pane ID currently being gated.
+	// It is not a file key. Empty when no matched tab pane is known.
+	TargetPane             string
 	GatePoll               time.Duration
 	GateTimeout            time.Duration
 	PromptTemplate         string

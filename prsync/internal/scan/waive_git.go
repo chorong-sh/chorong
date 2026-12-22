@@ -64,7 +64,7 @@ func findRepoDir(repo string, deps Deps, cfg config.Config, agentCWDs []string) 
 	}
 	var candidates []string
 	candidates = append(candidates, agentCWDs...)
-	if dir := cfg.OpenTabCwd(""); dir != "" {
+	if dir := cfg.OpenTabCwdForRepo("", repo); dir != "" {
 		candidates = append(candidates, dir)
 	}
 	for _, dir := range candidates {

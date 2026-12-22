@@ -16,8 +16,10 @@ import (
 type fakeLease struct {
 	mu               sync.Mutex
 	guarded          bool
+	guardedByPath    map[string]bool
 	guardedErr       error
 	status           LeaseStatus
+	statusByPath     map[string]LeaseStatus
 	statusErr        error
 	guardedN         int
 	statusN          int
@@ -41,7 +43,13 @@ func (f *fakeLease) Guarded(_ context.Context, checkout string) (bool, error) {
 	defer f.mu.Unlock()
 	f.guardedN++
 	f.guardedCheckouts = append(f.guardedCheckouts, checkout)
-	return f.guarded, f.guardedErr
+	if f.guardedErr != nil {
+		return false, f.guardedErr
+	}
+	if f.guardedByPath != nil {
+		return f.guardedByPath[checkout], nil
+	}
+	return f.guarded, nil
 }
 
 func (f *fakeLease) Status(_ context.Context, checkout string) (LeaseStatus, error) {
@@ -49,7 +57,15 @@ func (f *fakeLease) Status(_ context.Context, checkout string) (LeaseStatus, err
 	defer f.mu.Unlock()
 	f.statusN++
 	f.statusCheckouts = append(f.statusCheckouts, checkout)
-	return f.status, f.statusErr
+	if f.statusErr != nil {
+		return LeaseStatus{}, f.statusErr
+	}
+	if f.statusByPath != nil {
+		if st, ok := f.statusByPath[checkout]; ok {
+			return st, nil
+		}
+	}
+	return f.status, nil
 }
 
 const leaseCheckout = "/src/repo"

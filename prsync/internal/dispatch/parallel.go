@@ -71,17 +71,27 @@ func parallelPrecheck(ctx context.Context, h Herdr, cfg config.Config, cands []C
 		return err
 	}
 	if m := cfg.GateMachine(); m != "" {
-		leaseKey := m + ":" + cfg.MachineCheckouts[m]
 		all, err := probes.Lease.All(ctx)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrLeaseRequired, err)
 		}
-		for _, st := range all {
-			if st.Checkout == leaseKey {
-				return nil
+		leaseKeys := parallelRemoteLeaseKeys(cfg, m, cands)
+		if len(leaseKeys) == 0 {
+			return nil
+		}
+		for _, leaseKey := range leaseKeys {
+			found := false
+			for _, st := range all {
+				if st.Checkout == leaseKey {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("%w: checkout %s is not guarded by agentbus", ErrLeaseRequired, leaseKey)
 			}
 		}
-		return fmt.Errorf("%w: checkout %s is not guarded by agentbus", ErrLeaseRequired, leaseKey)
+		return nil
 	}
 	checkouts := parallelCheckouts(cfg, cands)
 	if len(checkouts) == 0 {
@@ -91,39 +101,79 @@ func parallelPrecheck(ctx context.Context, h Herdr, cfg config.Config, cands []C
 		return nil
 	}
 	for _, ch := range checkouts {
-		guarded, err := probes.Lease.Guarded(ctx, ch)
+		guarded, err := probes.Lease.Guarded(ctx, ch.dir)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrLeaseRequired, err)
 		}
-		if !guarded {
-			return fmt.Errorf("%w: checkout %s is not guarded by agentbus", ErrLeaseRequired, ch)
+		if !guarded && ch.required {
+			return fmt.Errorf("%w: checkout %s is not guarded by agentbus", ErrLeaseRequired, ch.dir)
 		}
 	}
 	return nil
 }
 
-func parallelCheckouts(cfg config.Config, cands []Candidate) []string {
+type parallelCheckout struct {
+	dir      string
+	required bool
+}
+
+func parallelRemoteLeaseKeys(cfg config.Config, machine string, cands []Candidate) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	add := func(dir string) {
 		if dir == "" {
 			return
 		}
-		if _, ok := seen[dir]; ok {
+		key := machine + ":" + dir
+		if _, ok := seen[key]; ok {
 			return
 		}
-		seen[dir] = struct{}{}
-		out = append(out, dir)
+		seen[key] = struct{}{}
+		out = append(out, key)
 	}
-	add(cfg.Checkout)
+	if len(cands) == 0 {
+		add(cfg.MachineCheckouts[machine])
+		return out
+	}
 	for _, c := range cands {
-		add(gateConfig(cfg, c.Repo).Checkout)
+		if dir, ok := cfg.RepoCheckout(machine, c.Repo); ok {
+			add(dir)
+		} else if cfg.MachineCheckouts[machine] != "" {
+			add(cfg.MachineCheckouts[machine])
+		}
+	}
+	return out
+}
+
+func parallelCheckouts(cfg config.Config, cands []Candidate) []parallelCheckout {
+	seen := make(map[string]int)
+	var out []parallelCheckout
+	add := func(dir string, required bool) {
+		if dir == "" {
+			return
+		}
+		if idx, ok := seen[dir]; ok {
+			if required {
+				out[idx].required = true
+			}
+			return
+		}
+		seen[dir] = len(out)
+		out = append(out, parallelCheckout{dir: dir, required: required})
+	}
+	add(cfg.Checkout, true)
+	for _, c := range cands {
+		if dir, ok := cfg.RepoCheckout(config.LocalMachine, c.Repo); ok {
+			add(dir, cfg.Checkout == "" || dir == cfg.Checkout)
+			continue
+		}
+		add(gateConfig(cfg, c.Repo).Checkout, true)
 	}
 	if len(out) == 0 {
-		add(CheckoutOfRepos(cfg.Repos))
+		add(CheckoutOfRepos(cfg.Repos), true)
 	}
 	if len(out) == 0 {
-		add(cfg.OpenTabCwd(config.LocalMachine))
+		add(cfg.OpenTabCwd(config.LocalMachine), true)
 	}
 	return out
 }
@@ -531,7 +581,7 @@ func (pc *parallelCoordinator) runWorker(j workerJob) workerDone {
 		}
 	}
 
-	gCfg := exemptNewPane(gateConfig(pc.cfg, c.Repo), c.PR.Tab, openedTab)
+	gCfg := exemptNewPane(gateConfigForTab(pc.cfg, c.Repo, c.PR.Tab), c.PR.Tab, openedTab)
 	pc.gateMu.Lock()
 	if pc.stopGate.Load() {
 		pc.gateMu.Unlock()

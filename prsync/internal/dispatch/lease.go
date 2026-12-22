@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/chorong-sh/chorong/prsync/internal/herdr"
 	"github.com/chorong-sh/chorong/prsync/internal/runlog"
+	"github.com/chorong-sh/chorong/prsync/internal/scan"
 	executor "github.com/jaeyeom/go-cmdexec"
 )
 
@@ -127,7 +130,261 @@ type leaseVerdict struct {
 	unavailable *Unavailable
 }
 
+// resolveAndReadLease resolves policy's checkout for policy.targetRepo (so a
+// PR in another repository does not wait on the main checkout's lease) and
+// evaluates the resulting workdir lease.
+func (s *snapshotProbes) resolveAndReadLease(ctx context.Context, h Herdr, policy gatePolicy, agents []herdr.Agent) (gatePolicy, leaseVerdict, error) {
+	policy, preAll, allErr := s.resolvePolicyCheckout(ctx, h, policy, agents)
+	if allErr != nil {
+		if policy.parallel {
+			if errors.Is(allErr, ErrAgentbusMissing) {
+				return policy, leaseVerdict{}, fmt.Errorf("%w: %w", ErrLeaseRequired, allErr)
+			}
+			return policy, s.leaseUnreadable(ctx, policy, allErr), nil
+		}
+		return policy, s.leaseUnreadable(ctx, policy, allErr), nil
+	}
+	if policy.unguardedOther {
+		return policy, leaseVerdict{}, nil
+	}
+	if policy.machine != "" && preAll != nil {
+		return policy, s.remoteLeaseFromAll(policy, preAll), nil
+	}
+	verdict, err := s.lease(ctx, policy)
+	if err != nil {
+		return policy, leaseVerdict{}, err
+	}
+	return policy, verdict, nil
+}
+
+func (s *snapshotProbes) resolvePolicyCheckout(ctx context.Context, h Herdr, policy gatePolicy, agents []herdr.Agent) (gatePolicy, []LeaseStatus, error) {
+	if policy.targetRepo == "" {
+		return policy, nil, nil
+	}
+	if s.run.resolvedCheckoutKnown {
+		policy.checkout = s.run.resolvedCheckout
+		policy.leaseKey = s.run.resolvedLeaseKey
+		policy.unguardedOther = s.run.resolvedUnguardedOther
+		return policy, nil, nil
+	}
+	if policy.machine != "" {
+		return s.resolveRemotePolicyCheckout(ctx, policy, agents)
+	}
+	return s.resolveLocalPolicyCheckout(ctx, h, policy, agents)
+}
+
+func (s *snapshotProbes) cacheResolvedCheckout(policy gatePolicy) {
+	s.run.resolvedCheckoutKnown = true
+	s.run.resolvedCheckout = policy.checkout
+	s.run.resolvedLeaseKey = policy.leaseKey
+	s.run.resolvedUnguardedOther = policy.unguardedOther
+}
+
+func (s *snapshotProbes) resolveLocalPolicyCheckout(ctx context.Context, h Herdr, policy gatePolicy, agents []herdr.Agent) (gatePolicy, []LeaseStatus, error) {
+	if policy.repoCheckoutOK {
+		if policy.parallel && s.Lease != nil && policy.leaseMode == "required" && s.differsFromMainRepo(policy) {
+			guarded, err := s.leaseGuarded(ctx, policy.checkout)
+			if err == nil && !guarded {
+				policy.unguardedOther = true
+			}
+		}
+		s.cacheResolvedCheckout(policy)
+		return policy, nil, nil
+	}
+	differs := false
+	if policy.checkout != "" {
+		repo := s.checkoutRepo(policy.checkout)
+		if repo == "" || repo == policy.targetRepo {
+			s.cacheResolvedCheckout(policy)
+			return policy, nil, nil
+		}
+		// PR's repo differs from the dispatch checkout's repo: never wait on
+		// the main checkout's workdir lease.
+		differs = true
+		policy.checkout = ""
+	} else {
+		differs = s.differsFromMainRepo(policy)
+	}
+
+	// 1. Check current working directory when not using a fake repo resolver.
+	if s.CheckoutRepo == nil {
+		if dir := checkoutOfRepo(policy.targetRepo); dir != "" {
+			policy.checkout = dir
+			s.cacheResolvedCheckout(policy)
+			return policy, nil, nil
+		}
+	}
+
+	// 2. Check the PR's matched tab's cwd.
+	if policy.targetPane != "" {
+		paneAgents := agents
+		if len(paneAgents) == 0 && h != nil {
+			if list, ok := s.agentsForMachine(ctx, h, ""); ok {
+				paneAgents = list
+			}
+		}
+		if dir := s.targetPaneCheckout(paneAgents, "", policy.targetPane, policy.targetRepo); dir != "" {
+			policy.checkout = dir
+			if policy.parallel && differs && s.Lease != nil && policy.leaseMode == "required" {
+				if guarded, err := s.leaseGuarded(ctx, dir); err == nil && !guarded {
+					policy.unguardedOther = true
+				}
+			}
+			s.cacheResolvedCheckout(policy)
+			return policy, nil, nil
+		}
+	}
+
+	// 3. Check agentbus lease_checkouts via Lease.All for a local checkout of targetRepo.
+	if s.Lease != nil && policy.leaseMode != "off" {
+		all, err := s.Lease.All(ctx)
+		if err != nil {
+			if !differs || errors.Is(err, ErrAgentbusMissing) {
+				if differs {
+					policy.unguardedOther = true
+				}
+				return policy, nil, nil
+			}
+			return policy, nil, err
+		}
+		for _, st := range all {
+			entryMachine, entryPath, ok := strings.Cut(st.Checkout, ":")
+			if !ok || entryPath == "" || slices.Contains(policy.cfgMachines, entryMachine) {
+				continue
+			}
+			if s.checkoutRepo(entryPath) != policy.targetRepo {
+				continue
+			}
+			guarded, gErr := s.Lease.Guarded(ctx, entryPath)
+			if gErr == nil && guarded {
+				policy.checkout = entryPath
+				s.run.leaseGuardedKnown = true
+				s.run.leaseGuarded = true
+				s.cacheResolvedCheckout(policy)
+				return policy, nil, nil
+			}
+		}
+	}
+
+	if differs {
+		policy.unguardedOther = true
+	}
+	s.cacheResolvedCheckout(policy)
+	return policy, nil, nil
+}
+
+func (s *snapshotProbes) resolveRemotePolicyCheckout(ctx context.Context, policy gatePolicy, agents []herdr.Agent) (gatePolicy, []LeaseStatus, error) {
+	if policy.repoCheckoutOK {
+		s.cacheResolvedCheckout(policy)
+		return policy, nil, nil
+	}
+	differs := policy.checkout == "" || s.differsFromMainRepo(policy)
+	if !differs {
+		s.cacheResolvedCheckout(policy)
+		return policy, nil, nil
+	}
+	policy.checkout = ""
+	policy.leaseKey = ""
+
+	// If the PR's tab on the remote machine sits inside a guarded checkout in
+	// agentbus, gate on that checkout's lease.
+	if s.Lease != nil && policy.leaseMode != "off" && policy.targetPane != "" {
+		if agent, ok := findAgentForTarget(agents, policy.machine, policy.targetPane); ok && (agent.Cwd != "" || agent.ForegroundCwd != "") {
+			all, err := s.Lease.All(ctx)
+			if err != nil {
+				return policy, nil, err
+			}
+			if matchPath, matchKey := matchRemoteLeaseByCwd(policy.machine, agent, all); matchKey != "" {
+				policy.checkout = matchPath
+				policy.leaseKey = matchKey
+				s.cacheResolvedCheckout(policy)
+				return policy, all, nil
+			}
+			policy.unguardedOther = true
+			s.cacheResolvedCheckout(policy)
+			return policy, all, nil
+		}
+	}
+
+	policy.unguardedOther = true
+	s.cacheResolvedCheckout(policy)
+	return policy, nil, nil
+}
+
+func (s *snapshotProbes) differsFromMainRepo(policy gatePolicy) bool {
+	if policy.targetRepo == "" || policy.localCheckout == "" {
+		return false
+	}
+	mainRepo := s.checkoutRepo(policy.localCheckout)
+	return mainRepo != "" && mainRepo != policy.targetRepo
+}
+
+func (s *snapshotProbes) checkoutRepo(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if s.run.repoOfDir != nil {
+		if repo, ok := s.run.repoOfDir[dir]; ok {
+			return repo
+		}
+	}
+	var repo string
+	if s.CheckoutRepo != nil {
+		repo, _ = s.CheckoutRepo(dir)
+	} else {
+		repo, _ = scan.GitHubRepoFromCWD(dir)
+	}
+	if s.run.repoOfDir == nil {
+		s.run.repoOfDir = make(map[string]string)
+	}
+	s.run.repoOfDir[dir] = repo
+	return repo
+}
+
+func (s *snapshotProbes) targetPaneCheckout(agents []herdr.Agent, machine, paneID, wantRepo string) string {
+	agent, ok := findAgentForTarget(agents, machine, paneID)
+	if !ok {
+		return ""
+	}
+	for _, dir := range []string{agent.Cwd, agent.ForegroundCwd} {
+		if dir == "" {
+			continue
+		}
+		if s.checkoutRepo(dir) != wantRepo {
+			continue
+		}
+		if s.CheckoutRepo == nil {
+			if top := gitTopLevel(dir); top != "" {
+				return top
+			}
+		}
+		return dir
+	}
+	return ""
+}
+
+func matchRemoteLeaseByCwd(machine string, agent herdr.Agent, all []LeaseStatus) (checkoutPath, leaseKey string) {
+	prefix := machine + ":"
+	for _, st := range all {
+		entryPath, ok := strings.CutPrefix(st.Checkout, prefix)
+		if !ok || entryPath == "" {
+			continue
+		}
+		if !inDispatchCheckout(agent, entryPath) {
+			continue
+		}
+		if len(entryPath) > len(checkoutPath) {
+			checkoutPath = entryPath
+			leaseKey = st.Checkout
+		}
+	}
+	return checkoutPath, leaseKey
+}
+
 func (s *snapshotProbes) lease(ctx context.Context, policy gatePolicy) (leaseVerdict, error) {
+	if policy.unguardedOther {
+		return leaseVerdict{}, nil
+	}
 	if policy.parallel {
 		return s.parallelLease(ctx, policy)
 	}
@@ -196,10 +453,17 @@ func (s *snapshotProbes) parallelLease(ctx context.Context, policy gatePolicy) (
 // <machine>:<path> key. A checkout missing from the table is not
 // guarded.
 func (s *snapshotProbes) remoteLease(ctx context.Context, policy gatePolicy) leaseVerdict {
+	if policy.leaseKey == "" {
+		return leaseVerdict{}
+	}
 	all, err := s.Lease.All(ctx)
 	if err != nil {
 		return s.leaseUnreadable(ctx, policy, err)
 	}
+	return s.remoteLeaseFromAll(policy, all)
+}
+
+func (s *snapshotProbes) remoteLeaseFromAll(policy gatePolicy, all []LeaseStatus) leaseVerdict {
 	s.run.leaseWarned = ""
 	for _, st := range all {
 		if st.Checkout == policy.leaseKey {

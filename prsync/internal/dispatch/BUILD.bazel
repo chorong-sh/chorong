@@ -52,6 +52,7 @@ go_test(
         "hold_test.go",
         "inflight_test.go",
         "lease_blocked_test.go",
+        "lease_repo_test.go",
         "lease_test.go",
         "log_test.go",
         "machines_test.go",

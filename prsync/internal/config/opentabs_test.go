@@ -58,6 +58,41 @@ func TestLoadOpenTabsKeys(t *testing.T) {
 	}
 }
 
+func TestLoadOpenTabsCwdPerRepo(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "prsync.config")
+	mustWrite(t, path, "machines=mac linux2\n"+
+		"machine_checkouts=linux2=/home/me/main, linux2:acme/other=/home/me/other\n"+
+		"open_tabs_cwd=/src/main, acme/other=/src/other, local:acme/third=/src/third, mac=/Users/me/src/main, mac:acme/other=/Users/me/src/other\n")
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, tc := range []struct {
+		machine, repo, want string
+	}{
+		{"", "", "/src/main"},
+		{"", "acme/main", "/src/main"},
+		{"", "acme/other", "/src/other"},
+		{LocalMachine, "acme/third", "/src/third"},
+		{"mac", "acme/main", "/Users/me/src/main"},
+		{"mac", "acme/other", "/Users/me/src/other"},
+		{"linux2", "acme/main", "/home/me/main"},
+		{"linux2", "acme/other", "/home/me/other"},
+	} {
+		if c := got.OpenTabCwdForRepo(tc.machine, tc.repo); c != tc.want {
+			t.Errorf("OpenTabCwdForRepo(%q, %q) = %q, want %q", tc.machine, tc.repo, c, tc.want)
+		}
+	}
+	if dir, ok := got.RepoCheckout(LocalMachine, "acme/other"); !ok || dir != "/src/other" {
+		t.Fatalf("RepoCheckout(local, acme/other) = %q, %v; want /src/other, true", dir, ok)
+	}
+	if dir, ok := got.RepoCheckout("mac", "acme/other"); !ok || dir != "/Users/me/src/other" {
+		t.Fatalf("RepoCheckout(mac, acme/other) = %q, %v; want /Users/me/src/other, true", dir, ok)
+	}
+}
+
 func TestLoadOpenTabsRejectsBadValues(t *testing.T) {
 	t.Parallel()
 
@@ -67,6 +102,10 @@ func TestLoadOpenTabsRejectsBadValues(t *testing.T) {
 		{"open_tabs_workspace=a, b\n", "open_tabs_workspace"},
 		{"machines=mac\nopen_tabs_cwd=mac=src/repo\n", "open_tabs_cwd"},
 		{"open_tabs_cwd=relative\n", "open_tabs_cwd"},
+		{"open_tabs_cwd=acme/other=relative\n", "open_tabs_cwd"},
+		{"machines=mac\nopen_tabs_cwd=m3:acme/other=/src/other\n", "open_tabs_cwd"},
+		{"machines=mac\nopen_tabs_cwd=mac:badrepo=/src/other\n", "open_tabs_cwd"},
+		{"open_tabs_cwd=a/b/c=/src/other\n", "open_tabs_cwd"},
 		{"open_tabs_max_per_round=-1\n", "open_tabs_max_per_round"},
 		{"open_tabs_ready_timeout=soon\n", "open_tabs_ready_timeout"},
 		{"open_tabs_ready_timeout=0s\n", "open_tabs_ready_timeout"},

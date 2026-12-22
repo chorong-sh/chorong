@@ -783,7 +783,7 @@ func dispatchCandidate(ctx context.Context, h Herdr, store StateStore, cfg confi
 		}
 		return doc, liveStep{cand: c, item: item}
 	}
-	res, err := Wait(ctx, h, exemptNewPane(gateConfig(cfg, c.Repo), c.PR.Tab, openedTab), req.RunnerPane, matched, clock, sleeper)
+	res, err := Wait(ctx, h, exemptNewPane(gateConfigForTab(cfg, c.Repo, c.PR.Tab), c.PR.Tab, openedTab), req.RunnerPane, matched, clock, sleeper)
 	if res.BlockedLeaseHolder != nil {
 		doc.BlockedLeaseHolder = res.BlockedLeaseHolder
 	}
@@ -860,11 +860,27 @@ func tabHerdr(h Herdr, req Request, tab scan.Tab) (Herdr, error) {
 // check uses it in every concurrency_cwd mode. Parallel mode also falls back
 // to open_tabs_cwd for local runs outside the repo directory.
 func gateConfig(cfg config.Config, repo string) config.Config {
+	cfg.TargetRepo = repo
+	if cfg.GateMachine() != "" {
+		return cfg
+	}
 	if cfg.Checkout == "" {
+		if dir, ok := cfg.RepoCheckout(config.LocalMachine, repo); ok {
+			cfg.Checkout = dir
+			return cfg
+		}
 		cfg.Checkout = checkoutOfRepo(repo)
 	}
 	if cfg.Checkout == "" && cfg.DispatchMaxParallel > 1 {
-		cfg.Checkout = cfg.OpenTabCwd(config.LocalMachine)
+		cfg.Checkout = cfg.OpenTabCwdForRepo(config.LocalMachine, repo)
+	}
+	return cfg
+}
+
+func gateConfigForTab(cfg config.Config, repo string, tab *scan.Tab) config.Config {
+	cfg = gateConfig(cfg, repo)
+	if tab != nil && tab.PaneID != nil {
+		cfg.TargetPane = *tab.PaneID
 	}
 	return cfg
 }
@@ -1309,13 +1325,12 @@ func annotateGate(ctx context.Context, h Herdr, cfg config.Config, req Request, 
 		busySignal string
 	}
 	cache := make(map[string]gateEntry)
-	check := func(repo string) (gateEntry, error) {
-		gCfg := cfg
-		key := cfg.GateMachine()
-		if key == "" {
-			gCfg = gateConfig(cfg, repo)
-			key = gCfg.Checkout
+	check := func(repo, pane string) (gateEntry, error) {
+		gCfg := gateConfig(cfg, repo)
+		if pane != "" {
+			gCfg.TargetPane = pane
 		}
+		key := gCfg.GateMachine() + "\x00" + repo + "\x00" + gCfg.Checkout
 		if entry, ok := cache[key]; ok {
 			return entry, nil
 		}
@@ -1339,7 +1354,7 @@ func annotateGate(ctx context.Context, h Herdr, cfg config.Config, req Request, 
 			continue
 		}
 		checked = true
-		entry, err := check(item.Repo)
+		entry, err := check(item.Repo, item.PaneID)
 		if err != nil {
 			return err
 		}
@@ -1355,7 +1370,7 @@ func annotateGate(ctx context.Context, h Herdr, cfg config.Config, req Request, 
 		if len(doc.Results) > 0 {
 			repo = doc.Results[0].Repo
 		}
-		if _, err := check(repo); err != nil {
+		if _, err := check(repo, ""); err != nil {
 			return err
 		}
 	}

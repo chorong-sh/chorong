@@ -105,6 +105,9 @@ type Probes struct {
 	// Clock supplies wall-clock time for blocked-holder threshold checks.
 	// Nil defaults to real time.
 	Clock Clock
+	// CheckoutRepo returns the GitHub owner/repo of a local checkout directory.
+	// Nil defaults to scan.GitHubRepoFromCWD.
+	CheckoutRepo func(dir string) (string, error)
 }
 
 type probesCtxKey struct{}
@@ -188,6 +191,14 @@ type gateRun struct {
 	// leaseGuardedKnown.
 	leaseGuarded      bool
 	leaseGuardedKnown bool
+	// resolvedCheckoutKnown caches the per-repo checkout resolution for one
+	// gate run so polling loops do not re-run git or lease status --all.
+	resolvedCheckoutKnown  bool
+	resolvedCheckout       string
+	resolvedLeaseKey       string
+	resolvedUnguardedOther bool
+	// repoOfDir caches local checkout directory -> GitHub owner/repo lookups.
+	repoOfDir map[string]string
 	// leaseWarned is the last lease error logged.
 	leaseWarned string
 	// blockedLeaseSince tracks when a lease holder's agent was first

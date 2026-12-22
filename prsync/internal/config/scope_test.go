@@ -110,6 +110,43 @@ func TestLoadMachineCheckouts(t *testing.T) {
 	}
 }
 
+func TestLoadMachineCheckoutsPerRepo(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "prsync.config")
+	mustWrite(t, path, "machines=mac linux2\n"+
+		"machine_checkouts=\"mac=/Users/me/src/main, mac:acme/other=/Users/me/src/other, linux2:acme/main=/home/me/main\"\n"+
+		"tab_machine=mac\n")
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.MachineCheckouts["mac"] != "/Users/me/src/main" {
+		t.Fatalf("MachineCheckouts[mac] = %q, want /Users/me/src/main", got.MachineCheckouts["mac"])
+	}
+	if got.MachineCheckouts["linux2"] != "" {
+		t.Fatalf("MachineCheckouts[linux2] = %q, want empty default", got.MachineCheckouts["linux2"])
+	}
+	if dir, ok := got.RepoCheckout("mac", "acme/other"); !ok || dir != "/Users/me/src/other" {
+		t.Fatalf("RepoCheckout(mac, acme/other) = %q, %v; want /Users/me/src/other, true", dir, ok)
+	}
+	if dir, ok := got.RepoCheckout("mac", "acme/main"); ok || dir != "" {
+		t.Fatalf("RepoCheckout(mac, acme/main) = %q, %v; want empty, false", dir, ok)
+	}
+	if dir, ok := got.RepoCheckout("linux2", "acme/main"); !ok || dir != "/home/me/main" {
+		t.Fatalf("RepoCheckout(linux2, acme/main) = %q, %v; want /home/me/main, true", dir, ok)
+	}
+	if !got.HasMachineCheckout("mac") || !got.HasMachineCheckout("linux2") {
+		t.Fatalf("HasMachineCheckout mac=%v linux2=%v, want both true", got.HasMachineCheckout("mac"), got.HasMachineCheckout("linux2"))
+	}
+	if got.OpenTabCwdForRepo("mac", "acme/other") != "/Users/me/src/other" {
+		t.Fatalf("OpenTabCwdForRepo(mac, acme/other) = %q, want /Users/me/src/other", got.OpenTabCwdForRepo("mac", "acme/other"))
+	}
+	if got.OpenTabCwdForRepo("mac", "acme/main") != "/Users/me/src/main" {
+		t.Fatalf("OpenTabCwdForRepo(mac, acme/main) = %q, want /Users/me/src/main", got.OpenTabCwdForRepo("mac", "acme/main"))
+	}
+}
+
 func TestGateMachineIsEmptyForLocalRuns(t *testing.T) {
 	t.Parallel()
 
@@ -132,6 +169,11 @@ func TestLoadMachineCheckoutsRejectsBadEntries(t *testing.T) {
 		"machines=mac\nmachine_checkouts=mac=src/repo\n",
 		"machines=mac\nmachine_checkouts=m3=/src/repo\n",
 		"machines=mac\nmachine_checkouts=local=/src/repo\n",
+		"machines=mac\nmachine_checkouts=local:acme/other=/src/other\n",
+		"machines=mac\nmachine_checkouts=m3:acme/other=/src/other\n",
+		"machines=mac\nmachine_checkouts=mac:badrepo=/src/other\n",
+		"machines=mac\nmachine_checkouts=mac:acme/other=rel/other\n",
+		"machines=mac\nmachine_checkouts=:acme/other=/src/other\n",
 	} {
 		path := filepath.Join(t.TempDir(), "prsync.config")
 		mustWrite(t, path, body)

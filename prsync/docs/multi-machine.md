@@ -148,7 +148,9 @@ later PRs are `skipped_open_tab_cap`. A dry run reports
 and makes no herdr change.
 
 The workspace is a label or id, found with `herdr workspace list`;
-without one herdr picks it. The directory is `open_tabs_cwd` for the
+without one herdr picks it. The directory is the per-repository entry in
+`open_tabs_cwd` (`owner/repo=/path` or `machine:owner/repo=/path`) or
+`machine_checkouts` (`machine:owner/repo=/path`), else `open_tabs_cwd` for the
 machine, else its `machine_checkouts` entry, else (locally) the checkout
 of the PR's repo containing the current directory. With none, the
 result is `open_tab_failed`.
@@ -268,11 +270,13 @@ machine][One watcher per machine]].
 
 ### machine_checkouts
 
-Comma- or space-separated `machine=/path` entries: each machine's checkout
-of the dispatch repo, an absolute path on that machine. The gate for a
-`tab_machine` other than `local` checks it, and fails without an entry. Each
-machine must be in `machines`. See [[*One watcher per machine][One watcher
-per machine]].
+Comma- or space-separated `machine=/path` (default) and
+`machine:owner/repo=/path` (per-repository) entries: each machine's checkout
+of a watched repository, an absolute path on that machine. The gate for a
+`tab_machine` other than `local` checks the per-repository entry when present
+(else the machine default for the dispatch repo), and fails without any entry
+for that machine. Each machine must be in `machines`. See [[*One watcher per
+machine][One watcher per machine]].
 
 ### untabbed
 

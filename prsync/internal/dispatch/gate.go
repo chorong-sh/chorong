@@ -288,6 +288,21 @@ type gatePolicy struct {
 	// its path there, and leaseKey is <machine>:<checkout>.
 	machine  string
 	leaseKey string
+	// targetRepo and targetPane identify the PR being gated when known.
+	targetRepo string
+	targetPane string
+	// repoCheckoutOK is true when checkout came from an explicit per-repo
+	// entry in machine_checkouts or open_tabs_cwd.
+	repoCheckoutOK bool
+	// localCheckout is the local dispatch checkout used to determine the
+	// dispatch repository when comparing against targetRepo.
+	localCheckout string
+	// cfgMachines lists all configured remote herdr machines, used to skip
+	// remote entries when scanning agentbus lease status --all locally.
+	cfgMachines []string
+	// unguardedOther is true when targetRepo differs from the dispatch
+	// checkout's repository and has no guarded checkout of its own.
+	unguardedOther bool
 }
 
 // gatePrecheck runs before the first sample: the machine checkout for
@@ -306,7 +321,7 @@ func gatePrecheck(ctx context.Context, h Herdr, cfg config.Config) error {
 // machine_checkouts entry: the local checkout is never a stand-in.
 func requireMachineCheckout(cfg config.Config) error {
 	m := cfg.GateMachine()
-	if m == "" || cfg.MachineCheckouts[m] != "" {
+	if m == "" || cfg.HasMachineCheckout(m) {
 		return nil
 	}
 	return &config.KeyError{Key: "machine_checkouts", Reason: fmt.Sprintf(
@@ -317,6 +332,13 @@ func gatePolicyFrom(cfg config.Config, runnerPane string, matched map[string]str
 	mode := cfg.ConcurrencyCwd
 	if mode == "" {
 		mode = "any"
+	}
+	localCheckout := cfg.Checkout
+	if localCheckout == "" {
+		localCheckout = cfg.OpenTabCwd(config.LocalMachine)
+	}
+	if localCheckout == "" && len(cfg.Repos) > 0 {
+		localCheckout = CheckoutOfRepos(cfg.Repos)
 	}
 	p := gatePolicy{
 		waitOn:             cfg.ConcurrencyWaitOn,
@@ -338,12 +360,28 @@ func gatePolicyFrom(cfg config.Config, runnerPane string, matched map[string]str
 		configPath:         cfg.SourcePath,
 		parallel:           cfg.DispatchMaxParallel > 1,
 		machines:           gateMachines(cfg, matched),
+		targetRepo:         cfg.TargetRepo,
+		targetPane:         cfg.TargetPane,
+		localCheckout:      localCheckout,
+		cfgMachines:        cfg.Machines,
 	}
 	if m := cfg.GateMachine(); m != "" {
 		// The machine is always read: an unreachable one is unsafe.
 		p.machine, p.machines = m, []string{m}
-		p.checkout = cfg.MachineCheckouts[m]
-		p.leaseKey = m + ":" + p.checkout
+		if dir, ok := cfg.RepoCheckout(m, cfg.TargetRepo); ok {
+			p.checkout = dir
+			p.repoCheckoutOK = true
+		} else {
+			p.checkout = cfg.MachineCheckouts[m]
+		}
+		if p.checkout != "" {
+			p.leaseKey = m + ":" + p.checkout
+		}
+		return p
+	}
+	if dir, ok := cfg.RepoCheckout(config.LocalMachine, cfg.TargetRepo); ok {
+		p.checkout = dir
+		p.repoCheckoutOK = true
 	}
 	return p
 }
@@ -379,14 +417,14 @@ func snapshot(ctx context.Context, h Herdr, policy gatePolicy, run *gateRun) (Re
 
 func snapshotAt(ctx context.Context, h Herdr, policy gatePolicy, run *gateRun, now time.Time) (Result, error) {
 	probes := &snapshotProbes{Probes: probesFrom(ctx), run: run, jobs: make(map[string]struct{})}
-	agents, down, lease, err := collectSnapshotInputs(ctx, h, policy, probes)
+	policy, agents, down, lease, err := collectSnapshotInputs(ctx, h, policy, probes)
 	if err != nil {
 		return Result{}, err
 	}
 	busy := make([]Busy, 0)
 	var exempt []Exempt
 	var unavailable []Unavailable
-	if !policy.parallel && !lease.read {
+	if (!policy.parallel || policy.unguardedOther) && !lease.read {
 		busy, exempt, unavailable = busySet(ctx, agents, policy, probes)
 		busy = append(busy, down...)
 	}
@@ -412,29 +450,40 @@ func snapshotAt(ctx context.Context, h Herdr, policy gatePolicy, run *gateRun, n
 	return finishSnapshotResult(ctx, policy, probes, lease, down, res), nil
 }
 
-func collectSnapshotInputs(ctx context.Context, h Herdr, policy gatePolicy, probes *snapshotProbes) ([]herdr.Agent, []Busy, leaseVerdict, error) {
+func collectSnapshotInputs(ctx context.Context, h Herdr, policy gatePolicy, probes *snapshotProbes) (gatePolicy, []herdr.Agent, []Busy, leaseVerdict, error) {
 	var agents []herdr.Agent
 	if policy.machine == "" && !policy.parallel {
 		var err error
 		if agents, err = h.AgentList(ctx); err != nil {
-			return nil, nil, leaseVerdict{}, fmt.Errorf("agent list: %w", err)
+			return policy, nil, nil, leaseVerdict{}, fmt.Errorf("agent list: %w", err)
 		}
 		probes.localAgents, probes.localAgentsOK = agents, true
 	}
-	lease, err := probes.lease(ctx, policy)
-	if err != nil {
-		return nil, nil, leaseVerdict{}, err
-	}
 	var down []Busy
-	if (!policy.parallel && !lease.read) || policy.machine != "" {
-		// A guarded checkout's lease decides alone; the tab signals
-		// apply to the rest, and when the lease cannot be read. Another
-		// machine is read either way, to know it is reachable.
+	if policy.machine != "" {
+		// Another machine is read either way, to know it is reachable.
 		var remote []herdr.Agent
 		remote, down = remoteAgents(ctx, policy.machines, probes)
 		agents = append(agents, remote...)
 	}
-	return agents, down, lease, nil
+	policy, lease, err := probes.resolveAndReadLease(ctx, h, policy, agents)
+	if err != nil {
+		return policy, nil, nil, leaseVerdict{}, err
+	}
+	if policy.machine == "" && policy.parallel && policy.unguardedOther && !lease.read && !probes.localAgentsOK {
+		if agents, err = h.AgentList(ctx); err != nil {
+			return policy, nil, nil, leaseVerdict{}, fmt.Errorf("agent list: %w", err)
+		}
+		probes.localAgents, probes.localAgentsOK = agents, true
+	}
+	if policy.machine == "" && (!policy.parallel || policy.unguardedOther) && !lease.read {
+		// A guarded checkout's lease decides alone; the tab signals
+		// apply to the rest, and when the lease cannot be read.
+		var remote []herdr.Agent
+		remote, down = remoteAgents(ctx, policy.machines, probes)
+		agents = append(agents, remote...)
+	}
+	return policy, agents, down, lease, nil
 }
 
 func finishSnapshotResult(ctx context.Context, policy gatePolicy, probes *snapshotProbes, lease leaseVerdict, down []Busy, res Result) Result {
@@ -449,9 +498,9 @@ func finishSnapshotResult(ctx context.Context, policy gatePolicy, probes *snapsh
 		}
 		return res
 	}
-	if !policy.parallel || (lease.read && lease.free) {
+	if !policy.parallel || (lease.read && lease.free) || policy.unguardedOther {
 		if reason := dirtyTreeReason(ctx, policy.checkout); reason != "" {
-			if policy.parallel && probes.parallelHeldByDispatchedAfterDirty(ctx, policy) {
+			if policy.parallel && !policy.unguardedOther && probes.parallelHeldByDispatchedAfterDirty(ctx, policy) {
 				return res
 			}
 			res.Safe = false
@@ -668,7 +717,14 @@ func CheckoutOfCWD() string {
 	if err != nil {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--show-toplevel").Output()
+	return gitTopLevel(cwd)
+}
+
+func gitTopLevel(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output() //nolint:gosec // G204: fixed git binary with an argument list, not a shell
 	if err != nil {
 		return ""
 	}
