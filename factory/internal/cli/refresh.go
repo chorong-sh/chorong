@@ -97,9 +97,11 @@ func autoSync(ctx context.Context, cmd *cobra.Command, cfg *config.Config, st *s
 		selected[key] = src
 	}
 	results, syncErr := syncer.Sync(ctx, st, selected, now, syncer.Options{
-		FullSyncEvery:   cfg.Defaults.FullSyncEvery,
-		AfterSync:       backlog.Hook(st, cfg),
-		ExternalLookups: cfg.ExternalLookups(),
+		FullSyncEvery:      cfg.Defaults.FullSyncEvery,
+		AfterSync:          backlog.Hook(st, cfg),
+		ExternalLookups:    cfg.ExternalLookups(),
+		TransitionsTimeout: cfg.TransitionsTimeouts(),
+		TransitionsMaxAge:  cfg.TransitionsMaxAges(),
 	})
 	if syncErr != nil && len(results) == 0 {
 		return syncErr //nolint:wrapcheck // propagate context cancellation

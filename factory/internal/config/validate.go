@@ -40,6 +40,12 @@ func validate(cfg *Config, env Env) error {
 		if err := validateSourceDuration(&cfg.Sources[i], "max_age", cfg.Sources[i].MaxAge); err != nil {
 			return err
 		}
+		if err := validateSourcePositiveDuration(&cfg.Sources[i], "transitions_timeout", cfg.Sources[i].TransitionsTimeout); err != nil {
+			return err
+		}
+		if err := validateSourceDuration(&cfg.Sources[i], "transitions_max_age", cfg.Sources[i].TransitionsMaxAge); err != nil {
+			return err
+		}
 		if err := validateSourceDuration(&cfg.Sources[i], "min_start_interval", cfg.Sources[i].MinStartInterval); err != nil {
 			return err
 		}
@@ -56,6 +62,12 @@ func validate(cfg *Config, env Env) error {
 func validateTop(cfg *Config) error {
 	if cfg.Sync.MaxAge < 0 {
 		return fmt.Errorf("sync.max_age: expected a non-negative duration, found %s", cfg.Sync.MaxAge)
+	}
+	if cfg.Sync.TransitionsTimeout <= 0 {
+		return fmt.Errorf("sync.transitions_timeout: expected a positive duration, found %s", cfg.Sync.TransitionsTimeout)
+	}
+	if cfg.Sync.TransitionsMaxAge != nil && *cfg.Sync.TransitionsMaxAge < 0 {
+		return fmt.Errorf("sync.transitions_max_age: expected a non-negative duration, found %s", *cfg.Sync.TransitionsMaxAge)
 	}
 	if cfg.Defaults.MinStartInterval < 0 {
 		return fmt.Errorf("defaults.min_start_interval: expected a non-negative duration, found %s", cfg.Defaults.MinStartInterval)
@@ -138,6 +150,13 @@ func validateLaneLease(cfg *Config, lane Lane) error {
 func validateSourceDuration(src *Source, field string, val *time.Duration) error {
 	if val != nil && *val < 0 {
 		return fmt.Errorf("source %q field %q: expected a non-negative duration, found %s", src.Name, field, *val)
+	}
+	return nil
+}
+
+func validateSourcePositiveDuration(src *Source, field string, val *time.Duration) error {
+	if val != nil && *val <= 0 {
+		return fmt.Errorf("source %q field %q: expected a positive duration, found %s", src.Name, field, *val)
 	}
 	return nil
 }

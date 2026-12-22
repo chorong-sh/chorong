@@ -141,11 +141,36 @@ type LaneOrder struct {
 	Default []string `toml:"default"`
 }
 
+// DefaultTransitionsTimeout bounds each workflow-transitions lookup
+// (including retries) during sync.
+const DefaultTransitionsTimeout = 10 * time.Second
+
+// DefaultTransitionsMaxAge is how long cached workflow transitions are reused
+// before sync refetches them.
+const DefaultTransitionsMaxAge = 24 * time.Hour
+
 // Sync is the optional [sync] table.
 type Sync struct {
 	// MaxAge is how old a source may be before next, show, priorities, and doctor sync it.
 	// Zero, the default, means those commands do not auto-sync.
 	MaxAge time.Duration `toml:"max_age"`
+	// TransitionsTimeout bounds each per-item (or per-workflow) transitions
+	// lookup during sync, including retries. Default 10s. Overridable per source.
+	TransitionsTimeout time.Duration `toml:"transitions_timeout"`
+	// TransitionsMaxAge is how long cached workflow transitions are reused
+	// before sync refetches them. Nil uses DefaultTransitionsMaxAge (24h).
+	// A pointer to zero disables cache reuse and refetches every sync.
+	// Overridable per source.
+	TransitionsMaxAge *time.Duration `toml:"-"`
+}
+
+// EffectiveTransitionsMaxAge returns TransitionsMaxAge when set, otherwise
+// DefaultTransitionsMaxAge.
+func (s Sync) EffectiveTransitionsMaxAge() time.Duration {
+	if s.TransitionsMaxAge != nil {
+		return *s.TransitionsMaxAge
+	}
+	return DefaultTransitionsMaxAge
 }
 
 const (
@@ -267,6 +292,28 @@ func (c *Config) ExternalLookups() map[string]int {
 	return out
 }
 
+// TransitionsTimeouts maps each configured source key (kind:name) to its
+// effective per-call workflow-transitions timeout.
+func (c *Config) TransitionsTimeouts() map[string]time.Duration {
+	out := make(map[string]time.Duration, len(c.Sources))
+	for i := range c.Sources {
+		src := c.Sources[i]
+		out[src.Kind+":"+src.Name] = src.EffectiveTransitionsTimeout(c.Sync.TransitionsTimeout)
+	}
+	return out
+}
+
+// TransitionsMaxAges maps each configured source key (kind:name) to its
+// effective workflow-transitions cache max age.
+func (c *Config) TransitionsMaxAges() map[string]time.Duration {
+	out := make(map[string]time.Duration, len(c.Sources))
+	for i := range c.Sources {
+		src := c.Sources[i]
+		out[src.Kind+":"+src.Name] = src.EffectiveTransitionsMaxAge(c.Sync.TransitionsMaxAge)
+	}
+	return out
+}
+
 // PRTitlePattern returns the pr_title_pattern for a source key (kind:name).
 func (c *Config) PRTitlePattern(sourceKey string) (string, error) {
 	if c == nil {
@@ -337,6 +384,30 @@ func (s Source) EffectiveMaxAge(top time.Duration) time.Duration {
 		return *s.MaxAge
 	}
 	return top
+}
+
+// EffectiveTransitionsTimeout returns this source's transitions_timeout when
+// set, otherwise top (falling back to DefaultTransitionsTimeout when top <= 0).
+func (s Source) EffectiveTransitionsTimeout(top time.Duration) time.Duration {
+	if s.TransitionsTimeout != nil {
+		return *s.TransitionsTimeout
+	}
+	if top > 0 {
+		return top
+	}
+	return DefaultTransitionsTimeout
+}
+
+// EffectiveTransitionsMaxAge returns this source's transitions_max_age when
+// set, otherwise top (falling back to DefaultTransitionsMaxAge when top is nil).
+func (s Source) EffectiveTransitionsMaxAge(top *time.Duration) time.Duration {
+	if s.TransitionsMaxAge != nil {
+		return *s.TransitionsMaxAge
+	}
+	if top != nil {
+		return *top
+	}
+	return DefaultTransitionsMaxAge
 }
 
 // EffectiveMinStartInterval returns this source's min_start_interval when it
@@ -523,6 +594,14 @@ type Source struct {
 	// MaxAge overrides Sync.MaxAge for this source.
 	// Nil uses the top-level value. A pointer to zero disables auto-sync here only.
 	MaxAge *time.Duration `toml:"-"`
+
+	// TransitionsTimeout overrides Sync.TransitionsTimeout for this source.
+	// Nil uses the top-level value. Must be positive when set.
+	TransitionsTimeout *time.Duration `toml:"-"`
+
+	// TransitionsMaxAge overrides Sync.TransitionsMaxAge for this source.
+	// Nil uses the top-level value. A pointer to zero disables cache reuse here only.
+	TransitionsMaxAge *time.Duration `toml:"-"`
 
 	// MinStartInterval overrides Defaults.MinStartInterval for this source.
 	// Nil uses the top-level value. A pointer to zero disables the cooldown here only.
@@ -957,7 +1036,9 @@ type rawLanes struct {
 }
 
 type rawSync struct {
-	MaxAge *string `toml:"max_age"`
+	MaxAge             *string `toml:"max_age"`
+	TransitionsTimeout *string `toml:"transitions_timeout"`
+	TransitionsMaxAge  *string `toml:"transitions_max_age"`
 }
 
 type rawGate struct {
@@ -1089,19 +1170,21 @@ type rawSource struct {
 	CreateIssueType        *string  `toml:"create_issue_type"`
 	CreateSubtaskIssueType *string  `toml:"create_subtask_issue_type"`
 
-	Repo             *string           `toml:"repo"`
-	ClaimLabel       *string           `toml:"claim_label"`
-	PriorityLabels   map[string]int    `toml:"priority_labels"`
-	EffortLabels     map[string]string `toml:"effort_labels"`
-	PriorityRanks    map[string]int    `toml:"priority_ranks"`
-	KnownPriorities  []string          `toml:"known_priorities"`
-	MaxAge           *string           `toml:"max_age"`
-	MinStartInterval *string           `toml:"min_start_interval"`
-	Worker           *rawWorker        `toml:"worker"`
-	Lease            *rawLeasePrompt   `toml:"lease"`
-	Output           *rawOutput        `toml:"output"`
-	Claim            *rawSourceClaim   `toml:"claim"`
-	Trust            *rawTrust         `toml:"trust"`
+	Repo               *string           `toml:"repo"`
+	ClaimLabel         *string           `toml:"claim_label"`
+	PriorityLabels     map[string]int    `toml:"priority_labels"`
+	EffortLabels       map[string]string `toml:"effort_labels"`
+	PriorityRanks      map[string]int    `toml:"priority_ranks"`
+	KnownPriorities    []string          `toml:"known_priorities"`
+	MaxAge             *string           `toml:"max_age"`
+	TransitionsTimeout *string           `toml:"transitions_timeout"`
+	TransitionsMaxAge  *string           `toml:"transitions_max_age"`
+	MinStartInterval   *string           `toml:"min_start_interval"`
+	Worker             *rawWorker        `toml:"worker"`
+	Lease              *rawLeasePrompt   `toml:"lease"`
+	Output             *rawOutput        `toml:"output"`
+	Claim              *rawSourceClaim   `toml:"claim"`
+	Trust              *rawTrust         `toml:"trust"`
 }
 
 func decodeRaw(data []byte) (rawConfig, error) {
@@ -1313,14 +1396,31 @@ func laneLeaseSet(name string, raw rawLeasePrompt) error {
 }
 
 func (raw rawSync) toSync() (Sync, error) {
-	if raw.MaxAge == nil {
-		return Sync{}, nil
+	out := Sync{
+		TransitionsTimeout: DefaultTransitionsTimeout,
 	}
-	parsed, err := time.ParseDuration(*raw.MaxAge)
-	if err != nil {
-		return Sync{}, fmt.Errorf("sync.max_age: expected a duration, found %q: %w", *raw.MaxAge, err)
+	if raw.MaxAge != nil {
+		parsed, err := time.ParseDuration(*raw.MaxAge)
+		if err != nil {
+			return Sync{}, fmt.Errorf("sync.max_age: expected a duration, found %q: %w", *raw.MaxAge, err)
+		}
+		out.MaxAge = parsed
 	}
-	return Sync{MaxAge: parsed}, nil
+	if raw.TransitionsTimeout != nil {
+		parsed, err := time.ParseDuration(*raw.TransitionsTimeout)
+		if err != nil {
+			return Sync{}, fmt.Errorf("sync.transitions_timeout: expected a duration, found %q: %w", *raw.TransitionsTimeout, err)
+		}
+		out.TransitionsTimeout = parsed
+	}
+	if raw.TransitionsMaxAge != nil {
+		parsed, err := time.ParseDuration(*raw.TransitionsMaxAge)
+		if err != nil {
+			return Sync{}, fmt.Errorf("sync.transitions_max_age: expected a duration, found %q: %w", *raw.TransitionsMaxAge, err)
+		}
+		out.TransitionsMaxAge = &parsed
+	}
+	return out, nil
 }
 
 func (raw rawDefaults) toDefaults() (Defaults, error) {
@@ -1608,6 +1708,16 @@ func (raw rawSource) toSource(defaults Defaults) (Source, error) {
 		return Source{}, err
 	}
 	src.MaxAge = maxAge
+	transitionsTimeout, err := parseSourceDuration(src.Name, "transitions_timeout", raw.TransitionsTimeout)
+	if err != nil {
+		return Source{}, err
+	}
+	src.TransitionsTimeout = transitionsTimeout
+	transitionsMaxAge, err := parseSourceDuration(src.Name, "transitions_max_age", raw.TransitionsMaxAge)
+	if err != nil {
+		return Source{}, err
+	}
+	src.TransitionsMaxAge = transitionsMaxAge
 	minStart, err := parseSourceDuration(src.Name, "min_start_interval", raw.MinStartInterval)
 	if err != nil {
 		return Source{}, err

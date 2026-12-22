@@ -258,10 +258,13 @@ func (e *Engine) sync(ctx context.Context, now time.Time) error {
 		return err
 	}
 	results, err := syncer.Sync(ctx, e.Store, e.Sources, now, syncer.Options{
-		Only:            e.Only,
-		FullSyncEvery:   e.Config.Defaults.FullSyncEvery,
-		AfterSync:       backlog.Hook(e.Store, e.Config),
-		ExternalLookups: e.Config.ExternalLookups(),
+		Only:               e.Only,
+		FullSyncEvery:      e.Config.Defaults.FullSyncEvery,
+		AfterSync:          backlog.Hook(e.Store, e.Config),
+		ExternalLookups:    e.Config.ExternalLookups(),
+		TransitionsTimeout: e.Config.TransitionsTimeouts(),
+		TransitionsMaxAge:  e.Config.TransitionsMaxAges(),
+		Sleep:              e.Sleep,
 	})
 	if ferr := syncFailure(results, err); ferr != nil {
 		return fmt.Errorf("tick: %w", ferr)

@@ -73,11 +73,13 @@ func runSync(ctx context.Context, cmd *cobra.Command, full bool, scope scopeFlag
 	}
 	now := nowUTC()
 	results, syncErr := syncer.Sync(ctx, st, srcs, now, syncer.Options{
-		Full:            full,
-		Only:            only,
-		FullSyncEvery:   cfg.Defaults.FullSyncEvery,
-		AfterSync:       backlog.Hook(st, cfg),
-		ExternalLookups: cfg.ExternalLookups(),
+		Full:               full,
+		Only:               only,
+		FullSyncEvery:      cfg.Defaults.FullSyncEvery,
+		AfterSync:          backlog.Hook(st, cfg),
+		ExternalLookups:    cfg.ExternalLookups(),
+		TransitionsTimeout: cfg.TransitionsTimeouts(),
+		TransitionsMaxAge:  cfg.TransitionsMaxAges(),
 	})
 	writeErr := errors.Join(printResults(cmd, results, asJSON), writeSyncWarnings(cmd.ErrOrStderr(), "sync", results))
 	var recordErr error

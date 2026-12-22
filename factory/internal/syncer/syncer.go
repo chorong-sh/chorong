@@ -31,6 +31,17 @@ type Options struct {
 	// mirror its sync fetches by id. A source not in the map fetches none
 	// and its external blocker records are left as they are.
 	ExternalLookups map[string]int
+	// TransitionsTimeout maps a source key to the per-call timeout (including
+	// retries) for workflow transition lookups. Absent or non-positive values
+	// use DefaultTransitionsTimeout.
+	TransitionsTimeout map[string]time.Duration
+	// TransitionsMaxAge maps a source key to how long cached workflow
+	// transitions are reused before sync refetches them. Absent keys use
+	// DefaultTransitionsMaxAge; an explicit 0 disables cache reuse.
+	TransitionsMaxAge map[string]time.Duration
+	// Sleep waits between transition retry attempts. Nil sleeps with a
+	// context-aware timer.
+	Sleep func(context.Context, time.Duration) error
 }
 
 // Result is the outcome of syncing one source.
@@ -162,7 +173,7 @@ func syncOne(ctx context.Context, st *store.Store, name string, src source.Sourc
 		}
 		res.External = &ext
 	}
-	if err := refreshWorkflows(ctx, st, name, src, full, now); err != nil {
+	if err := refreshWorkflows(ctx, st, name, src, full, now, opts); err != nil {
 		res.Err = err
 		return res
 	}

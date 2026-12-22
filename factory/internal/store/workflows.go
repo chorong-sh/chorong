@@ -57,6 +57,48 @@ func (s *Store) WorkflowTransitions(ctx context.Context, sourceName string) (out
 	return out, nil
 }
 
+// WorkflowTransitionTimes returns the fetched_at timestamp for each cached
+// (project, workflow, from_status) row in sourceName. When no rows exist, the
+// returned map is empty.
+func (s *Store) WorkflowTransitionTimes(ctx context.Context, sourceName string) (out map[source.WorkflowKey]map[string]time.Time, err error) {
+	if sourceName == "" {
+		return nil, errors.New("workflow transition times: expected a non-empty source, found empty")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT project, workflow, from_status, fetched_at
+		FROM workflow_transitions
+		WHERE source = ?`, sourceName)
+	if err != nil {
+		return nil, fmt.Errorf("workflow transition times %s: %w", sourceName, err)
+	}
+	defer func() { err = closeRows(rows, err) }()
+	out = make(map[source.WorkflowKey]map[string]time.Time)
+	for rows.Next() {
+		var (
+			project    string
+			workflow   string
+			fromStatus string
+			fetched    string
+		)
+		if err := rows.Scan(&project, &workflow, &fromStatus, &fetched); err != nil {
+			return nil, fmt.Errorf("workflow transition times %s: %w", sourceName, err)
+		}
+		at, err := parseTime("workflow_transitions.fetched_at", fetched)
+		if err != nil {
+			return nil, fmt.Errorf("workflow transition times %s: %w", sourceName, err)
+		}
+		wk := source.WorkflowKey{Project: project, Workflow: workflow}
+		if out[wk] == nil {
+			out[wk] = make(map[string]time.Time)
+		}
+		out[wk][fromStatus] = at
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("workflow transition times %s: %w", sourceName, err)
+	}
+	return out, nil
+}
+
 // ReplaceWorkflowTransitions replaces every cached workflow transition row for
 // sourceName with graphs.
 func (s *Store) ReplaceWorkflowTransitions(ctx context.Context, sourceName string, graphs map[source.WorkflowKey]source.WorkflowGraph, fetchedAt time.Time) error {

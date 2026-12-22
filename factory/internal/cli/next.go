@@ -176,10 +176,12 @@ func syncBeforeNext(ctx context.Context, cmd *cobra.Command, cfg *config.Config,
 		return err
 	}
 	results, err := syncer.Sync(ctx, st, srcs, nowUTC(), syncer.Options{
-		Only:            only,
-		FullSyncEvery:   cfg.Defaults.FullSyncEvery,
-		AfterSync:       backlog.Hook(st, cfg),
-		ExternalLookups: cfg.ExternalLookups(),
+		Only:               only,
+		FullSyncEvery:      cfg.Defaults.FullSyncEvery,
+		AfterSync:          backlog.Hook(st, cfg),
+		ExternalLookups:    cfg.ExternalLookups(),
+		TransitionsTimeout: cfg.TransitionsTimeouts(),
+		TransitionsMaxAge:  cfg.TransitionsMaxAges(),
 	})
 	if err != nil {
 		return err //nolint:wrapcheck // propagate context cancellation

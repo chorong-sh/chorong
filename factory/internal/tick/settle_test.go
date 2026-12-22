@@ -2838,3 +2838,80 @@ func TestSettleScopedToOnlySource(t *testing.T) {
 		}
 	})
 }
+
+type slowTransitionsSource struct {
+	*memSource
+	fn func(ctx context.Context, id string) ([]source.Transition, error)
+}
+
+func (s *slowTransitionsSource) Transitions(ctx context.Context, id string) ([]source.Transition, error) {
+	return s.fn(ctx, id)
+}
+
+func TestSettleSurvivesHangingTransitionsCallAndSettlesOtherItems(t *testing.T) {
+	ctx := context.Background()
+	itemSlow := readyItem("PRJ-1", "Slow transitions")
+	itemSlow.State = "To Do"
+	itemSettle := readyItem("PRJ-2", "Ready to settle")
+	itemSettle.State = "Selected"
+
+	env := newTickEnv(t, []source.Item{itemSlow, itemSettle}, true, true)
+	wk := source.WorkflowKey{Project: "PRJ", Workflow: "Task"}
+	oldToDo := []source.Transition{{ID: "11", Name: "Old Select", To: "Selected"}}
+	if err := env.st.UpsertWorkflowTransitions(ctx, "jira:acme", map[source.WorkflowKey]source.WorkflowGraph{
+		wk: {"To Do": oldToDo},
+	}, env.now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapped := &slowTransitionsSource{
+		memSource: env.src,
+		fn: func(callCtx context.Context, id string) ([]source.Transition, error) {
+			if id == "PRJ-1" {
+				<-callCtx.Done()
+				return nil, callCtx.Err()
+			}
+			return []source.Transition{{ID: "21", Name: "Start", To: "In Progress"}}, nil
+		},
+	}
+	env.eng.Sources["jira:acme"] = wrapped
+
+	perCall := 40 * time.Millisecond
+	env.eng.Config.Sources[0].TransitionsTimeout = &perCall
+	env.eng.SettleStepTimeout = time.Second
+	env.eng.SettleTimeout = 2 * time.Second
+
+	env.herd.tabs = []herdr.Tab{{
+		ID: "w1:t2", WorkspaceID: "w1", Label: "PRJ-2",
+		AgentStatus: herdr.AgentStatusIdle, PaneCount: 1,
+	}}
+	env.pulls.merged = ghPR("[PRJ-2] ship")
+	seedClaim(t, env.st, "PRJ-2", store.Started, env.now, "w1:t2", "w1")
+
+	var logs bytes.Buffer
+	restoreLogs := captureLog(t, &logs)
+	defer restoreLogs()
+
+	if err := env.eng.Settle(ctx, nil); err != nil {
+		t.Fatalf("Settle() error = %v, want nil", err)
+	}
+	if !strings.Contains(logs.String(), "PRJ-1") {
+		t.Fatalf("logs = %q, want warning naming PRJ-1", logs.String())
+	}
+	if got := env.src.finishIDs(); len(got) != 1 || got[0] != "PRJ-2" {
+		t.Fatalf("finishes = %v, want [PRJ-2]", got)
+	}
+	if got := claimRow(t, env.st, "PRJ-2"); got.State != store.Done {
+		t.Fatalf("PRJ-2 claim state = %s, want done", got.State)
+	}
+	cached, err := env.st.WorkflowTransitions(ctx, "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cached[wk]["To Do"]; len(got) != 1 || got[0].ID != "11" {
+		t.Fatalf("cached To Do = %+v, want preserved old transition 11", got)
+	}
+	if got := cached[wk]["Selected"]; len(got) != 1 || got[0].ID != "21" {
+		t.Fatalf("cached Selected = %+v, want refreshed transition 21", got)
+	}
+}

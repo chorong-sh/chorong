@@ -2162,3 +2162,112 @@ func TestGitRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadTransitionsSyncConfig(t *testing.T) {
+	t.Run("defaults when omitted", func(t *testing.T) {
+		doc := tomlDoc(append(githubLines(), jiraLines()...))
+		cfg, err := newFake(t).load(doc)
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.Sync.TransitionsTimeout != config.DefaultTransitionsTimeout {
+			t.Fatalf("Sync.TransitionsTimeout = %v, want %v", cfg.Sync.TransitionsTimeout, config.DefaultTransitionsTimeout)
+		}
+		if cfg.Sync.EffectiveTransitionsMaxAge() != config.DefaultTransitionsMaxAge {
+			t.Fatalf("Sync.EffectiveTransitionsMaxAge() = %v, want %v", cfg.Sync.EffectiveTransitionsMaxAge(), config.DefaultTransitionsMaxAge)
+		}
+		timeouts := cfg.TransitionsTimeouts()
+		if timeouts["jira:acme"] != config.DefaultTransitionsTimeout || timeouts["github:experimental"] != config.DefaultTransitionsTimeout {
+			t.Fatalf("TransitionsTimeouts() = %+v", timeouts)
+		}
+		ages := cfg.TransitionsMaxAges()
+		if ages["jira:acme"] != config.DefaultTransitionsMaxAge || ages["github:experimental"] != config.DefaultTransitionsMaxAge {
+			t.Fatalf("TransitionsMaxAges() = %+v", ages)
+		}
+	})
+
+	t.Run("top-level and per-source overrides", func(t *testing.T) {
+		lines := []string{
+			"[sync]",
+			`transitions_timeout = "15s"`,
+			`transitions_max_age = "6h"`,
+			"",
+		}
+		lines = append(lines, githubLines()...)
+		jira := append([]string{}, jiraLines()...)
+		jira = append(jira,
+			`transitions_timeout = "4s"`,
+			`transitions_max_age = "0s"`,
+		)
+		lines = append(lines, jira...)
+		cfg, err := newFake(t).load(tomlDoc(lines))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		timeouts := cfg.TransitionsTimeouts()
+		if timeouts["github:experimental"] != 15*time.Second {
+			t.Fatalf("github timeout = %v, want 15s", timeouts["github:experimental"])
+		}
+		if timeouts["jira:acme"] != 4*time.Second {
+			t.Fatalf("jira timeout = %v, want 4s", timeouts["jira:acme"])
+		}
+		ages := cfg.TransitionsMaxAges()
+		if ages["github:experimental"] != 6*time.Hour {
+			t.Fatalf("github max_age = %v, want 6h", ages["github:experimental"])
+		}
+		if ages["jira:acme"] != 0 {
+			t.Fatalf("jira max_age = %v, want 0", ages["jira:acme"])
+		}
+	})
+
+	t.Run("validation rejects bad durations", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			sync    []string
+			extra   []string
+			wantErr string
+		}{
+			{
+				name:    "sync zero timeout",
+				sync:    []string{"[sync]", `transitions_timeout = "0s"`},
+				wantErr: "sync.transitions_timeout: expected a positive duration",
+			},
+			{
+				name:    "sync negative timeout",
+				sync:    []string{"[sync]", `transitions_timeout = "-5s"`},
+				wantErr: "sync.transitions_timeout: expected a positive duration",
+			},
+			{
+				name:    "sync invalid timeout",
+				sync:    []string{"[sync]", `transitions_timeout = "soon"`},
+				wantErr: "sync.transitions_timeout: expected a duration",
+			},
+			{
+				name:    "sync negative max_age",
+				sync:    []string{"[sync]", `transitions_max_age = "-1m"`},
+				wantErr: "sync.transitions_max_age: expected a non-negative duration",
+			},
+			{
+				name:    "source zero timeout",
+				extra:   []string{`transitions_timeout = "0s"`},
+				wantErr: `source "acme" field "transitions_timeout": expected a positive duration`,
+			},
+			{
+				name:    "source negative max_age",
+				extra:   []string{`transitions_max_age = "-10s"`},
+				wantErr: `source "acme" field "transitions_max_age": expected a non-negative duration`,
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				lines := append([]string{}, tc.sync...)
+				lines = append(lines, jiraLines()...)
+				lines = append(lines, tc.extra...)
+				_, err := newFake(t).load(tomlDoc(lines))
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Load() error = %v, want substring %q", err, tc.wantErr)
+				}
+			})
+		}
+	})
+}

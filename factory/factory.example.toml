@@ -29,6 +29,8 @@ dry_run            = true # tick/start need --apply unless false
 # max_age = "15m" # 0, the default, never auto-syncs. A source max_age overrides this.
 # next, show, priorities, and doctor sync a source older than max_age, then answer.
 # --no-sync skips that refresh. A failed refresh warns and still answers.
+# transitions_timeout = "10s" # per-call timeout (including retries) for workflow transition lookups; overridable per source.
+# transitions_max_age = "24h" # reuse cached workflow transitions younger than this; "0s" refetches every sync; overridable per source.
 
 # [[agent_rule]]
 # name = "cheap" # optional; claims and factory stats show it, else the first label or effort
@@ -126,6 +128,9 @@ claim_status     = "In Progress"
 # used when more than one transition lands in claim_status and no single
 # transition is named claim_status. A value that does not land there errors.
 # claim_transition = "start work"
+# Optional per-source sync transition settings (override [sync]):
+# transitions_timeout = "10s"
+# transitions_max_age = "24h"
 # Optional per-project claim overrides when one source spans multiple projects:
 #   [source.claim.projects.OPS]
 #   status = "Doing"

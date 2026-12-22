@@ -76,6 +76,73 @@ func TestWorkflowTransitionsRoundTripAndPrune(t *testing.T) {
 	}
 }
 
+func TestWorkflowTransitionTimes(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	t1 := t0.Add(15 * time.Minute)
+	prjTask := source.WorkflowKey{Project: "PRJ", Workflow: "Task"}
+	opsTask := source.WorkflowKey{Project: "OPS", Workflow: "Task"}
+
+	times, err := st.WorkflowTransitionTimes(ctx, "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(times) != 0 {
+		t.Fatalf("empty WorkflowTransitionTimes() = %+v, want empty", times)
+	}
+
+	initial := map[source.WorkflowKey]source.WorkflowGraph{
+		prjTask: {
+			"To Do":    {{ID: "11", Name: "Select", To: "Selected"}},
+			"Selected": {{ID: "21", Name: "Start", To: "In Progress"}},
+		},
+		opsTask: {
+			"To Do": {{ID: "31", Name: "Doing", To: "Doing"}},
+		},
+	}
+	if err := st.UpsertWorkflowTransitions(ctx, "jira:acme", initial, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Updating only one status updates only its fetched_at timestamp.
+	if err := st.UpsertWorkflowTransitions(ctx, "jira:acme", map[source.WorkflowKey]source.WorkflowGraph{
+		prjTask: {"To Do": {{ID: "12", Name: "Fast", To: "In Progress"}}},
+	}, t1); err != nil {
+		t.Fatal(err)
+	}
+
+	times, err = st.WorkflowTransitionTimes(ctx, "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := times[prjTask]["To Do"]; !got.Equal(t1) {
+		t.Fatalf("PRJ/Task To Do fetched_at = %v, want %v", got, t1)
+	}
+	if got := times[prjTask]["Selected"]; !got.Equal(t0) {
+		t.Fatalf("PRJ/Task Selected fetched_at = %v, want %v", got, t0)
+	}
+	if got := times[opsTask]["To Do"]; !got.Equal(t0) {
+		t.Fatalf("OPS/Task To Do fetched_at = %v, want %v", got, t0)
+	}
+
+	if err := st.PruneWorkflowTransitions(ctx, "jira:acme", map[source.WorkflowKey]bool{prjTask: true}); err != nil {
+		t.Fatal(err)
+	}
+	times, err = st.WorkflowTransitionTimes(ctx, "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := times[opsTask]; exists {
+		t.Fatalf("expected pruned opsTask to disappear from WorkflowTransitionTimes, got %+v", times)
+	}
+}
+
 func TestClaimPathPreservedAcrossUpdates(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "factory.db"))
