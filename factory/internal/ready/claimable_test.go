@@ -174,4 +174,93 @@ func TestCheckClaimable(t *testing.T) {
 		}
 		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from Not Started; available: To Do, Cancelled")
 	})
+
+	t.Run("release-state merged status before to-do picks to-do", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "10", Name: "Merge", To: "Release Merged"},
+					{ID: "11", Name: "Valid", To: "To Do"},
+				},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if !got.Ready {
+			t.Fatalf("Ready = false, checks = %+v", got.Checks)
+		}
+		assertRule(t, got, RuleClaimable, true, "unknown beyond To Do")
+	})
+
+	t.Run("unrelated non-terminal status fails claimable", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		cfg.ReadyStatuses = []string{"Not Started"}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Hold", To: "On Hold"}},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from Not Started; available: On Hold")
+	})
+
+	t.Run("configured never_traverse skips even sole unknown frontier", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ReadyStatuses = []string{"Not Started"}
+		cfg.Claim = config.Claim{
+			MarkInProgress: true,
+			Status:         "In Progress",
+			NeverTraverse:  []string{"To Do"},
+		}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from Not Started; available: To Do")
+	})
+
+	t.Run("multiple unknown frontiers pick one with known transitions to target in sibling workflow", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		cfg.ReadyStatuses = []string{"Not Started"}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "11", Name: "Mark Ready", To: "Ready"},
+					{ID: "12", Name: "Valid", To: "To Do"},
+				},
+			},
+			{Project: "PRJ", Workflow: "Task"}: {
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if !got.Ready {
+			t.Fatalf("Ready = false, checks = %+v", got.Checks)
+		}
+		assertRule(t, got, RuleClaimable, true, "unknown beyond To Do")
+	})
 }

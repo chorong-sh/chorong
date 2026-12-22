@@ -544,6 +544,16 @@ func TestStartPerTypeWorkflowShapesNoRegressions(t *testing.T) {
 	t.Run("three-step unknown chain learns each intermediate status and records full path", func(t *testing.T) {
 		h := newWorkflowHarness(t)
 		h.starter.Cfg.ReadyStatuses = []string{"Backlog", "Triage", "To Do"}
+		h.starter.Cfg.Claim = config.Claim{
+			RequireLeaf:          true,
+			RequireUnblocked:     true,
+			Assign:               true,
+			OwnershipRule:        config.OwnershipUnassignedOrMe,
+			MarkInProgress:       true,
+			InProgressRule:       config.InProgressBlock,
+			Status:               "In Progress",
+			AllowedIntermediates: []string{"Triage", "To Do"},
+		}
 		it := h.src.inner.Items[h.id]
 		it.Type = "Improvement"
 		it.State = "Backlog"
@@ -577,6 +587,161 @@ func TestStartPerTypeWorkflowShapesNoRegressions(t *testing.T) {
 		}
 		if !strings.Contains(h.out.String(), "claimed via: Backlog -> Triage -> To Do -> In Progress") {
 			t.Fatalf("output missing full claimed via:\n%s", h.out.String())
+		}
+	})
+}
+
+func TestStartNeverStepsThroughMergedUnrelatedOrForbiddenStatus(t *testing.T) {
+	t.Run("release-state merged listed before to-do steps through to-do only", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it := h.src.inner.Items[h.id]
+		it.Type = "Bug"
+		it.State = "Not Started"
+		h.src.inner.Items[h.id] = it
+		h.snap.Items[h.id] = it
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "10", Name: "Merge Release", To: "Release Merged"},
+					{ID: "11", Name: "Mark Invalid", To: "Invalid"},
+					{ID: "12", Name: "Valid", To: "To Do"},
+				},
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		}
+		h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": h.src.inner.Workflows[source.WorkflowKey{Project: "PRJ", Workflow: "Bug"}]["Not Started"],
+			},
+		}
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		if err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		steps := h.src.inner.AppliedTransitions[h.id]
+		if len(steps) != 2 || steps[0].To != "To Do" || steps[1].To != "In Progress" {
+			t.Fatalf("applied steps = %+v, want Not Started -> To Do -> In Progress", steps)
+		}
+	})
+
+	t.Run("configured never_traverse refuses before any write", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Not Started"}
+		h.starter.Cfg.Claim = config.Claim{
+			RequireLeaf:      true,
+			RequireUnblocked: true,
+			Assign:           true,
+			OwnershipRule:    config.OwnershipUnassignedOrMe,
+			MarkInProgress:   true,
+			InProgressRule:   config.InProgressBlock,
+			Status:           "In Progress",
+			NeverTraverse:    []string{"To Do"},
+		}
+		it := h.src.inner.Items[h.id]
+		it.Type = "Bug"
+		it.State = "Not Started"
+		h.src.inner.Items[h.id] = it
+		h.snap.Items[h.id] = it
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+				"To Do":       {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		}
+		h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+			},
+		}
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true})
+		if err == nil {
+			t.Fatal("Start() = nil, want refusal")
+		}
+		if h.src.inner.Items[h.id].State != "Not Started" || len(h.src.inner.AppliedTransitions[h.id]) != 0 {
+			t.Fatalf("item mutated on refusal: state=%q steps=%+v", h.src.inner.Items[h.id].State, h.src.inner.AppliedTransitions[h.id])
+		}
+	})
+
+	t.Run("unrelated non-terminal status refuses before any write", func(t *testing.T) {
+		for _, force := range []bool{false, true} {
+			name := "normal"
+			if force {
+				name = "force"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newWorkflowHarness(t)
+				h.starter.Cfg.ReadyStatuses = []string{"Not Started"}
+				it := h.src.inner.Items[h.id]
+				it.Type = "Bug"
+				it.State = "Not Started"
+				h.src.inner.Items[h.id] = it
+				h.snap.Items[h.id] = it
+
+				h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+					{Project: "PRJ", Workflow: "Bug"}: {
+						"Not Started": {{ID: "11", Name: "Hold", To: "On Hold"}},
+					},
+				}
+				h.snap.Workflows = h.src.inner.Workflows
+				h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+				err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true, Force: force})
+				if err == nil {
+					t.Fatal("Start() = nil, want refusal")
+				}
+				if !strings.Contains(err.Error(), "available: On Hold") {
+					t.Fatalf("err = %v, want available: On Hold", err)
+				}
+				if h.src.inner.Items[h.id].State != "Not Started" || len(h.src.inner.AppliedTransitions[h.id]) != 0 {
+					t.Fatalf("item mutated on refusal: state=%q steps=%+v", h.src.inner.Items[h.id].State, h.src.inner.AppliedTransitions[h.id])
+				}
+			})
+		}
+	})
+
+	t.Run("several unknown frontiers prefer one with known transitions to target", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it := h.src.inner.Items[h.id]
+		it.Type = "Bug"
+		it.State = "Not Started"
+		h.src.inner.Items[h.id] = it
+		h.snap.Items[h.id] = it
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "11", Name: "Mark Ready", To: "Ready"},
+					{ID: "12", Name: "Valid", To: "To Do"},
+				},
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+			{Project: "PRJ", Workflow: "Task"}: {
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		}
+		h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": h.src.inner.Workflows[source.WorkflowKey{Project: "PRJ", Workflow: "Bug"}]["Not Started"],
+			},
+			{Project: "PRJ", Workflow: "Task"}: {
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		}
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		if err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		steps := h.src.inner.AppliedTransitions[h.id]
+		if len(steps) != 2 || steps[0].To != "To Do" || steps[1].To != "In Progress" {
+			t.Fatalf("applied steps = %+v, want Not Started -> To Do -> In Progress", steps)
 		}
 	})
 }

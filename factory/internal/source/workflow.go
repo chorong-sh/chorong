@@ -92,10 +92,11 @@ func FormatClaimPath(statuses []string) string {
 // NoClaimPathError reports that no valid forward transition path reaches the
 // desired claim target from the item's current status.
 type NoClaimPathError struct {
-	Target    string
-	From      string
-	Mirror    string
-	Available []string
+	Target     string
+	From       string
+	Mirror     string
+	Available  []string
+	Candidates []string
 }
 
 func (e *NoClaimPathError) Error() string {
@@ -104,12 +105,19 @@ func (e *NoClaimPathError) Error() string {
 		avail = strings.Join(e.Available, ", ")
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "no transition to %s", e.Target)
+	if len(e.Candidates) > 0 {
+		fmt.Fprintf(&b, "no unambiguous transition to %s", e.Target)
+	} else {
+		fmt.Fprintf(&b, "no transition to %s", e.Target)
+	}
 	if e.From != "" {
 		fmt.Fprintf(&b, " from %s", e.From)
 	}
 	if e.Mirror != "" && e.Mirror != e.From {
 		fmt.Fprintf(&b, " (mirror: %s)", e.Mirror)
+	}
+	if len(e.Candidates) > 0 {
+		fmt.Fprintf(&b, "; candidates: %s", strings.Join(e.Candidates, ", "))
 	}
 	fmt.Fprintf(&b, "; available: %s", avail)
 	return b.String()
@@ -223,6 +231,12 @@ var terminalTokens = map[string]struct{}{
 	"declined":  {},
 	"obsolete":  {},
 	"duplicate": {},
+	"merged":    {},
+	"released":  {},
+	"invalid":   {},
+	"wontfix":   {},
+	"wontdo":    {},
+	"wont":      {},
 }
 
 var terminalPhrases = map[string]struct{}{
@@ -232,9 +246,54 @@ var terminalPhrases = map[string]struct{}{
 	"wont fix":  {},
 }
 
-// IsTerminalStatus reports whether a status is a terminal/closed/rejected
-// status that multi-step claims must never traverse through as an intermediate
-// step.
+var toDoStatusPhrases = map[string]struct{}{
+	"to do":                       {},
+	"todo":                        {},
+	"ready":                       {},
+	"ready for dev":               {},
+	"ready for development":       {},
+	"ready for work":              {},
+	"ready for engineering":       {},
+	"ready for implementation":    {},
+	"ready for pickup":            {},
+	"ready for sprint":            {},
+	"ready to start":              {},
+	"ready to work":               {},
+	"ready to develop":            {},
+	"ready to implement":          {},
+	"ready to begin":              {},
+	"dev ready":                   {},
+	"development ready":           {},
+	"selected":                    {},
+	"selected for development":    {},
+	"selected for dev":            {},
+	"selected for work":           {},
+	"selected for sprint":         {},
+	"selected for engineering":    {},
+	"selected for implementation": {},
+}
+
+var validateTransitionPhrases = map[string]struct{}{
+	"valid":                  {},
+	"validate":               {},
+	"validated":              {},
+	"mark valid":             {},
+	"mark as valid":          {},
+	"confirm valid":          {},
+	"select":                 {},
+	"select for development": {},
+	"select for dev":         {},
+	"select for work":        {},
+	"select for sprint":      {},
+	"mark ready":             {},
+	"move to ready":          {},
+	"move to to do":          {},
+	"move to todo":           {},
+}
+
+// IsTerminalStatus reports whether a status is a terminal/closed/rejected/
+// merged/released/invalid/won't-style status that multi-step claims must never
+// traverse through as an intermediate step.
 func IsTerminalStatus(name string, toDone bool) bool {
 	if toDone {
 		return true
@@ -246,12 +305,48 @@ func IsTerminalStatus(name string, toDone bool) bool {
 	if _, ok := terminalPhrases[lower]; ok {
 		return true
 	}
-	for _, tok := range splitWords(lower) {
+	words := splitWords(lower)
+	for i, tok := range words {
 		if _, ok := terminalTokens[tok]; ok {
+			return true
+		}
+		if tok == "won" && i+1 < len(words) && words[i+1] == "t" {
 			return true
 		}
 	}
 	return false
+}
+
+func isToDoStyleStatus(name string) bool {
+	words := splitWords(strings.ToLower(strings.TrimSpace(name)))
+	if len(words) == 0 {
+		return false
+	}
+	joined := strings.Join(words, " ")
+	if _, ok := toDoStatusPhrases[joined]; ok {
+		return true
+	}
+	for i, w := range words {
+		if w == "todo" || (w == "to" && i+1 < len(words) && words[i+1] == "do") {
+			return true
+		}
+	}
+	return false
+}
+
+func isToDoOrValidateTransition(tr Transition) bool {
+	if isToDoStyleStatus(tr.To) {
+		return true
+	}
+	words := splitWords(strings.ToLower(strings.TrimSpace(tr.Name)))
+	if len(words) == 0 {
+		return false
+	}
+	joined := strings.Join(words, " ")
+	if _, ok := validateTransitionPhrases[joined]; ok {
+		return true
+	}
+	return isToDoStyleStatus(tr.Name)
 }
 
 func splitWords(s string) []string {
@@ -260,47 +355,75 @@ func splitWords(s string) []string {
 	})
 }
 
+// ClaimPathOptions configures intermediate-step filtering and unknown-beyond
+// selection for FindClaimPathWithOptions.
+type ClaimPathOptions struct {
+	// Exclude lists statuses already visited in a live claim (never revisited).
+	Exclude map[string]bool
+	// NeverTraverse lists statuses that multi-step claims must never traverse
+	// as intermediate steps (matched case-insensitively).
+	NeverTraverse []string
+	// AllowedIntermediates, when non-nil, restricts intermediate steps strictly
+	// to transitions whose target status, transition name, or transition ID
+	// matches an entry in this list (matched case-insensitively). An explicit
+	// non-nil empty slice disallows all intermediate steps.
+	AllowedIntermediates []string
+	// HintGraphs are additional cached workflow graphs (for example sibling
+	// workflows in the same project) consulted only when choosing among
+	// unknown-beyond frontiers to prefer a status that already has known
+	// transitions leading to the target.
+	HintGraphs []WorkflowGraph
+}
+
 // FindClaimPath finds the shortest forward-only sequence of transitions from
 // startStatus to targetStatus (or to a transition matching targetTransition
-// when targetStatus is empty) in graph.
+// when targetStatus is empty) in graph using strict default intermediate rules.
 //
 // Direct transitions (1 step) follow the standard claim_transition selection
 // rules. Multi-step paths use breadth-first search, never traversing through
-// terminal statuses (done, closed, rejected, etc.) and never revisiting a
-// status. When no known path reaches the target but a forward step leads to a
-// non-terminal status whose outgoing transitions are absent from graph, it
-// returns the shortest prefix path with UnknownBeyond set to that status. When
-// no path or unknown forward frontier exists, it returns *NoClaimPathError
-// naming the target and available statuses.
+// terminal-looking or unrelated statuses and never revisiting a status. When
+// no known path reaches the target but a uniquely eligible intermediate step
+// leads to a status whose outgoing transitions are absent from graph, it
+// returns that prefix path with UnknownBeyond set. Otherwise it returns
+// *NoClaimPathError naming the target and available statuses.
 func FindClaimPath(startStatus, targetStatus, targetTransition string, graph WorkflowGraph) (ClaimPath, error) {
-	return FindClaimPathExcluding(startStatus, targetStatus, targetTransition, graph, nil)
+	return FindClaimPathWithOptions(startStatus, targetStatus, targetTransition, graph, ClaimPathOptions{})
 }
 
 // FindClaimPathExcluding behaves like FindClaimPath while refusing to traverse
 // into any status present in exclude (such as statuses already visited during
 // a live multi-step claim).
 func FindClaimPathExcluding(startStatus, targetStatus, targetTransition string, graph WorkflowGraph, exclude map[string]bool) (ClaimPath, error) {
+	return FindClaimPathWithOptions(startStatus, targetStatus, targetTransition, graph, ClaimPathOptions{
+		Exclude: exclude,
+	})
+}
+
+type claimSearchNode struct {
+	status string
+	steps  []ClaimStep
+}
+
+// FindClaimPathWithOptions finds the shortest forward-only sequence of
+// transitions from startStatus to targetStatus (or targetTransition) in graph
+// under opts.
+func FindClaimPathWithOptions(startStatus, targetStatus, targetTransition string, graph WorkflowGraph, opts ClaimPathOptions) (ClaimPath, error) {
 	if targetStatus != "" && startStatus == targetStatus {
 		return ClaimPath{Start: startStatus, Target: targetStatus}, nil
 	}
 
-	type node struct {
-		status string
-		steps  []ClaimStep
-	}
-
-	queue := []node{{status: startStatus}}
-	visited := make(map[string]bool, len(exclude)+1)
-	for st, skip := range exclude {
+	queue := []claimSearchNode{{status: startStatus}}
+	visited := make(map[string]bool, len(opts.Exclude)+1)
+	for st, skip := range opts.Exclude {
 		if skip {
 			visited[st] = true
 		}
 	}
 	visited[startStatus] = true
 	var (
-		available    []string
-		seenAvail    = map[string]struct{}{}
-		firstUnknown *node
+		available []string
+		seenAvail = map[string]struct{}{}
+		unknowns  []claimSearchNode
 	)
 	recordAvail := func(tr Transition) {
 		label := tr.To
@@ -326,9 +449,8 @@ func FindClaimPathExcluding(startStatus, targetStatus, targetTransition string, 
 		queue = queue[1:]
 		trs, known := graph[cur.status]
 		if !known {
-			if len(cur.steps) > 0 && firstUnknown == nil {
-				cp := cur
-				firstUnknown = &cp
+			if len(cur.steps) > 0 {
+				unknowns = append(unknowns, cur)
 			}
 			continue
 		}
@@ -352,12 +474,12 @@ func FindClaimPathExcluding(startStatus, targetStatus, targetTransition string, 
 				Steps:  steps,
 			}, nil
 		}
-		// Enqueue non-terminal, unvisited intermediate statuses.
+		// Enqueue allowed, non-terminal, unvisited intermediate statuses.
 		for _, tr := range trs {
 			if tr.To != startStatus || cur.status == startStatus {
 				recordAvail(tr)
 			}
-			if tr.To == "" || visited[tr.To] || IsTerminalStatus(tr.To, tr.ToDone) {
+			if tr.To == "" || visited[tr.To] || !isAllowedIntermediate(tr, opts) {
 				continue
 			}
 			visited[tr.To] = true
@@ -366,28 +488,211 @@ func FindClaimPathExcluding(startStatus, targetStatus, targetTransition string, 
 				To:         tr.To,
 				Transition: tr,
 			})
-			queue = append(queue, node{status: tr.To, steps: nextSteps})
+			queue = append(queue, claimSearchNode{status: tr.To, steps: nextSteps})
 		}
-	}
-
-	if firstUnknown != nil {
-		return ClaimPath{
-			Start:         startStatus,
-			Target:        targetStatus,
-			Steps:         firstUnknown.steps,
-			UnknownBeyond: firstUnknown.status,
-		}, nil
 	}
 
 	target := targetStatus
 	if target == "" {
 		target = targetTransition
 	}
+
+	if len(unknowns) > 0 {
+		chosen, ambiguous := selectUnknownBeyond(startStatus, targetStatus, targetTransition, unknowns, opts)
+		if chosen != nil {
+			return ClaimPath{
+				Start:         startStatus,
+				Target:        targetStatus,
+				Steps:         chosen.steps,
+				UnknownBeyond: chosen.status,
+			}, nil
+		}
+		return ClaimPath{}, &NoClaimPathError{
+			Target:     target,
+			From:       startStatus,
+			Available:  available,
+			Candidates: ambiguous,
+		}
+	}
+
 	return ClaimPath{}, &NoClaimPathError{
 		Target:    target,
 		From:      startStatus,
 		Available: available,
 	}
+}
+
+func isAllowedIntermediate(tr Transition, opts ClaimPathOptions) bool {
+	if IsTerminalStatus(tr.To, tr.ToDone) {
+		return false
+	}
+	if matchesStatusList(tr.To, opts.NeverTraverse) {
+		return false
+	}
+	if opts.AllowedIntermediates != nil {
+		return allowedIntermediateRank(tr, opts.AllowedIntermediates) >= 0
+	}
+	return isToDoOrValidateTransition(tr)
+}
+
+func matchesStatusList(status string, list []string) bool {
+	for _, entry := range list {
+		if entry != "" && strings.EqualFold(status, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+func allowedIntermediateRank(tr Transition, list []string) int {
+	for i, entry := range list {
+		if entry == "" {
+			continue
+		}
+		if strings.EqualFold(tr.To, entry) ||
+			(tr.Name != "" && strings.EqualFold(tr.Name, entry)) ||
+			(tr.ID != "" && strings.EqualFold(tr.ID, entry)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// selectUnknownBeyond picks a safe unknown-beyond frontier from unknowns:
+//  1. Prefer a candidate that already has known transitions leading to the
+//     target in opts.HintGraphs (shortest total path, breaking ties by
+//     opts.AllowedIntermediates order when configured).
+//  2. Otherwise, when opts.AllowedIntermediates is configured, prefer the
+//     candidate matching the earliest allow-list entry (and fewest steps).
+//  3. Otherwise, allow only a single unambiguous to-do/validate-style frontier
+//     and refuse with the candidate status names when multiple remain.
+func selectUnknownBeyond(
+	startStatus, targetStatus, targetTransition string,
+	unknowns []claimSearchNode,
+	opts ClaimPathOptions,
+) (*claimSearchNode, []string) {
+	if len(opts.HintGraphs) > 0 {
+		var best []claimSearchNode
+		bestTotal := 0
+		for _, u := range unknowns {
+			hintSteps, ok := knownHintSteps(startStatus, targetStatus, targetTransition, u, opts)
+			if !ok {
+				continue
+			}
+			total := len(u.steps) + hintSteps
+			if len(best) == 0 || total < bestTotal {
+				best = []claimSearchNode{u}
+				bestTotal = total
+			} else if total == bestTotal {
+				best = append(best, u)
+			}
+		}
+		if len(best) == 1 {
+			return &best[0], nil
+		}
+		if len(best) > 1 {
+			if len(opts.AllowedIntermediates) > 0 {
+				narrowed := filterByAllowedRank(best, opts.AllowedIntermediates)
+				if len(narrowed) == 1 {
+					return &narrowed[0], nil
+				}
+				return nil, candidateStatuses(narrowed)
+			}
+			return nil, candidateStatuses(best)
+		}
+	}
+
+	if opts.AllowedIntermediates != nil {
+		narrowed := filterByAllowedRank(unknowns, opts.AllowedIntermediates)
+		narrowed = filterByFewestSteps(narrowed)
+		if len(narrowed) == 1 {
+			return &narrowed[0], nil
+		}
+		return nil, candidateStatuses(narrowed)
+	}
+
+	if len(unknowns) == 1 {
+		return &unknowns[0], nil
+	}
+	return nil, candidateStatuses(unknowns)
+}
+
+func knownHintSteps(startStatus, targetStatus, targetTransition string, u claimSearchNode, opts ClaimPathOptions) (int, bool) {
+	prefixVisited := make(map[string]bool, len(opts.Exclude)+len(u.steps)+1)
+	for st, skip := range opts.Exclude {
+		if skip {
+			prefixVisited[st] = true
+		}
+	}
+	prefixVisited[startStatus] = true
+	for _, step := range u.steps {
+		prefixVisited[step.From] = true
+		prefixVisited[step.To] = true
+	}
+	delete(prefixVisited, u.status)
+
+	hintOpts := ClaimPathOptions{
+		Exclude:              prefixVisited,
+		NeverTraverse:        opts.NeverTraverse,
+		AllowedIntermediates: opts.AllowedIntermediates,
+	}
+	best := 0
+	found := false
+	for _, hg := range opts.HintGraphs {
+		if _, exists := hg[u.status]; !exists {
+			continue
+		}
+		p, err := FindClaimPathWithOptions(u.status, targetStatus, targetTransition, hg, hintOpts)
+		if err != nil || p.UnknownBeyond != "" {
+			continue
+		}
+		if !found || len(p.Steps) < best {
+			best = len(p.Steps)
+			found = true
+		}
+	}
+	return best, found
+}
+
+func filterByAllowedRank(nodes []claimSearchNode, allowed []string) []claimSearchNode {
+	var best []claimSearchNode
+	bestRank := -1
+	for _, n := range nodes {
+		if len(n.steps) == 0 {
+			continue
+		}
+		rank := allowedIntermediateRank(n.steps[0].Transition, allowed)
+		if rank < 0 {
+			continue
+		}
+		if bestRank < 0 || rank < bestRank {
+			bestRank = rank
+			best = []claimSearchNode{n}
+		} else if rank == bestRank {
+			best = append(best, n)
+		}
+	}
+	return best
+}
+
+func filterByFewestSteps(nodes []claimSearchNode) []claimSearchNode {
+	var best []claimSearchNode
+	for _, n := range nodes {
+		if len(best) == 0 || len(n.steps) < len(best[0].steps) {
+			best = []claimSearchNode{n}
+		} else if len(n.steps) == len(best[0].steps) {
+			best = append(best, n)
+		}
+	}
+	return best
+}
+
+func candidateStatuses(nodes []claimSearchNode) []string {
+	out := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, n.status)
+	}
+	return out
 }
 
 // selectGoalTransition checks if any transition in list reaches the goal

@@ -509,7 +509,7 @@ func TestLoadClaimProjects(t *testing.T) {
 			{
 				name:    "empty project entry",
 				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]"}),
-				wantErr: `source "acme" claim.projects.OPS: expected status or transition, found neither`,
+				wantErr: `source "acme" claim.projects.OPS: expected status, transition, never_traverse, or allowed_intermediates, found none`,
 			},
 			{
 				name:    "whitespace status",
@@ -531,6 +531,26 @@ func TestLoadClaimProjects(t *testing.T) {
 				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]", `status = "Doing"`, `bogus = "x"`}),
 				wantErr: "unknown key source.claim.projects.OPS.bogus",
 			},
+			{
+				name:    "top level claim rejects never_traverse",
+				lines:   cat([]string{"[claim]", `never_traverse = ["Holding"]`}, jiraLines()),
+				wantErr: "unknown key claim.never_traverse",
+			},
+			{
+				name:    "top level claim rejects allowed_intermediates",
+				lines:   cat([]string{"[claim]", `allowed_intermediates = ["To Do"]`}, jiraLines()),
+				wantErr: "unknown key claim.allowed_intermediates",
+			},
+			{
+				name:    "source never_traverse rejects empty entry",
+				lines:   cat(jiraLines(), []string{"[source.claim]", `never_traverse = [""]`}),
+				wantErr: `source "acme" claim.never_traverse: expected non-empty entries without leading or trailing spaces`,
+			},
+			{
+				name:    "project allowed_intermediates rejects whitespace entry",
+				lines:   cat(jiraLines(), []string{"[source.claim.projects.OPS]", `allowed_intermediates = [" To Do "]`}),
+				wantErr: `source "acme" claim.projects.OPS.allowed_intermediates: expected non-empty entries without leading or trailing spaces`,
+			},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
@@ -539,6 +559,43 @@ func TestLoadClaimProjects(t *testing.T) {
 					t.Fatalf("err = %v, want %q", err, tc.wantErr)
 				}
 			})
+		}
+	})
+
+	t.Run("source and project path policies combine cleanly", func(t *testing.T) {
+		lines := cat(
+			jiraLines(),
+			[]string{
+				"[source.claim]",
+				`never_traverse = ["Merged", "On Hold"]`,
+				`allowed_intermediates = ["To Do", "Ready"]`,
+				"[source.claim.projects.OPS]",
+				`never_traverse = ["Holding"]`,
+				`allowed_intermediates = ["Selected"]`,
+				"[source.claim.projects.DIRECT]",
+				`allowed_intermediates = []`,
+			},
+		)
+		cfg, err := newFake(t).load(tomlDoc(lines))
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim := cfg.Sources[0].Claim
+		// Project with only path rules still inherits source target status.
+		if st, tr, mapped := claim.TargetForProject("OPS"); mapped || st != "In Progress" || tr != "" {
+			t.Fatalf("TargetForProject(OPS) = %q, %q, %v; want fallback In Progress", st, tr, mapped)
+		}
+		never, allowed := claim.PathPolicyForProject("PRJ")
+		if !reflect.DeepEqual(never, []string{"Merged", "On Hold"}) || !reflect.DeepEqual(allowed, []string{"To Do", "Ready"}) {
+			t.Fatalf("PathPolicyForProject(PRJ) = (%v, %v)", never, allowed)
+		}
+		never, allowed = claim.PathPolicyForProject("OPS")
+		if !reflect.DeepEqual(never, []string{"Merged", "On Hold", "Holding"}) || !reflect.DeepEqual(allowed, []string{"Selected"}) {
+			t.Fatalf("PathPolicyForProject(OPS) = (%v, %v)", never, allowed)
+		}
+		never, allowed = claim.PathPolicyForProject("DIRECT")
+		if !reflect.DeepEqual(never, []string{"Merged", "On Hold"}) || allowed == nil || len(allowed) != 0 {
+			t.Fatalf("PathPolicyForProject(DIRECT) = (%v, %#v), want non-nil empty allowed", never, allowed)
 		}
 	})
 }

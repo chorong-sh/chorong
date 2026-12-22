@@ -434,6 +434,120 @@ func TestUnknownBeyondNextExplainStartShowAndGraphUpdate(t *testing.T) {
 	}
 }
 
+func TestSafeMultiStepClaimPolicyCLI(t *testing.T) {
+	// PRJ-1 is a Bug in "Not Started" with a merged release status listed first,
+	// plus Ready and To Do. PRJ-2 is a Task already in To Do so sync caches
+	// (PRJ, Task)["To Do"] -> "In Progress" as a sibling hint graph.
+	src := &fake.Source{
+		SourceName: "jira:acme",
+		Account:    "alice",
+		Items: map[string]source.Item{
+			"PRJ-1": rankItem("jira:acme", "PRJ-1", "Bug with merged and multiple frontiers", "Bug", "Not Started", "", "", 1, false, day1, []string{"agent-ready"}),
+			"PRJ-2": rankItem("jira:acme", "PRJ-2", "Task in To Do", "Task", "To Do", "", "", 2, false, day1, []string{"agent-ready"}),
+			"OPS-1": rankItem("jira:acme", "OPS-1", "Unrelated non-terminal only", "Bug", "Not Started", "", "", 3, false, day1, []string{"agent-ready"}),
+		},
+		Workflows: map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "10", Name: "Merge Release", To: "Release Merged"},
+					{ID: "11", Name: "Mark Ready", To: "Ready"},
+					{ID: "12", Name: "Valid", To: "To Do"},
+				},
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+			{Project: "PRJ", Workflow: "Task"}: {
+				"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+			{Project: "OPS", Workflow: "Bug"}: {
+				"Not Started": {{ID: "31", Name: "Hold", To: "On Hold"}},
+				"On Hold":     {{ID: "32", Name: "Resume", To: "In Progress"}},
+			},
+		},
+	}
+	prev := newSource
+	newSource = func(cfg *config.Source, _ Deps) (source.Source, error) {
+		if cfg == nil || cfg.Name != "acme" {
+			return nil, errors.New("unexpected source")
+		}
+		return &cliTransitionsOnlySource{inner: src}, nil
+	}
+	t.Cleanup(func() { newSource = prev })
+	useClaimableExec(t)
+
+	cfgPath := writeClaimableConfig(t, "")
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedCfg := strings.Replace(string(rawCfg), `ready_statuses = ["To Do"]`, `ready_statuses = ["Not Started", "To Do"]`, 1)
+	if err := os.WriteFile(cfgPath, []byte(updatedCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	if _, stderr, code := runCmd(t, "sync", "--config", cfgPath, "--db", dbPath); code != ExitOK {
+		t.Fatalf("sync exit = %d, stderr = %s", code, stderr)
+	}
+
+	// OPS-1 only has unrelated "On Hold" -> excluded from next and refused before any write.
+	stdout, stderr, code := runCmd(t, "next", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("next exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	assertRankedIDs(t, stdout, []string{"PRJ-1", "PRJ-2"})
+	assertAbsent(t, stdout, "OPS-1")
+
+	// PRJ-1 skips Release Merged and picks To Do over Ready using the sibling Task hint.
+	stdout, stderr, code = runCmd(t, "next", "--explain", "PRJ-1", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("explain PRJ-1 exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "PASS claimable  unknown beyond To Do\n") {
+		t.Fatalf("explain PRJ-1 stdout:\n%s", stdout)
+	}
+
+	// start --apply on PRJ-1 takes Not Started -> To Do -> In Progress, never touching Release Merged or Ready.
+	stdout, stderr, code = runCmd(t, "start", "--apply", "--config", cfgPath, "--db", dbPath, "PRJ-1")
+	if code != ExitOK {
+		t.Fatalf("start PRJ-1 exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "claimed via: Not Started -> To Do -> In Progress") {
+		t.Fatalf("start PRJ-1 stdout:\n%s", stdout)
+	}
+
+	// start --apply on OPS-1 refuses before any write.
+	src.Calls = nil
+	_, stderr, code = runCmd(t, "start", "--apply", "--config", cfgPath, "--db", dbPath, "OPS-1")
+	if code == ExitOK {
+		t.Fatal("start OPS-1 succeeded, want refusal")
+	}
+	if !strings.Contains(stderr, "available: On Hold") {
+		t.Fatalf("start OPS-1 stderr = %q", stderr)
+	}
+	if src.Items["OPS-1"].State != "Not Started" || len(src.AppliedTransitions["OPS-1"]) != 0 {
+		t.Fatalf("OPS-1 mutated on refusal: %+v", src.Items["OPS-1"])
+	}
+
+	// With a per-project allowed_intermediates override for OPS, OPS-1 becomes claimable.
+	cfgAllowed := writeClaimableConfig(t, `
+[source.claim.projects.OPS]
+allowed_intermediates = ["On Hold"]
+`)
+	rawAllowed, err := os.ReadFile(cfgAllowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgAllowed, []byte(strings.Replace(string(rawAllowed), `ready_statuses = ["To Do"]`, `ready_statuses = ["Not Started", "To Do"]`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code = runCmd(t, "next", "--explain", "OPS-1", "--config", cfgAllowed, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("explain OPS-1 with allow-list exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "PASS claimable  unknown beyond On Hold\n") {
+		t.Fatalf("explain OPS-1 with allow-list stdout:\n%s", stdout)
+	}
+}
+
 func assertRankedIDs(t *testing.T, stdout string, want []string) {
 	t.Helper()
 	var got []string

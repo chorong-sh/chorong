@@ -278,11 +278,16 @@ func ClaimPathFor(it source.Item, snap Snapshot, cfg config.Source) (source.Clai
 	if targetStatus != "" && it.State == targetStatus {
 		return source.ClaimPath{Start: it.State, Target: targetStatus}, true, nil
 	}
-	graph, ok := workflowGraphFor(snap.Workflows, it)
+	graph, selectedKey, ok := workflowGraphFor(snap.Workflows, it)
 	if !ok {
 		return source.ClaimPath{}, false, nil
 	}
-	path, err := source.FindClaimPath(it.State, targetStatus, targetTransition, graph)
+	neverTraverse, allowedIntermediates := claim.PathPolicyForProject(source.ProjectKey(it.ID))
+	path, err := source.FindClaimPathWithOptions(it.State, targetStatus, targetTransition, graph, source.ClaimPathOptions{
+		NeverTraverse:        neverTraverse,
+		AllowedIntermediates: allowedIntermediates,
+		HintGraphs:           SiblingWorkflowGraphs(snap.Workflows, selectedKey),
+	})
 	if err != nil {
 		var noPath *source.NoClaimPathError
 		if errors.As(err, &noPath) {
@@ -297,8 +302,8 @@ func ClaimPathFor(it source.Item, snap Snapshot, cfg config.Source) (source.Clai
 
 // CheckClaimable verifies that the cached workflow graph for it contains a
 // direct or multi-step forward transition path into the item's effective claim
-// target (per-project mapping or source claim_status), or a forward step to a
-// non-terminal status whose outgoing transitions are not yet in the graph.
+// target (per-project mapping or source claim_status), or a safe forward step
+// to an allowed status whose outgoing transitions are not yet in the graph.
 func CheckClaimable(it source.Item, snap Snapshot, cfg config.Source) Check {
 	path, checked, err := ClaimPathFor(it, snap, cfg)
 	if !checked {
@@ -316,20 +321,46 @@ func CheckClaimable(it source.Item, snap Snapshot, cfg config.Source) Check {
 	return Check{Rule: RuleClaimable, Pass: true}
 }
 
-func workflowGraphFor(workflows map[source.WorkflowKey]source.WorkflowGraph, it source.Item) (source.WorkflowGraph, bool) {
+func workflowGraphFor(workflows map[source.WorkflowKey]source.WorkflowGraph, it source.Item) (source.WorkflowGraph, source.WorkflowKey, bool) {
 	if len(workflows) == 0 {
-		return nil, false
+		return nil, source.WorkflowKey{}, false
 	}
 	wk := source.WorkflowKeyFor(it)
 	if g, ok := workflows[wk]; ok {
-		return g, true
+		return g, wk, true
 	}
 	if wk.Workflow != "" {
-		if g, ok := workflows[source.WorkflowKey{Project: wk.Project}]; ok {
-			return g, true
+		fallback := source.WorkflowKey{Project: wk.Project}
+		if g, ok := workflows[fallback]; ok {
+			return g, fallback, true
 		}
 	}
-	return nil, false
+	return nil, source.WorkflowKey{}, false
+}
+
+// SiblingWorkflowGraphs returns cached workflow graphs from other workflows in
+// the same project as exclude, sorted deterministically by workflow name.
+func SiblingWorkflowGraphs(workflows map[source.WorkflowKey]source.WorkflowGraph, exclude source.WorkflowKey) []source.WorkflowGraph {
+	if len(workflows) <= 1 || exclude.Project == "" {
+		return nil
+	}
+	var keys []source.WorkflowKey
+	for k := range workflows {
+		if k.Project == exclude.Project && k != exclude {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	slices.SortFunc(keys, func(a, b source.WorkflowKey) int {
+		return strings.Compare(a.Workflow, b.Workflow)
+	})
+	out := make([]source.WorkflowGraph, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, workflows[k])
+	}
+	return out
 }
 
 // IsTrustedAuthor reports whether it's author is trusted in snap under cfg:

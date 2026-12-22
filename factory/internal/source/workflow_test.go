@@ -45,7 +45,16 @@ func TestIsTerminalStatus(t *testing.T) {
 		{name: "Cancelled", want: true},
 		{name: "Canceled", want: true},
 		{name: "Won't Do", want: true},
+		{name: "Won't Fix", want: true},
+		{name: "WontFix", want: true},
+		{name: "Won't Implement", want: true},
 		{name: "Closed - Duplicate", want: true},
+		{name: "Merged", want: true},
+		{name: "Release - Merged", want: true},
+		{name: "Released", want: true},
+		{name: "Released to Production", want: true},
+		{name: "Invalid", want: true},
+		{name: "Invalid Bug", want: true},
 		{name: "Custom Final", toDone: true, want: true},
 	}
 	for _, tc := range tests {
@@ -299,6 +308,199 @@ func TestFindClaimPath(t *testing.T) {
 			t.Fatalf("steps = %+v, want 1 step via Restart", path.Steps)
 		}
 	})
+
+	t.Run("release-state merged status before to-do picks to-do and never merged", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "10", Name: "Mark Invalid", To: "Invalid"},
+				{ID: "11", Name: "Merge Release", To: "Release Merged"},
+				{ID: "12", Name: "Valid", To: "To Do"},
+			},
+		}
+		path, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		if err != nil {
+			t.Fatalf("FindClaimPath() error = %v", err)
+		}
+		if len(path.Steps) != 1 || path.Steps[0].To != "To Do" || path.UnknownBeyond != "To Do" {
+			t.Fatalf("path = %+v, want 1 step to To Do (unknown beyond To Do)", path)
+		}
+	})
+
+	t.Run("unrelated non-terminal status refused as unknown-beyond first step", func(t *testing.T) {
+		for _, status := range []string{"On Hold", "Waiting for QA", "Ready for Release", "Needs Info"} {
+			t.Run(status, func(t *testing.T) {
+				graph := WorkflowGraph{
+					"Not Started": {
+						{ID: "11", Name: "Move", To: status},
+					},
+				}
+				_, err := FindClaimPath("Not Started", "In Progress", "", graph)
+				var noPath *NoClaimPathError
+				if !errors.As(err, &noPath) {
+					t.Fatalf("err = %v, want *NoClaimPathError", err)
+				}
+				if !strings.Contains(err.Error(), "available: "+status) {
+					t.Fatalf("err = %q, want available: %s", err.Error(), status)
+				}
+			})
+		}
+	})
+
+	t.Run("unrelated non-terminal status refused in known two-step path", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {{ID: "11", Name: "Hold", To: "On Hold"}},
+			"On Hold":     {{ID: "21", Name: "Resume", To: "In Progress"}},
+		}
+		_, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError", err)
+		}
+		if !strings.Contains(err.Error(), "available: On Hold") {
+			t.Fatalf("err = %q, want available: On Hold", err.Error())
+		}
+	})
+
+	t.Run("ambiguous to-do unknown frontiers without hints or allow-list are refused", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Mark Ready", To: "Ready"},
+				{ID: "12", Name: "Valid", To: "To Do"},
+			},
+		}
+		_, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError", err)
+		}
+		if !strings.Contains(err.Error(), "candidates: Ready, To Do") {
+			t.Fatalf("err = %q, want candidate statuses Ready, To Do", err.Error())
+		}
+	})
+
+	t.Run("never_traverse skips status even when it is the only unknown frontier", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Valid", To: "To Do"},
+			},
+		}
+		_, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			NeverTraverse: []string{"To Do"},
+		})
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError", err)
+		}
+		if !strings.Contains(err.Error(), "available: To Do") {
+			t.Fatalf("err = %q, want available: To Do", err.Error())
+		}
+	})
+
+	t.Run("allow-list restricts intermediates strictly to listed statuses or transitions", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Valid", To: "To Do"},
+				{ID: "12", Name: "Stage", To: "Staging"},
+			},
+			"To Do":   {{ID: "21", Name: "Start", To: "In Progress"}},
+			"Staging": {{ID: "22", Name: "Start", To: "In Progress"}},
+		}
+		// Allow-list permits Staging and blocks To Do even though To Do is to-do-style.
+		path, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{"Staging"},
+		})
+		if err != nil {
+			t.Fatalf("FindClaimPathWithOptions() error = %v", err)
+		}
+		want := []string{"Not Started", "Staging", "In Progress"}
+		if !reflect.DeepEqual(path.Statuses(), want) {
+			t.Fatalf("Statuses() = %v, want %v", path.Statuses(), want)
+		}
+
+		// Allow-list with an unlisted status refuses both To Do and Staging.
+		_, err = FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{"Ready"},
+		})
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError", err)
+		}
+
+		// Explicit empty allow-list blocks multi-step but keeps direct 1-step claims.
+		_, err = FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{},
+		})
+		if !errors.As(err, &noPath) {
+			t.Fatalf("empty allow-list err = %v, want *NoClaimPathError", err)
+		}
+		directPath, err := FindClaimPathWithOptions("To Do", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{},
+		})
+		if err != nil || len(directPath.Steps) != 1 {
+			t.Fatalf("direct with empty allow-list = (%+v, %v), want 1 step", directPath, err)
+		}
+
+		// Allow-list matches by transition name and still enforces terminal / never_traverse.
+		pathByTr, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{"Stage"},
+		})
+		if err != nil || !reflect.DeepEqual(pathByTr.Statuses(), want) {
+			t.Fatalf("by transition name = (%+v, %v), want %v", pathByTr, err, want)
+		}
+		_, err = FindClaimPathWithOptions("Not Started", "In Progress", "", WorkflowGraph{
+			"Not Started": {{ID: "1", Name: "Merge", To: "Merged"}},
+			"Merged":      {{ID: "2", Name: "Start", To: "In Progress"}},
+		}, ClaimPathOptions{
+			AllowedIntermediates: []string{"Merged"},
+		})
+		if !errors.As(err, &noPath) {
+			t.Fatalf("terminal in allow-list err = %v, want *NoClaimPathError", err)
+		}
+	})
+
+	t.Run("several unknown frontiers prefer one with known transitions to target in cached graph", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Mark Ready", To: "Ready"},
+				{ID: "12", Name: "Valid", To: "To Do"},
+			},
+		}
+		sibling := WorkflowGraph{
+			"To Do": {{ID: "55", Name: "Start", To: "In Progress"}},
+		}
+		path, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			HintGraphs: []WorkflowGraph{sibling},
+		})
+		if err != nil {
+			t.Fatalf("FindClaimPathWithOptions() error = %v", err)
+		}
+		if path.UnknownBeyond != "To Do" || len(path.Steps) != 1 || path.Steps[0].To != "To Do" {
+			t.Fatalf("path = %+v, want unknown beyond To Do", path)
+		}
+
+		// Known hint path also beats configured allow-list order.
+		path2, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{"Ready", "To Do"},
+			HintGraphs:           []WorkflowGraph{sibling},
+		})
+		if err != nil {
+			t.Fatalf("FindClaimPathWithOptions() with allow-list error = %v", err)
+		}
+		if path2.UnknownBeyond != "To Do" {
+			t.Fatalf("path2 = %+v, want unknown beyond To Do", path2)
+		}
+
+		// Without hints, configured allow-list order disambiguates instead of tracker order.
+		path3, err := FindClaimPathWithOptions("Not Started", "In Progress", "", graph, ClaimPathOptions{
+			AllowedIntermediates: []string{"To Do", "Ready"},
+		})
+		if err != nil {
+			t.Fatalf("FindClaimPathWithOptions() allow-list preference error = %v", err)
+		}
+		if path3.UnknownBeyond != "To Do" {
+			t.Fatalf("path3 = %+v, want unknown beyond To Do", path3)
+		}
+	})
 }
 
 func TestNoClaimPathErrorFormatting(t *testing.T) {
@@ -326,6 +528,16 @@ func TestNoClaimPathErrorFormatting(t *testing.T) {
 			name: "empty from omits from clause",
 			err:  NoClaimPathError{Target: "In Progress"},
 			want: "no transition to In Progress; available: none",
+		},
+		{
+			name: "ambiguous unknown candidates lists candidates and available",
+			err: NoClaimPathError{
+				Target:     "In Progress",
+				From:       "Not Started",
+				Candidates: []string{"Ready", "To Do"},
+				Available:  []string{"Ready", "To Do", "Closed"},
+			},
+			want: "no unambiguous transition to In Progress from Not Started; candidates: Ready, To Do; available: Ready, To Do, Closed",
 		},
 	}
 	for _, tc := range tests {

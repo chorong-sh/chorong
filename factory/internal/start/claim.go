@@ -291,24 +291,40 @@ func (s *Starter) exploreAndApplyClaim(
 	liveTransitionsFor string,
 ) (source.ClaimPath, error) {
 	claim := s.effectiveClaim()
-	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(id))
+	project := source.ProjectKey(id)
+	targetStatus, targetTransition, _ := claim.TargetForProject(project)
+	neverTraverse, allowedIntermediates := claim.PathPolicyForProject(project)
 	targetName := targetStatus
 	if targetName == "" {
 		targetName = targetTransition
 	}
 	wk := source.WorkflowKeyFor(live)
+	selectedKey := wk
 	graph := snap.Workflows[wk].Clone()
 	if graph == nil && wk.Workflow != "" {
-		graph = snap.Workflows[source.WorkflowKey{Project: wk.Project}].Clone()
+		fallback := source.WorkflowKey{Project: wk.Project}
+		if g := snap.Workflows[fallback]; g != nil {
+			graph = g.Clone()
+			selectedKey = fallback
+		}
 	}
 	if graph == nil {
 		graph = source.WorkflowGraph{}
 	}
+	hintGraphs := ready.SiblingWorkflowGraphs(snap.Workflows, selectedKey)
 
 	current := live.State
 	visited := map[string]bool{current: true}
 	completed := make([]source.ClaimStep, 0, len(initialPath.Steps)+1)
 	nextPath := initialPath
+	pathOpts := func() source.ClaimPathOptions {
+		return source.ClaimPathOptions{
+			Exclude:              visited,
+			NeverTraverse:        neverTraverse,
+			AllowedIntermediates: allowedIntermediates,
+			HintGraphs:           hintGraphs,
+		}
+	}
 
 	for nextPath.UnknownBeyond != "" {
 		if len(nextPath.Steps) == 0 {
@@ -334,7 +350,7 @@ func (s *Starter) exploreAndApplyClaim(
 				}
 				graph[current] = trs
 				s.persistWorkflowStatus(ctx, wk, current, trs)
-				nextPath, err = source.FindClaimPathExcluding(current, targetStatus, targetTransition, graph, visited)
+				nextPath, err = source.FindClaimPathWithOptions(current, targetStatus, targetTransition, graph, pathOpts())
 				if err != nil {
 					if len(completed) > 0 {
 						return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
@@ -372,7 +388,7 @@ func (s *Starter) exploreAndApplyClaim(
 		liveTransitionsFor = current
 		s.persistWorkflowStatus(ctx, wk, current, trs)
 
-		nextPath, err = source.FindClaimPathExcluding(current, targetStatus, targetTransition, graph, visited)
+		nextPath, err = source.FindClaimPathWithOptions(current, targetStatus, targetTransition, graph, pathOpts())
 		if err != nil {
 			return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
 		}
