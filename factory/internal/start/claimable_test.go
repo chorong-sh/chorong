@@ -7,10 +7,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chorong-sh/chorong/factory/internal/config"
 	"github.com/chorong-sh/chorong/factory/internal/gate"
 	"github.com/chorong-sh/chorong/factory/internal/source"
+	"github.com/chorong-sh/chorong/factory/internal/source/fake"
 	"github.com/chorong-sh/chorong/factory/internal/store"
 )
 
@@ -113,6 +115,7 @@ func TestStartUnclaimableRefusesBeforeAnyWrite(t *testing.T) {
 						{ID: "11", Name: "Doing", To: "Doing"},
 						{ID: "12", Name: "Close", To: "Closed", ToDone: true},
 					},
+					"Doing": {},
 				},
 			}
 			h.snap.Workflows = h.src.inner.Workflows
@@ -265,4 +268,315 @@ func TestStartUnclaimableLiveDiffersFromMirrorNamesBothStatuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// transitionsOnlySource wraps *fake.Source and hides WorkflowReader so start
+// behaves like Jira, which only exposes per-item live transitions.
+type transitionsOnlySource struct {
+	inner *fake.Source
+}
+
+func (s *transitionsOnlySource) Name() string { return s.inner.Name() }
+func (s *transitionsOnlySource) Me(ctx context.Context) (string, error) {
+	return s.inner.Me(ctx)
+}
+
+func (s *transitionsOnlySource) Sync(ctx context.Context, since time.Time) ([]source.Item, error) {
+	return s.inner.Sync(ctx, since)
+}
+
+func (s *transitionsOnlySource) IDs(ctx context.Context) ([]string, error) {
+	return s.inner.IDs(ctx)
+}
+
+func (s *transitionsOnlySource) Get(ctx context.Context, id string) (source.Item, error) {
+	return s.inner.Get(ctx, id)
+}
+
+func (s *transitionsOnlySource) Claim(ctx context.Context, id string) error {
+	return s.inner.Claim(ctx, id)
+}
+
+func (s *transitionsOnlySource) ClaimWithOptions(ctx context.Context, id string, opts source.ClaimOptions) error {
+	return s.inner.ClaimWithOptions(ctx, id, opts)
+}
+
+func (s *transitionsOnlySource) PostClaimComment(ctx context.Context, id, body string) error {
+	return s.inner.PostClaimComment(ctx, id, body)
+}
+
+func (s *transitionsOnlySource) LatestClaimComment(ctx context.Context, id string) (*source.ClaimComment, error) {
+	return s.inner.LatestClaimComment(ctx, id)
+}
+
+func (s *transitionsOnlySource) Release(ctx context.Context, id string) error {
+	return s.inner.Release(ctx, id)
+}
+
+func (s *transitionsOnlySource) Finish(ctx context.Context, id string) error {
+	return s.inner.Finish(ctx, id)
+}
+
+func (s *transitionsOnlySource) Close(ctx context.Context, id, comment string) error {
+	return s.inner.Close(ctx, id, comment)
+}
+
+func (s *transitionsOnlySource) Link(ctx context.Context, blocker, blocked string) error {
+	return s.inner.Link(ctx, blocker, blocked)
+}
+
+func (s *transitionsOnlySource) Unlink(ctx context.Context, blocker, blocked string) error {
+	return s.inner.Unlink(ctx, blocker, blocked)
+}
+
+func (s *transitionsOnlySource) Create(ctx context.Context, req source.CreateRequest) (string, error) {
+	return s.inner.Create(ctx, req)
+}
+
+func (s *transitionsOnlySource) SetPriority(ctx context.Context, id string, rank int) error {
+	return s.inner.SetPriority(ctx, id, rank)
+}
+
+func (s *transitionsOnlySource) Transitions(ctx context.Context, id string) ([]source.Transition, error) {
+	return s.inner.Transitions(ctx, id)
+}
+
+func (s *transitionsOnlySource) ApplyTransition(ctx context.Context, id string, step source.ClaimStep) error {
+	return s.inner.ApplyTransition(ctx, id, step)
+}
+
+func TestStartUnknownBeyondTakesStepOneReReadsAndReachesClaimStatus(t *testing.T) {
+	h := newWorkflowHarness(t)
+	h.starter.Cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+	it := h.src.inner.Items[h.id]
+	it.Type = "Bug"
+	it.State = "Not Started"
+	h.src.inner.Items[h.id] = it
+	h.snap.Items[h.id] = it
+
+	// Tracker knows both steps, but cached snapshot only knows "Not Started"
+	// (no open Bug sat in "To Do" during sync).
+	h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+		{Project: "PRJ", Workflow: "Bug"}: {
+			"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+			"To Do":       {{ID: "55", Name: "Start", To: "In Progress"}},
+		},
+	}
+	h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+		{Project: "PRJ", Workflow: "Bug"}: {
+			"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+		},
+	}
+	h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+	if err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if h.src.inner.Items[h.id].State != "In Progress" {
+		t.Fatalf("state = %q, want In Progress", h.src.inner.Items[h.id].State)
+	}
+	if h.src.inner.Items[h.id].Assignee != "ada" {
+		t.Fatalf("assignee = %q, want ada", h.src.inner.Items[h.id].Assignee)
+	}
+	steps := h.src.inner.AppliedTransitions[h.id]
+	if len(steps) != 2 || steps[0].From != "Not Started" || steps[0].To != "To Do" || steps[1].From != "To Do" || steps[1].To != "In Progress" {
+		t.Fatalf("applied steps = %+v, want Not Started -> To Do -> In Progress", steps)
+	}
+	if !strings.Contains(h.out.String(), "claimed via: Not Started -> To Do -> In Progress") {
+		t.Fatalf("output missing claimed via:\n%s", h.out.String())
+	}
+	claim, err := h.st.LatestClaim(context.Background(), "jira:acme", h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := []string{"Not Started", "To Do", "In Progress"}
+	if !reflect.DeepEqual(claim.ClaimPath, wantPath) {
+		t.Fatalf("claim.ClaimPath = %v, want %v", claim.ClaimPath, wantPath)
+	}
+	cached, err := h.st.WorkflowTransitions(context.Background(), "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotToDo := cached[source.WorkflowKey{Project: "PRJ", Workflow: "Bug"}]["To Do"]
+	if len(gotToDo) != 1 || gotToDo[0].Name != "Start" || gotToDo[0].To != "In Progress" {
+		t.Fatalf("cached graph missing learned To Do transitions: %+v", cached)
+	}
+}
+
+func TestStartUnknownBeyondRefusesWhenReReadShowsNoPath(t *testing.T) {
+	h := newWorkflowHarness(t)
+	h.starter.Cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+	it := h.src.inner.Items[h.id]
+	it.Type = "Bug"
+	it.State = "Not Started"
+	h.src.inner.Items[h.id] = it
+	h.snap.Items[h.id] = it
+
+	// After stepping into "To Do", live transitions only go back to "Not Started"
+	// (already visited) or to terminal "Cancelled".
+	h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+		{Project: "PRJ", Workflow: "Bug"}: {
+			"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+			"To Do": {
+				{ID: "12", Name: "Back", To: "Not Started"},
+				{ID: "13", Name: "Cancel", To: "Cancelled", ToDone: true},
+			},
+		},
+	}
+	h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+		{Project: "PRJ", Workflow: "Bug"}: {
+			"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+		},
+	}
+	h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+	err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true})
+	if err == nil {
+		t.Fatal("Start() = nil, want partial refusal error")
+	}
+	var pce *source.PartialClaimError
+	if !errors.As(err, &pce) {
+		t.Fatalf("err = %v, want *source.PartialClaimError", err)
+	}
+	if pce.CurrentStatus != "To Do" || len(pce.Completed) != 1 {
+		t.Fatalf("PartialClaimError = %+v", pce)
+	}
+	if !strings.Contains(err.Error(), `item left in status "To Do"`) {
+		t.Fatalf("err = %q, want item left in status \"To Do\"", err.Error())
+	}
+	if h.src.inner.Items[h.id].State != "To Do" {
+		t.Fatalf("tracker state = %q, want To Do", h.src.inner.Items[h.id].State)
+	}
+	if h.src.inner.Items[h.id].Assignee != "" {
+		t.Fatalf("assignee = %q, want empty (no further write)", h.src.inner.Items[h.id].Assignee)
+	}
+	for _, c := range h.src.inner.Calls {
+		if c.Method == "Claim" || c.Method == "ClaimWithOptions" || c.Method == "PostClaimComment" {
+			t.Fatalf("unexpected write call %s after dead-end re-read: %+v", c.Method, h.src.inner.Calls)
+		}
+	}
+	if _, ok, err := h.st.ActiveClaim(context.Background(), "jira:acme", h.id); err != nil || ok {
+		t.Fatalf("unexpected active claim after refusal: ok=%v err=%v", ok, err)
+	}
+	mirrored, err := h.st.Item(context.Background(), "jira:acme", h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mirrored.State != "To Do" {
+		t.Fatalf("mirrored state = %q, want To Do", mirrored.State)
+	}
+	cached, err := h.st.WorkflowTransitions(context.Background(), "jira:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotToDo := cached[source.WorkflowKey{Project: "PRJ", Workflow: "Bug"}]["To Do"]
+	if len(gotToDo) != 2 {
+		t.Fatalf("cached graph missing learned dead-end To Do transitions: %+v", cached)
+	}
+}
+
+func TestStartPerTypeWorkflowShapesNoRegressions(t *testing.T) {
+	t.Run("Project A sub-task claims in one step via direct Restart transition", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it := h.src.inner.Items[h.id]
+		it.ID = "PROJA-2"
+		it.Type = "Sub-task"
+		it.State = "Not Started"
+		h.src.inner.Items[it.ID] = it
+		h.snap.Items[it.ID] = it
+		h.herdr.tab.Label = it.ID
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PROJA", Workflow: "Sub-task"}: {
+				"Not Started": {{ID: "31", Name: "Restart", To: "In Progress"}},
+			},
+		}
+		h.snap.Workflows = h.src.inner.Workflows
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		if err := h.starter.Start(context.Background(), it.ID, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		steps := h.src.inner.AppliedTransitions[it.ID]
+		if len(steps) != 1 || steps[0].Transition.Name != "Restart" || steps[0].To != "In Progress" {
+			t.Fatalf("applied steps = %+v, want 1 Restart step", steps)
+		}
+		if h.src.inner.Items[it.ID].State != "In Progress" {
+			t.Fatalf("state = %q, want In Progress", h.src.inner.Items[it.ID].State)
+		}
+	})
+
+	t.Run("Project B task claims in one step with direct Start work and global any-status transition", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Not Started"}
+		it := h.src.inner.Items[h.id]
+		it.ID = "PROJB-1"
+		it.Type = "Task"
+		it.State = "Not Started"
+		h.src.inner.Items[it.ID] = it
+		h.snap.Items[it.ID] = it
+		h.herdr.tab.Label = it.ID
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PROJB", Workflow: "Task"}: {
+				"Not Started": {
+					{ID: "11", Name: "Start work", To: "In Progress"},
+					{ID: "21", Name: "In Progress", To: "In Progress"},
+				},
+			},
+		}
+		h.snap.Workflows = h.src.inner.Workflows
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		if err := h.starter.Start(context.Background(), it.ID, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		steps := h.src.inner.AppliedTransitions[it.ID]
+		if len(steps) != 1 || steps[0].To != "In Progress" {
+			t.Fatalf("applied steps = %+v, want 1 direct step", steps)
+		}
+		if h.src.inner.Items[it.ID].State != "In Progress" {
+			t.Fatalf("state = %q, want In Progress", h.src.inner.Items[it.ID].State)
+		}
+	})
+
+	t.Run("three-step unknown chain learns each intermediate status and records full path", func(t *testing.T) {
+		h := newWorkflowHarness(t)
+		h.starter.Cfg.ReadyStatuses = []string{"Backlog", "Triage", "To Do"}
+		it := h.src.inner.Items[h.id]
+		it.Type = "Improvement"
+		it.State = "Backlog"
+		h.src.inner.Items[h.id] = it
+		h.snap.Items[h.id] = it
+
+		h.src.inner.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Improvement"}: {
+				"Backlog": {{ID: "1", Name: "Triage", To: "Triage"}},
+				"Triage":  {{ID: "2", Name: "Valid", To: "To Do"}},
+				"To Do":   {{ID: "3", Name: "Start", To: "In Progress"}},
+			},
+		}
+		h.snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Improvement"}: {
+				"Backlog": {{ID: "1", Name: "Triage", To: "Triage"}},
+			},
+		}
+		h.starter.Src = &transitionsOnlySource{inner: h.src.inner}
+
+		if err := h.starter.Start(context.Background(), h.id, h.snap, gate.Result{OK: true}, Options{Apply: true}); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		wantPath := []string{"Backlog", "Triage", "To Do", "In Progress"}
+		claim, err := h.st.LatestClaim(context.Background(), "jira:acme", h.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(claim.ClaimPath, wantPath) {
+			t.Fatalf("claim.ClaimPath = %v, want %v", claim.ClaimPath, wantPath)
+		}
+		if !strings.Contains(h.out.String(), "claimed via: Backlog -> Triage -> To Do -> In Progress") {
+			t.Fatalf("output missing full claimed via:\n%s", h.out.String())
+		}
+	})
 }

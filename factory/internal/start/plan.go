@@ -281,8 +281,13 @@ func claimPlanLines(it source.Item, snap ready.Snapshot, cfg config.Source, kind
 	case len(marks) == 0:
 		text += " (no tracker changes)"
 	}
-	if checked && pathErr == nil && len(path.Steps) > 1 {
-		viaLine = fmt.Sprintf("%-8s %s\n", "via", path.Via())
+	if checked && pathErr == nil {
+		switch {
+		case path.UnknownBeyond != "":
+			viaLine = fmt.Sprintf("%-8s %s -> ... (unknown beyond %s)\n", "via", path.String(), path.UnknownBeyond)
+		case len(path.Steps) > 1:
+			viaLine = fmt.Sprintf("%-8s %s\n", "via", path.Via())
+		}
 	}
 	return text, viaLine, nil
 }

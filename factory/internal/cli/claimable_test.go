@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	executor "github.com/jaeyeom/go-cmdexec"
 
+	"github.com/chorong-sh/chorong/factory/internal/config"
 	"github.com/chorong-sh/chorong/factory/internal/source"
 	"github.com/chorong-sh/chorong/factory/internal/source/fake"
 	"github.com/chorong-sh/chorong/factory/internal/store"
@@ -90,6 +92,7 @@ func TestClaimableNextExplainStartAndProjectMapping(t *testing.T) {
 					{ID: "21", Name: "Start Doing", To: "Doing"},
 					{ID: "22", Name: "Cancel", To: "Closed", ToDone: true},
 				},
+				"Doing": {},
 			},
 		},
 	}
@@ -253,6 +256,181 @@ func TestMultiStepClaimNextExplainStartShowAndPartialFailure(t *testing.T) {
 	}
 	if src.Items["PRJ-2"].State != "Selected" {
 		t.Fatalf("PRJ-2 state = %q, want Selected", src.Items["PRJ-2"].State)
+	}
+}
+
+// cliTransitionsOnlySource wraps *fake.Source and hides WorkflowReader so sync
+// and start exercise the exact Jira path (per-item live transitions only).
+type cliTransitionsOnlySource struct {
+	inner *fake.Source
+}
+
+func (s *cliTransitionsOnlySource) Name() string { return s.inner.Name() }
+func (s *cliTransitionsOnlySource) Me(ctx context.Context) (string, error) {
+	return s.inner.Me(ctx)
+}
+
+func (s *cliTransitionsOnlySource) Sync(ctx context.Context, since time.Time) ([]source.Item, error) {
+	return s.inner.Sync(ctx, since)
+}
+
+func (s *cliTransitionsOnlySource) IDs(ctx context.Context) ([]string, error) {
+	return s.inner.IDs(ctx)
+}
+
+func (s *cliTransitionsOnlySource) Get(ctx context.Context, id string) (source.Item, error) {
+	return s.inner.Get(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) Claim(ctx context.Context, id string) error {
+	return s.inner.Claim(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) ClaimWithOptions(ctx context.Context, id string, opts source.ClaimOptions) error {
+	return s.inner.ClaimWithOptions(ctx, id, opts)
+}
+
+func (s *cliTransitionsOnlySource) PostClaimComment(ctx context.Context, id, body string) error {
+	return s.inner.PostClaimComment(ctx, id, body)
+}
+
+func (s *cliTransitionsOnlySource) LatestClaimComment(ctx context.Context, id string) (*source.ClaimComment, error) {
+	return s.inner.LatestClaimComment(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) Release(ctx context.Context, id string) error {
+	return s.inner.Release(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) Finish(ctx context.Context, id string) error {
+	return s.inner.Finish(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) Close(ctx context.Context, id, comment string) error {
+	return s.inner.Close(ctx, id, comment)
+}
+
+func (s *cliTransitionsOnlySource) Link(ctx context.Context, blocker, blocked string) error {
+	return s.inner.Link(ctx, blocker, blocked)
+}
+
+func (s *cliTransitionsOnlySource) Unlink(ctx context.Context, blocker, blocked string) error {
+	return s.inner.Unlink(ctx, blocker, blocked)
+}
+
+func (s *cliTransitionsOnlySource) Create(ctx context.Context, req source.CreateRequest) (string, error) {
+	return s.inner.Create(ctx, req)
+}
+
+func (s *cliTransitionsOnlySource) SetPriority(ctx context.Context, id string, rank int) error {
+	return s.inner.SetPriority(ctx, id, rank)
+}
+
+func (s *cliTransitionsOnlySource) Transitions(ctx context.Context, id string) ([]source.Transition, error) {
+	return s.inner.Transitions(ctx, id)
+}
+
+func (s *cliTransitionsOnlySource) ApplyTransition(ctx context.Context, id string, step source.ClaimStep) error {
+	return s.inner.ApplyTransition(ctx, id, step)
+}
+
+func TestUnknownBeyondNextExplainStartShowAndGraphUpdate(t *testing.T) {
+	// PRJ-1 and PRJ-2 are Bugs in "Not Started". Because no open Bug sits in
+	// "To Do" during sync and the source exposes only per-item live
+	// transitions (like Jira), sync caches only "Not Started" -> "To Do".
+	src := &fake.Source{
+		SourceName: "jira:acme",
+		Account:    "alice",
+		Items: map[string]source.Item{
+			"PRJ-1": rankItem("jira:acme", "PRJ-1", "First bug", "Bug", "Not Started", "", "", 1, false, day1, []string{"agent-ready"}),
+			"PRJ-2": rankItem("jira:acme", "PRJ-2", "Second bug", "Bug", "Not Started", "", "", 2, false, day1, []string{"agent-ready"}),
+		},
+		Workflows: map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+				"To Do":       {{ID: "55", Name: "Start", To: "In Progress"}},
+			},
+		},
+	}
+	prev := newSource
+	newSource = func(cfg *config.Source, _ Deps) (source.Source, error) {
+		if cfg == nil || cfg.Name != "acme" {
+			return nil, errors.New("unexpected source")
+		}
+		return &cliTransitionsOnlySource{inner: src}, nil
+	}
+	t.Cleanup(func() { newSource = prev })
+	useClaimableExec(t)
+
+	cfgPath := writeClaimableConfig(t, "")
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedCfg := strings.Replace(string(rawCfg), `ready_statuses = ["To Do"]`, `ready_statuses = ["Not Started", "To Do"]`, 1)
+	if err := os.WriteFile(cfgPath, []byte(updatedCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "factory.db")
+	if _, stderr, code := runCmd(t, "sync", "--config", cfgPath, "--db", dbPath); code != ExitOK {
+		t.Fatalf("sync exit = %d, stderr = %s", code, stderr)
+	}
+
+	// 1. Both bugs remain in next and next --explain shows unknown beyond To Do.
+	stdout, stderr, code := runCmd(t, "next", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("next exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	assertRankedIDs(t, stdout, []string{"PRJ-1", "PRJ-2"})
+
+	stdout, stderr, code = runCmd(t, "next", "--explain", "PRJ-1", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("explain exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "PASS claimable  unknown beyond To Do\n") {
+		t.Fatalf("explain stdout missing unknown-beyond detail:\n%s", stdout)
+	}
+
+	// 2. Dry-run start shows the known prefix and unknown-beyond hint.
+	stdout, stderr, code = runCmd(t, "start", "--config", cfgPath, "--db", dbPath, "PRJ-1")
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("dry-run start exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "Not Started -> To Do -> ... (unknown beyond To Do)") {
+		t.Fatalf("dry-run start stdout missing unknown-beyond via:\n%s", stdout)
+	}
+
+	// 3. start --apply takes step 1, re-reads live transitions in "To Do",
+	// learns "Start" -> "In Progress", reaches "In Progress", and records both steps.
+	stdout, stderr, code = runCmd(t, "start", "--apply", "--config", cfgPath, "--db", dbPath, "PRJ-1")
+	if code != ExitOK {
+		t.Fatalf("start exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "claimed via: Not Started -> To Do -> In Progress") {
+		t.Fatalf("start stdout missing claimed via:\n%s", stdout)
+	}
+	if src.Items["PRJ-1"].State != "In Progress" {
+		t.Fatalf("PRJ-1 state = %q, want In Progress", src.Items["PRJ-1"].State)
+	}
+	if len(src.AppliedTransitions["PRJ-1"]) != 2 {
+		t.Fatalf("applied transitions = %+v, want 2", src.AppliedTransitions["PRJ-1"])
+	}
+
+	// 4. show displays both steps, and PRJ-2 now sees the learned full path in next --explain.
+	stdout, stderr, code = runCmd(t, "show", "--config", cfgPath, "--db", dbPath, "PRJ-1")
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("show exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "claimed_via: Not Started -> To Do -> In Progress\n") {
+		t.Fatalf("show stdout missing claimed_via:\n%s", stdout)
+	}
+
+	stdout, stderr, code = runCmd(t, "next", "--explain", "PRJ-2", "--config", cfgPath, "--db", dbPath)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("explain PRJ-2 exit = %d, stderr = %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "PASS claimable  Not Started -> To Do -> In Progress\n") {
+		t.Fatalf("explain PRJ-2 stdout missing learned full path:\n%s", stdout)
 	}
 }
 

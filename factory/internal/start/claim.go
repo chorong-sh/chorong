@@ -59,7 +59,7 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		err := fmt.Errorf("get %s: expected id %q, found %q", id, id, live.ID)
 		return claimResult{}, refusedOutcome(id, err), err
 	}
-	liveSnap, err := s.refreshLiveWorkflow(ctx, live, snap)
+	liveSnap, liveTransitionsFor, err := s.refreshLiveWorkflow(ctx, live, snap)
 	if err != nil {
 		return claimResult{}, refusedOutcome(id, err), err
 	}
@@ -75,7 +75,12 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 		cerr := fmt.Errorf("start %s: not ready: claimable: %w", id, err)
 		return claimResult{}, refusedOutcome(id, cerr), cerr
 	}
-	if err := s.applyBackendClaim(ctx, id, live, snap.Me, opts, claimPath); err != nil {
+	if claimPath.UnknownBeyond != "" {
+		claimPath, err = s.exploreAndApplyClaim(ctx, id, live, liveSnap, snap.Me, opts, claimPath, liveTransitionsFor)
+	} else {
+		err = s.applyBackendClaim(ctx, id, live, snap.Me, opts, claimPath)
+	}
+	if err != nil {
 		var pce *source.PartialClaimError
 		if errors.As(err, &pce) && len(pce.Completed) > 0 && pce.CurrentStatus != "" {
 			updated := live
@@ -174,21 +179,21 @@ func (s *Starter) claim(ctx context.Context, id string, snap ready.Snapshot, opt
 	return claimResult{claimedAt: now, startedAt: now, changedTracker: changed, claimPath: claimPath}, Outcome{}, nil
 }
 
-func (s *Starter) refreshLiveWorkflow(ctx context.Context, live source.Item, snap ready.Snapshot) (ready.Snapshot, error) {
+func (s *Starter) refreshLiveWorkflow(ctx context.Context, live source.Item, snap ready.Snapshot) (ready.Snapshot, string, error) {
 	claim := s.effectiveClaim()
 	if !claim.MarkInProgress {
-		return snap, nil
+		return snap, "", nil
 	}
 	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(live.ID))
 	if targetStatus == "" && targetTransition == "" {
-		return snap, nil
+		return snap, "", nil
 	}
 	if targetStatus != "" && live.State == targetStatus {
-		return snap, nil
+		return snap, "", nil
 	}
 	wk := source.WorkflowKeyFor(live)
 	if wk.Project == "" {
-		return snap, nil
+		return snap, "", nil
 	}
 	wf, err := source.ReadWorkflowTransitions(ctx, s.Src, wk.Project, wk.Workflow)
 	if err == nil {
@@ -198,10 +203,10 @@ func (s *Starter) refreshLiveWorkflow(ctx context.Context, live source.Item, sna
 		if _, exists := wf[live.State]; !exists {
 			wf[live.State] = []source.Transition{}
 		}
-		return s.withWorkflowGraph(ctx, snap, wk, wf), nil
+		return s.withWorkflowGraph(ctx, snap, wk, wf), "", nil
 	}
 	if !errors.Is(err, source.ErrNotSupported) {
-		return snap, fmt.Errorf("start %s: read workflow transitions: %w", live.ID, err)
+		return snap, "", fmt.Errorf("start %s: read workflow transitions: %w", live.ID, err)
 	}
 	trs, err := source.ReadTransitions(ctx, s.Src, live.ID)
 	if err == nil {
@@ -216,21 +221,27 @@ func (s *Starter) refreshLiveWorkflow(ctx context.Context, live source.Item, sna
 			trs = []source.Transition{}
 		}
 		graph[live.State] = trs
-		return s.withWorkflowGraph(ctx, snap, wk, graph), nil
+		s.persistWorkflowStatus(ctx, wk, live.State, trs)
+		return withSnapshotWorkflow(snap, wk, graph), live.State, nil
 	}
 	if !errors.Is(err, source.ErrNotSupported) {
-		return snap, fmt.Errorf("start %s: read transitions: %w", live.ID, err)
+		return snap, "", fmt.Errorf("start %s: read transitions: %w", live.ID, err)
 	}
-	return snap, nil
+	return snap, "", nil
 }
 
-func (s *Starter) withWorkflowGraph(ctx context.Context, snap ready.Snapshot, wk source.WorkflowKey, graph source.WorkflowGraph) ready.Snapshot {
+func withSnapshotWorkflow(snap ready.Snapshot, wk source.WorkflowKey, graph source.WorkflowGraph) ready.Snapshot {
 	workflows := make(map[source.WorkflowKey]source.WorkflowGraph, len(snap.Workflows)+1)
 	for k, v := range snap.Workflows {
 		workflows[k] = v
 	}
 	workflows[wk] = graph
 	snap.Workflows = workflows
+	return snap
+}
+
+func (s *Starter) withWorkflowGraph(ctx context.Context, snap ready.Snapshot, wk source.WorkflowKey, graph source.WorkflowGraph) ready.Snapshot {
+	snap = withSnapshotWorkflow(snap, wk, graph)
 	if s.Store != nil {
 		if key := s.sourceKey(); key != "" {
 			if err := s.Store.UpsertWorkflowTransitions(ctx, key, map[source.WorkflowKey]source.WorkflowGraph{wk: graph}, s.clock()); err != nil {
@@ -239,6 +250,186 @@ func (s *Starter) withWorkflowGraph(ctx context.Context, snap ready.Snapshot, wk
 		}
 	}
 	return snap
+}
+
+func (s *Starter) persistWorkflowStatus(ctx context.Context, wk source.WorkflowKey, status string, trs []source.Transition) {
+	if s.Store == nil || wk.Project == "" || status == "" {
+		return
+	}
+	key := s.sourceKey()
+	if key == "" {
+		return
+	}
+	if trs == nil {
+		trs = []source.Transition{}
+	}
+	update := map[source.WorkflowKey]source.WorkflowGraph{
+		wk: {status: trs},
+	}
+	if err := s.Store.UpsertWorkflowTransitions(ctx, key, update, s.clock()); err != nil {
+		slog.Warn("persist workflow transitions failed", "source", key, "project", wk.Project, "workflow", wk.Workflow, "status", status, "err", err)
+	}
+}
+
+const maxExploreSteps = 16
+
+// exploreAndApplyClaim executes a claim whose initial path ended at a status
+// with unknown outgoing transitions. It takes one forward step at a time,
+// re-reads live transitions after each step, persists learned transitions to
+// the cached workflow graph, and continues toward the claim target without
+// revisiting any status. If a live re-read shows no forward path, it stops
+// before any further write and returns *source.PartialClaimError naming the
+// status the item was left in.
+func (s *Starter) exploreAndApplyClaim(
+	ctx context.Context,
+	id string,
+	live source.Item,
+	snap ready.Snapshot,
+	me string,
+	opts Options,
+	initialPath source.ClaimPath,
+	liveTransitionsFor string,
+) (source.ClaimPath, error) {
+	claim := s.effectiveClaim()
+	targetStatus, targetTransition, _ := claim.TargetForProject(source.ProjectKey(id))
+	targetName := targetStatus
+	if targetName == "" {
+		targetName = targetTransition
+	}
+	wk := source.WorkflowKeyFor(live)
+	graph := snap.Workflows[wk].Clone()
+	if graph == nil && wk.Workflow != "" {
+		graph = snap.Workflows[source.WorkflowKey{Project: wk.Project}].Clone()
+	}
+	if graph == nil {
+		graph = source.WorkflowGraph{}
+	}
+
+	current := live.State
+	visited := map[string]bool{current: true}
+	completed := make([]source.ClaimStep, 0, len(initialPath.Steps)+1)
+	nextPath := initialPath
+
+	for nextPath.UnknownBeyond != "" {
+		if len(nextPath.Steps) == 0 {
+			err := &source.NoClaimPathError{Target: targetName, From: current}
+			return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
+		}
+		if len(completed) >= maxExploreSteps {
+			err := fmt.Errorf("exceeded %d transition steps while searching for %s", maxExploreSteps, targetName)
+			return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
+		}
+		if liveTransitionsFor != current {
+			trs, err := source.ReadTransitions(ctx, s.Src, id)
+			if err != nil {
+				if !errors.Is(err, source.ErrNotSupported) || nextPath.Steps[0].Transition.ID == "" {
+					if len(completed) > 0 {
+						return source.ClaimPath{}, partialStepError(id, nextPath.Steps[0], current, completed, len(nextPath.Steps), err)
+					}
+					return source.ClaimPath{}, fmt.Errorf("start %s: read transitions: %w", id, err)
+				}
+			} else {
+				if trs == nil {
+					trs = []source.Transition{}
+				}
+				graph[current] = trs
+				s.persistWorkflowStatus(ctx, wk, current, trs)
+				nextPath, err = source.FindClaimPathExcluding(current, targetStatus, targetTransition, graph, visited)
+				if err != nil {
+					if len(completed) > 0 {
+						return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
+					}
+					return source.ClaimPath{}, fmt.Errorf("start %s: not ready: claimable: %w", id, err)
+				}
+				if nextPath.UnknownBeyond == "" {
+					break
+				}
+			}
+		}
+
+		step := nextPath.Steps[0]
+
+		if err := source.ApplyTransition(ctx, s.Src, id, step); err != nil {
+			if len(completed) > 0 {
+				return source.ClaimPath{}, partialStepError(id, step, current, completed, len(nextPath.Steps), err)
+			}
+			return source.ClaimPath{}, fmt.Errorf("start %s: transition %s -> %s: %w", id, step.From, step.To, err)
+		}
+		if step.To != "" {
+			current = step.To
+		}
+		visited[current] = true
+		completed = append(completed, step)
+
+		trs, err := source.ReadTransitions(ctx, s.Src, id)
+		if err != nil {
+			return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
+		}
+		if trs == nil {
+			trs = []source.Transition{}
+		}
+		graph[current] = trs
+		liveTransitionsFor = current
+		s.persistWorkflowStatus(ctx, wk, current, trs)
+
+		nextPath, err = source.FindClaimPathExcluding(current, targetStatus, targetTransition, graph, visited)
+		if err != nil {
+			return source.ClaimPath{}, partialExploreError(id, current, targetName, completed, err)
+		}
+	}
+
+	currentLive := live
+	currentLive.State = current
+	if err := s.applyBackendClaim(ctx, id, currentLive, me, opts, nextPath); err != nil {
+		var pce *source.PartialClaimError
+		if errors.As(err, &pce) {
+			pce.StepIndex += len(completed)
+			pce.TotalSteps += len(completed)
+			pce.Completed = append(slices.Clone(completed), pce.Completed...)
+			if pce.CurrentStatus == "" {
+				pce.CurrentStatus = current
+			}
+			return source.ClaimPath{}, pce
+		}
+		return source.ClaimPath{}, err
+	}
+
+	allSteps := make([]source.ClaimStep, 0, len(completed)+len(nextPath.Steps))
+	allSteps = append(allSteps, completed...)
+	allSteps = append(allSteps, nextPath.Steps...)
+	target := nextPath.Target
+	if target == "" {
+		target = targetStatus
+	}
+	return source.ClaimPath{
+		Start:  live.State,
+		Target: target,
+		Steps:  allSteps,
+	}, nil
+}
+
+func partialStepError(id string, failed source.ClaimStep, current string, completed []source.ClaimStep, remaining int, err error) *source.PartialClaimError {
+	return &source.PartialClaimError{
+		ItemID:        id,
+		FailedStep:    failed,
+		StepIndex:     len(completed) + 1,
+		TotalSteps:    len(completed) + remaining,
+		Completed:     slices.Clone(completed),
+		CurrentStatus: current,
+		Err:           err,
+	}
+}
+
+func partialExploreError(id, current, target string, completed []source.ClaimStep, err error) *source.PartialClaimError {
+	return &source.PartialClaimError{
+		ItemID:        id,
+		FailedStep:    source.ClaimStep{From: current, To: target},
+		StepIndex:     len(completed) + 1,
+		TotalSteps:    len(completed) + 1,
+		Completed:     slices.Clone(completed),
+		CurrentStatus: current,
+		Err:           err,
+	}
 }
 
 func (s *Starter) expectedClaimStatus(id string, path source.ClaimPath) string {

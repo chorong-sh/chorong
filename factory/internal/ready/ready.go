@@ -297,7 +297,8 @@ func ClaimPathFor(it source.Item, snap Snapshot, cfg config.Source) (source.Clai
 
 // CheckClaimable verifies that the cached workflow graph for it contains a
 // direct or multi-step forward transition path into the item's effective claim
-// target (per-project mapping or source claim_status).
+// target (per-project mapping or source claim_status), or a forward step to a
+// non-terminal status whose outgoing transitions are not yet in the graph.
 func CheckClaimable(it source.Item, snap Snapshot, cfg config.Source) Check {
 	path, checked, err := ClaimPathFor(it, snap, cfg)
 	if !checked {
@@ -305,6 +306,9 @@ func CheckClaimable(it source.Item, snap Snapshot, cfg config.Source) Check {
 	}
 	if err != nil {
 		return Check{Rule: RuleClaimable, Pass: false, Detail: err.Error()}
+	}
+	if path.UnknownBeyond != "" {
+		return Check{Rule: RuleClaimable, Pass: true, Detail: fmt.Sprintf("unknown beyond %s", path.UnknownBeyond)}
 	}
 	if len(path.Steps) > 1 {
 		return Check{Rule: RuleClaimable, Pass: true, Detail: path.String()}

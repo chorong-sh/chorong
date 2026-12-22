@@ -274,6 +274,46 @@ func (s *Source) WorkflowTransitions(ctx context.Context, project, workflow stri
 	return s.workflowGraphLocked(project, workflow).Clone(), nil
 }
 
+// ApplyTransition executes one workflow transition step on id without
+// assigning or adding claim labels.
+func (s *Source) ApplyTransition(ctx context.Context, id string, step source.ClaimStep) error {
+	unlock, err := s.pre(ctx, "ApplyTransition", id, step.To)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	it, ok := s.Items[id]
+	if !ok {
+		return fmt.Errorf("apply transition %q: %w", id, source.ErrNotFound)
+	}
+	if it.State == step.To {
+		return nil
+	}
+	if s.FailOnTransition != nil {
+		if err := s.FailOnTransition(id, step); err != nil {
+			return err
+		}
+	}
+	if s.claimed == nil {
+		s.claimed = map[string]claimSnap{}
+	}
+	if _, already := s.claimed[id]; !already {
+		s.claimed[id] = claimSnap{
+			state:    it.State,
+			assignee: it.Assignee,
+			labels:   cloneStrings(it.Labels),
+		}
+	}
+	it.State = step.To
+	s.Items[id] = it
+	if s.AppliedTransitions == nil {
+		s.AppliedTransitions = map[string][]source.ClaimStep{}
+	}
+	s.AppliedTransitions[id] = append(s.AppliedTransitions[id], step)
+	return nil
+}
+
 func (s *Source) workflowGraphLocked(project, workflow string) source.WorkflowGraph {
 	if g, ok := s.Workflows[source.WorkflowKey{Project: project, Workflow: workflow}]; ok {
 		return g

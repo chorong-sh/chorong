@@ -47,10 +47,14 @@ type ClaimStep struct {
 }
 
 // ClaimPath is a resolved sequence of transitions from Start to Target.
+// When UnknownBeyond is non-empty, no known path reached Target and Steps
+// ends at the non-terminal status UnknownBeyond whose outgoing transitions
+// are absent from the graph.
 type ClaimPath struct {
-	Start  string      `json:"start"`
-	Target string      `json:"target"`
-	Steps  []ClaimStep `json:"steps"`
+	Start         string      `json:"start"`
+	Target        string      `json:"target"`
+	Steps         []ClaimStep `json:"steps"`
+	UnknownBeyond string      `json:"unknown_beyond,omitempty"` //nolint:tagliatelle // snake_case workflow JSON field
 }
 
 // Statuses returns every status visited along the path, starting with Start.
@@ -144,6 +148,13 @@ type TransitionReader interface {
 	Transitions(ctx context.Context, id string) ([]Transition, error)
 }
 
+// TransitionApplier is an optional interface implemented by sources that can
+// execute a single workflow transition step on an item without assigning or
+// adding claim labels.
+type TransitionApplier interface {
+	ApplyTransition(ctx context.Context, id string, step ClaimStep) error
+}
+
 // WorkflowReader is an optional interface implemented by sources that can return
 // the full workflow transition graph for a (project, workflow) pair.
 type WorkflowReader interface {
@@ -158,6 +169,16 @@ func ReadTransitions(ctx context.Context, src Source, id string) ([]Transition, 
 		return nil, ErrNotSupported
 	}
 	return tr.Transitions(ctx, id) //nolint:wrapcheck // caller adds command context
+}
+
+// ApplyTransition executes step on id when src implements TransitionApplier,
+// or returns ErrNotSupported otherwise.
+func ApplyTransition(ctx context.Context, src Source, id string, step ClaimStep) error {
+	ta, ok := src.(TransitionApplier)
+	if !ok {
+		return ErrNotSupported
+	}
+	return ta.ApplyTransition(ctx, id, step) //nolint:wrapcheck // caller adds command context
 }
 
 // ReadWorkflowTransitions returns the workflow transition graph for
@@ -246,9 +267,19 @@ func splitWords(s string) []string {
 // Direct transitions (1 step) follow the standard claim_transition selection
 // rules. Multi-step paths use breadth-first search, never traversing through
 // terminal statuses (done, closed, rejected, etc.) and never revisiting a
-// status. When no path exists, it returns *NoClaimPathError naming the target
-// and available statuses.
+// status. When no known path reaches the target but a forward step leads to a
+// non-terminal status whose outgoing transitions are absent from graph, it
+// returns the shortest prefix path with UnknownBeyond set to that status. When
+// no path or unknown forward frontier exists, it returns *NoClaimPathError
+// naming the target and available statuses.
 func FindClaimPath(startStatus, targetStatus, targetTransition string, graph WorkflowGraph) (ClaimPath, error) {
+	return FindClaimPathExcluding(startStatus, targetStatus, targetTransition, graph, nil)
+}
+
+// FindClaimPathExcluding behaves like FindClaimPath while refusing to traverse
+// into any status present in exclude (such as statuses already visited during
+// a live multi-step claim).
+func FindClaimPathExcluding(startStatus, targetStatus, targetTransition string, graph WorkflowGraph, exclude map[string]bool) (ClaimPath, error) {
 	if targetStatus != "" && startStatus == targetStatus {
 		return ClaimPath{Start: startStatus, Target: targetStatus}, nil
 	}
@@ -259,9 +290,18 @@ func FindClaimPath(startStatus, targetStatus, targetTransition string, graph Wor
 	}
 
 	queue := []node{{status: startStatus}}
-	visited := map[string]bool{startStatus: true}
-	var available []string
-	seenAvail := map[string]struct{}{}
+	visited := make(map[string]bool, len(exclude)+1)
+	for st, skip := range exclude {
+		if skip {
+			visited[st] = true
+		}
+	}
+	visited[startStatus] = true
+	var (
+		available    []string
+		seenAvail    = map[string]struct{}{}
+		firstUnknown *node
+	)
 	recordAvail := func(tr Transition) {
 		label := tr.To
 		if targetStatus == "" && targetTransition != "" && tr.Name != "" {
@@ -284,7 +324,14 @@ func FindClaimPath(startStatus, targetStatus, targetTransition string, graph Wor
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		trs := graph[cur.status]
+		trs, known := graph[cur.status]
+		if !known {
+			if len(cur.steps) > 0 && firstUnknown == nil {
+				cp := cur
+				firstUnknown = &cp
+			}
+			continue
+		}
 		if len(trs) == 0 {
 			continue
 		}
@@ -321,6 +368,15 @@ func FindClaimPath(startStatus, targetStatus, targetTransition string, graph Wor
 			})
 			queue = append(queue, node{status: tr.To, steps: nextSteps})
 		}
+	}
+
+	if firstUnknown != nil {
+		return ClaimPath{
+			Start:         startStatus,
+			Target:        targetStatus,
+			Steps:         firstUnknown.steps,
+			UnknownBeyond: firstUnknown.status,
+		}, nil
 	}
 
 	target := targetStatus

@@ -673,4 +673,50 @@ func TestJiraTransitionsPerProjectAndMultiStepClaim(t *testing.T) {
 			t.Fatalf("requests = %d, want 4 (no assign call)", len(recs))
 		}
 	})
+
+	t.Run("ApplyTransition posts explicit transition id without assigning", func(t *testing.T) {
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {{status: http.StatusNoContent}},
+		})
+		step := source.ClaimStep{
+			From:       "Not Started",
+			To:         "To Do",
+			Transition: source.Transition{ID: "11", Name: "Valid", To: "To Do"},
+		}
+		if err := src.ApplyTransition(context.Background(), "PRJ-1", step); err != nil {
+			t.Fatalf("ApplyTransition() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 1 {
+			t.Fatalf("requests = %d, want 1", len(recs))
+		}
+		assertJSONCall(t, recs[0], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"11"}}`)
+	})
+
+	t.Run("ApplyTransition resolves live transition by name when id is empty", func(t *testing.T) {
+		liveTransitions := `{
+			"transitions": [
+				{"id": "41", "name": "Valid", "to": {"name": "To Do"}},
+				{"id": "42", "name": "Close", "to": {"name": "Closed", "statusCategory": {"key": "done"}}}
+			]
+		}`
+		src, fake := writeSourceInMemory(t, map[string][]response{
+			http.MethodGet + " /rest/api/3/issue/PRJ-1/transitions":  {jsonBody(http.StatusOK, liveTransitions)},
+			http.MethodPost + " /rest/api/3/issue/PRJ-1/transitions": {{status: http.StatusNoContent}},
+		})
+		step := source.ClaimStep{
+			From:       "Not Started",
+			To:         "To Do",
+			Transition: source.Transition{Name: "Valid", To: "To Do"},
+		}
+		if err := src.ApplyTransition(context.Background(), "PRJ-1", step); err != nil {
+			t.Fatalf("ApplyTransition() error = %v", err)
+		}
+		recs := finishWrite(t, fake)
+		if len(recs) != 2 {
+			t.Fatalf("requests = %d, want 2", len(recs))
+		}
+		assertEmptyCall(t, recs[0], http.MethodGet, "/rest/api/3/issue/PRJ-1/transitions")
+		assertJSONCall(t, recs[1], http.MethodPost, "/rest/api/3/issue/PRJ-1/transitions", `{"transition":{"id":"41"}}`)
+	})
 }

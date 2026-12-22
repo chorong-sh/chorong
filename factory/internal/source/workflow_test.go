@@ -191,6 +191,114 @@ func TestFindClaimPath(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+
+	t.Run("forward edge to status absent from graph returns unknown-beyond path", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Valid", To: "To Do"},
+				{ID: "12", Name: "Close", To: "Closed", ToDone: true},
+			},
+		}
+		path, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		if err != nil {
+			t.Fatalf("FindClaimPath() error = %v", err)
+		}
+		if len(path.Steps) != 1 || path.Steps[0].To != "To Do" || path.Steps[0].Transition.Name != "Valid" {
+			t.Fatalf("steps = %+v, want 1 step Not Started -> To Do", path.Steps)
+		}
+		if path.Target != "In Progress" {
+			t.Fatalf("Target = %q, want In Progress", path.Target)
+		}
+		if path.UnknownBeyond != "To Do" {
+			t.Fatalf("UnknownBeyond = %q, want To Do", path.UnknownBeyond)
+		}
+	})
+
+	t.Run("known status with no forward path still fails", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+			"To Do": {
+				{ID: "12", Name: "Back", To: "Not Started"},
+				{ID: "13", Name: "Cancel", To: "Cancelled", ToDone: true},
+			},
+		}
+		_, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError", err)
+		}
+	})
+
+	t.Run("FindClaimPathExcluding skips already-visited statuses", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Hold", To: "On Hold"},
+				{ID: "12", Name: "Valid", To: "To Do"},
+			},
+			"On Hold": {
+				{ID: "21", Name: "Return", To: "Not Started"},
+			},
+		}
+		_, err := FindClaimPathExcluding("On Hold", "In Progress", "", graph, map[string]bool{"Not Started": true})
+		var noPath *NoClaimPathError
+		if !errors.As(err, &noPath) {
+			t.Fatalf("err = %v, want *NoClaimPathError (must not backtrack through visited Not Started)", err)
+		}
+	})
+
+	t.Run("known path is preferred over unknown branch", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Hold", To: "On Hold"},
+				{ID: "12", Name: "Valid", To: "To Do"},
+			},
+			"To Do": {
+				{ID: "21", Name: "Start", To: "In Progress"},
+			},
+		}
+		path, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		if err != nil {
+			t.Fatalf("FindClaimPath() error = %v", err)
+		}
+		if path.UnknownBeyond != "" {
+			t.Fatalf("UnknownBeyond = %q, want empty", path.UnknownBeyond)
+		}
+		wantStatuses := []string{"Not Started", "To Do", "In Progress"}
+		if !reflect.DeepEqual(path.Statuses(), wantStatuses) {
+			t.Fatalf("Statuses() = %v, want %v", path.Statuses(), wantStatuses)
+		}
+	})
+
+	t.Run("global any-status and direct transition still claim in one step", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "11", Name: "Start work", To: "In Progress"},
+				{ID: "21", Name: "In Progress", To: "In Progress"},
+			},
+		}
+		path, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		if err != nil {
+			t.Fatalf("FindClaimPath() error = %v", err)
+		}
+		if len(path.Steps) != 1 || path.Steps[0].Transition.ID != "21" {
+			t.Fatalf("steps = %+v, want 1 direct step via 21", path.Steps)
+		}
+	})
+
+	t.Run("sub-task direct restart transition claims in one step", func(t *testing.T) {
+		graph := WorkflowGraph{
+			"Not Started": {
+				{ID: "31", Name: "Restart", To: "In Progress"},
+			},
+		}
+		path, err := FindClaimPath("Not Started", "In Progress", "", graph)
+		if err != nil {
+			t.Fatalf("FindClaimPath() error = %v", err)
+		}
+		if len(path.Steps) != 1 || path.Steps[0].Transition.Name != "Restart" {
+			t.Fatalf("steps = %+v, want 1 step via Restart", path.Steps)
+		}
+	})
 }
 
 func TestNoClaimPathErrorFormatting(t *testing.T) {

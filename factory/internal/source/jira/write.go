@@ -175,6 +175,37 @@ func (s *Source) Transitions(ctx context.Context, key string) ([]source.Transiti
 	return out, nil
 }
 
+// ApplyTransition executes one workflow transition step on key without
+// assigning or adding claim labels. When step.Transition.ID is empty, it reads
+// live transitions and resolves step by name (matching target status when set,
+// falling back to target status).
+func (s *Source) ApplyTransition(ctx context.Context, key string, step source.ClaimStep) error {
+	if err := requireCtx(ctx, "transition"); err != nil {
+		return err
+	}
+	if err := requireKey(key, "transition"); err != nil {
+		return err
+	}
+	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/transitions"
+	trID := step.Transition.ID
+	if trID == "" {
+		raw, err := s.do(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return fmt.Errorf("jira claim: %w", err)
+		}
+		list, err := decodeTransitions(raw)
+		if err != nil {
+			return fmt.Errorf("jira claim: %w", err)
+		}
+		chosen, err := chooseClaimStepTransition(key, step, list)
+		if err != nil {
+			return fmt.Errorf("jira claim %s: %w", key, err)
+		}
+		trID = chosen.ID
+	}
+	return s.postTransition(ctx, "claim", path, trID)
+}
+
 // Claim marks the issue taken using the source's configured [claim] settings.
 func (s *Source) Claim(ctx context.Context, key string) error {
 	return s.ClaimWithOptions(ctx, key, source.ClaimOptions{})

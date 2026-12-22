@@ -21,6 +21,7 @@ func TestCheckClaimable(t *testing.T) {
 					{ID: "11", Name: "Start Doing", To: "Doing"},
 					{ID: "12", Name: "Cancel", To: "Cancelled", ToDone: true},
 				},
+				"Doing": {},
 			},
 		}
 		got := eval(t, it, snap, cfg, "jira")
@@ -130,5 +131,47 @@ func TestCheckClaimable(t *testing.T) {
 		if c.Detail != want {
 			t.Fatalf("Detail = %q, want %q", c.Detail, want)
 		}
+	})
+
+	t.Run("forward edge to status with unknown transitions passes as unknown beyond", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {
+					{ID: "11", Name: "Valid", To: "To Do"},
+					{ID: "12", Name: "Close", To: "Closed", ToDone: true},
+				},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if !got.Ready {
+			t.Fatalf("Ready = false, checks = %+v", got.Checks)
+		}
+		assertRule(t, got, RuleClaimable, true, "unknown beyond To Do")
+	})
+
+	t.Run("forward edge to status with known dead-end transitions fails", func(t *testing.T) {
+		it, snap, cfg := jiraFixture()
+		cfg.ClaimStatus = "In Progress"
+		cfg.ReadyStatuses = []string{"Not Started", "To Do"}
+		it.State = "Not Started"
+		it.Type = "Bug"
+		snap.Items = map[string]source.Item{it.ID: it}
+		snap.Workflows = map[source.WorkflowKey]source.WorkflowGraph{
+			{Project: "PRJ", Workflow: "Bug"}: {
+				"Not Started": {{ID: "11", Name: "Valid", To: "To Do"}},
+				"To Do":       {{ID: "12", Name: "Cancel", To: "Cancelled", ToDone: true}},
+			},
+		}
+		got := eval(t, it, snap, cfg, "jira")
+		if got.Ready {
+			t.Fatal("Ready = true, want false")
+		}
+		assertRule(t, got, RuleClaimable, false, "no transition to In Progress from Not Started; available: To Do, Cancelled")
 	})
 }
