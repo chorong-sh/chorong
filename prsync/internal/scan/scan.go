@@ -393,7 +393,7 @@ func classifyPR(ctx context.Context, client GH, lookup *threadLookup, cfg config
 	if err != nil {
 		return PR{}, fmt.Errorf("%s#%d: %w", repo, item.Number, err)
 	}
-	comments := blockingComments(threads, cfg.Author, cfg.DispatchThreads)
+	comments := BlockingComments(threads, cfg.Author, cfg.DispatchThreads)
 	id := ExtractID(item.Title, cfg.TitleIDPattern)
 	ci := "unknown"
 	if item.StatusCheckError == "" {
@@ -442,7 +442,10 @@ func classifyPR(ctx context.Context, client GH, lookup *threadLookup, cfg config
 	return out, nil
 }
 
-func blockingComments(threads []gh.Thread, author, dispatchThreads string) []Comment {
+// BlockingComments returns unresolved review threads that require attention
+// under dispatchThreads ("unaddressed" skips threads whose last comment is by
+// author; "unresolved" includes every unresolved thread).
+func BlockingComments(threads []gh.Thread, author, dispatchThreads string) []Comment {
 	out := make([]Comment, 0)
 	for _, thread := range threads {
 		if thread.IsResolved || len(thread.Comments) == 0 {

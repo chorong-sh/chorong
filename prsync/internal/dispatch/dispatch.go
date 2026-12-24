@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chorong-sh/chorong/prsync/internal/config"
+	"github.com/chorong-sh/chorong/prsync/internal/gh"
 	"github.com/chorong-sh/chorong/prsync/internal/herdr"
 	"github.com/chorong-sh/chorong/prsync/internal/ledger"
 	"github.com/chorong-sh/chorong/prsync/internal/runlog"
@@ -28,6 +29,12 @@ type StateStore interface {
 type RoundDeduper interface {
 	Deduped(pr scan.PR, kind string) (bool, string)
 	Record(pr scan.PR, kind string)
+}
+
+// ThreadReader fetches a pull request's current review threads from the host
+// right before a thread-driven dispatch.
+type ThreadReader interface {
+	ReviewThreads(ctx context.Context, owner, repo string, number int) ([]gh.Thread, error)
 }
 
 // ErrFailed is returned when a live prompt is PromptError (exit 3).
@@ -80,6 +87,10 @@ type Request struct {
 	// Held is an optional pre-loaded hold set for this round. When nil and
 	// cfg.DispatchHoldFile is set, Run loads the file at start of Run.
 	Held *HoldSet
+	// Threads re-reads a PR's review threads from the host right before a
+	// thread-driven dispatch so PRs resolved since scan are skipped. Nil
+	// skips the re-read and dispatches on scan data.
+	Threads ThreadReader
 }
 
 // Candidate is one PR considered for dispatch.
@@ -762,9 +773,27 @@ func dispatchCandidate(ctx context.Context, h Herdr, store StateStore, cfg confi
 			item = Evaluate(c, cfg, st, req, now)
 		}
 	}
-	c, item, openedTab := openIfUntabbed(ctx, cfg, st, req, now, c, item, budget)
-	if openedTab != "" && reg != nil && c.PR != nil && c.PR.Tab != nil {
-		_ = reg.UpdateTab(ctx, key, scan.TabKey(c.PR.Tab.Machine, c.PR.Tab.TabID), tabPaneKey(c.PR.Tab))
+	shouldDispatch := item.Action == ""
+	if item.Action == ActionSkippedNoTab {
+		if _, alt, ok := planOpen(c, cfg, st, req, now, item, budget); ok {
+			shouldDispatch = true
+		} else {
+			item = alt
+		}
+	}
+	if shouldDispatch {
+		if refreshed, skipItem, skipped := recheckThreads(ctx, c, cfg, st, req, now); skipped {
+			item = skipItem
+		} else {
+			c = refreshed
+		}
+	}
+	var openedTab string
+	if item.Action == ActionSkippedNoTab && shouldDispatch {
+		c, item, openedTab = openIfUntabbed(ctx, cfg, st, req, now, c, item, budget)
+		if openedTab != "" && reg != nil && c.PR != nil && c.PR.Tab != nil {
+			_ = reg.UpdateTab(ctx, key, scan.TabKey(c.PR.Tab.Machine, c.PR.Tab.TabID), tabPaneKey(c.PR.Tab))
+		}
 	}
 	if item.Action != "" {
 		if item.Kind == "" {

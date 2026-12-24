@@ -13,6 +13,7 @@ import (
 
 	"github.com/chorong-sh/chorong/prsync/internal/config"
 	"github.com/chorong-sh/chorong/prsync/internal/dispatch"
+	"github.com/chorong-sh/chorong/prsync/internal/gh"
 	"github.com/chorong-sh/chorong/prsync/internal/herdr"
 	"github.com/chorong-sh/chorong/prsync/internal/ledger"
 	"github.com/chorong-sh/chorong/prsync/internal/scan"
@@ -319,6 +320,7 @@ func dispatchWithDocDedupe(ctx context.Context, exec executor.Executor, cfg conf
 		RoundDedupe: roundDedupe,
 		ProcessName: processName,
 		Held:        held,
+		Threads:     gh.NewClient(exec, cfg.GHBin),
 		Remote:      func(machine string) dispatch.Herdr { return machineHerdr(exec, cfg, machine) },
 		Opener: func(machine string) dispatch.TabOpener {
 			if machine == "" {

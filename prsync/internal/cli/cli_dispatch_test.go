@@ -672,6 +672,108 @@ func TestDispatchAuthorLastThreadByDispatchThreadsConfig(t *testing.T) {
 	}
 }
 
+func TestDispatchAndLoopSkipPRResolvedSinceScan(t *testing.T) {
+	ghBin, herdrBin := fixtureBins(t)
+	resolvedFile := filepath.Join(t.TempDir(), "resolved-threads.json")
+	writeFile(t, resolvedFile, `{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "pageInfo": {"hasNextPage": false, "endCursor": null},
+          "nodes": [
+            {
+              "id": "PRRT_widget",
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_widget",
+                    "author": {"login": "reviewer-login"},
+                    "path": "src/widget.go",
+                    "line": 42,
+                    "url": "https://github.com/acme/widgets/pull/123#discussion_r1",
+                    "body": "Fixed and resolved."
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}`)
+
+	makeFlipGH := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		countFile := filepath.Join(dir, "thread-calls")
+		wrapper := filepath.Join(dir, "gh-flip.sh")
+		writeExec(t, wrapper, fmt.Sprintf(`#!/bin/sh
+set -eu
+if [ "${1-}" = "api" ] && [ "${2-}" = "graphql" ]; then
+  case "$*" in
+    *reviewThreads*)
+      case "$*" in
+        *reviews*|*defaultBranchRef*|*HEAD_REF_FORCE_PUSHED_EVENT*|*requestedReviewer*|*committedDate*|*associatedPullRequests*)
+          ;;
+        *)
+          if [ -f %q ]; then
+            cat %q
+            exit 0
+          fi
+          : > %q
+          ;;
+      esac
+      ;;
+  esac
+fi
+exec %q "$@"
+`, countFile, resolvedFile, countFile, ghBin))
+		return wrapper
+	}
+
+	t.Run("dispatch --go skips PR resolved between scan and dispatch", func(t *testing.T) {
+		sentinel := filepath.Join(t.TempDir(), "prompted")
+		t.Setenv("HERDR_FAKE_PROMPT_SENTINEL", sentinel)
+		cfgPath := writeLiveConfig(t, makeFlipGH(t), herdrBin, filepath.Join(t.TempDir(), "state.json"))
+
+		var stdout, stderr bytes.Buffer
+		code := Execute(context.Background(), []string{"dispatch", "--config", cfgPath, "--go"}, &stdout, &stderr, executor.NewBasicExecutor())
+		if code != ExitOK {
+			t.Fatalf("dispatch --go exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+		if _, err := os.Stat(sentinel); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("agent prompt was invoked for PR resolved since scan")
+		}
+		got := decodeDispatch(t, stdout.Bytes())
+		if len(got.Results) != 1 || got.Results[0].Action != dispatch.ActionSkippedThreadsResolved {
+			t.Fatalf("results = %+v, want %q", got.Results, dispatch.ActionSkippedThreadsResolved)
+		}
+	})
+
+	t.Run("loop records skipped_threads_resolved_since_scan in round result", func(t *testing.T) {
+		sentinel := filepath.Join(t.TempDir(), "prompted")
+		t.Setenv("HERDR_FAKE_PROMPT_SENTINEL", sentinel)
+		cfgPath := writeLiveConfig(t, makeFlipGH(t), herdrBin, filepath.Join(t.TempDir(), "state.json"))
+
+		res := runSingleLoopRound(t, cfgPath)
+		if _, err := os.Stat(sentinel); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("agent prompt was invoked in loop for PR resolved since scan")
+		}
+		if len(res.Dispatch.Results) != 1 || res.Dispatch.Results[0].Action != dispatch.ActionSkippedThreadsResolved {
+			t.Fatalf("loop dispatch results = %+v, want %q", res.Dispatch.Results, dispatch.ActionSkippedThreadsResolved)
+		}
+		if res.Skips[dispatch.ActionSkippedThreadsResolved] != 1 {
+			t.Fatalf("loop skips = %+v, want %s=1", res.Skips, dispatch.ActionSkippedThreadsResolved)
+		}
+		if res.DispatchCount() != 0 {
+			t.Fatalf("loop DispatchCount = %d, want 0", res.DispatchCount())
+		}
+	})
+}
+
 func TestDispatchNotFoundPR(t *testing.T) {
 	_, herdrBin := fixtureBins(t)
 	cfgPath := writeScanConfig(t, strings.Join([]string{

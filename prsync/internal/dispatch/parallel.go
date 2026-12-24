@@ -443,6 +443,15 @@ func (pc *parallelCoordinator) tryScheduleCandidate(idx int, wg *sync.WaitGroup)
 		pc.recordStaticItem(idx, key, c, item)
 		return false
 	}
+	if refreshed, skipItem, skipped := recheckThreads(pc.ctx, c, pc.cfg, pc.st, pc.candidateRequest(c), pc.now); skipped {
+		if pc.reg != nil {
+			_ = pc.reg.Release(pc.ctx, key)
+		}
+		pc.recordStaticItem(idx, key, c, skipItem)
+		return false
+	} else {
+		c = refreshed
+	}
 	pc.launchWorker(idx, c, key, tabKey, paneKey, needsOpen, wg)
 	return false
 }

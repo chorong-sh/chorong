@@ -31,9 +31,13 @@ const (
 	ActionSkippedDraft     = "skipped_draft"
 	ActionSkippedStalled   = "skipped_stalled"
 	ActionSkippedAddressed = "skipped_addressed"
-	ActionSkippedNotFound  = "skipped_not_found"
-	ActionQueued           = "queued"
-	ActionGateTimeout      = "gate_timeout"
+	// ActionSkippedThreadsResolved means review threads that triggered a
+	// thread-driven dispatch were all resolved (or addressed) between scan and
+	// dispatch.
+	ActionSkippedThreadsResolved = "skipped_threads_resolved_since_scan"
+	ActionSkippedNotFound        = "skipped_not_found"
+	ActionQueued                 = "queued"
+	ActionGateTimeout            = "gate_timeout"
 	// ActionGateUnsafe means the dispatch checkout is dirty. It does not send.
 	ActionGateUnsafe = "gate_unsafe"
 	ActionFailed     = "failed"
