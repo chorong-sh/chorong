@@ -537,3 +537,53 @@ func TestPromptOtherCodeIsError(t *testing.T) {
 		t.Fatalf("err = %v, want pane_not_found", out.Err)
 	}
 }
+
+func TestSendTextSendKeysAndReadAgent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("send-text and send-keys", func(t *testing.T) {
+		t.Parallel()
+		mock := newHerdrMock()
+		mock.ExpectCommandWithArgs(testHerdrBin, "pane", "send-text", "w2:pC", "/pre-review acme/security #123").
+			WillSucceed(`{"result":{"ok":true}}`, 0).Once().Build()
+		mock.ExpectCommandWithArgs(testHerdrBin, "pane", "send-keys", "w2:pC", "enter").
+			WillSucceed(`{"result":{"ok":true}}`, 0).Once().Build()
+
+		c := NewClient(mock, testHerdrBin)
+		if err := c.SendText(context.Background(), "w2:pC", "/pre-review acme/security #123"); err != nil {
+			t.Fatalf("SendText() unexpected error: %v", err)
+		}
+		if err := c.SendKeys(context.Background(), "w2:pC", "enter"); err != nil {
+			t.Fatalf("SendKeys() unexpected error: %v", err)
+		}
+	})
+
+	t.Run("read agent output", func(t *testing.T) {
+		t.Parallel()
+		mock := newHerdrMock()
+		mock.ExpectCommandWithArgs(testHerdrBin, "agent", "read", "w2:pC", "--source", "recent", "--lines", "80", "--format", "text").
+			WillSucceed("❯ /pre-review\n⏺ Done.\n", 0).Once().Build()
+
+		got, err := NewClient(mock, testHerdrBin).ReadAgent(context.Background(), "w2:pC", 80)
+		if err != nil {
+			t.Fatalf("ReadAgent() unexpected error: %v", err)
+		}
+		if got != "❯ /pre-review\n⏺ Done.\n" {
+			t.Fatalf("ReadAgent() = %q", got)
+		}
+	})
+
+	t.Run("rejects empty pane or keys or non-positive lines", func(t *testing.T) {
+		t.Parallel()
+		c := NewClient(newHerdrMock(), testHerdrBin)
+		if err := c.SendText(context.Background(), "", "/cmd"); err == nil {
+			t.Fatal("SendText(empty pane) succeeded, want error")
+		}
+		if err := c.SendKeys(context.Background(), "w2:pC"); err == nil {
+			t.Fatal("SendKeys(no keys) succeeded, want error")
+		}
+		if _, err := c.ReadAgent(context.Background(), "w2:pC", 0); err == nil {
+			t.Fatal("ReadAgent(lines=0) succeeded, want error")
+		}
+	})
+}

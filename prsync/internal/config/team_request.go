@@ -13,6 +13,14 @@ const (
 	TeamRequestOncePR   = "pr"
 )
 
+// TeamRequestDelivery values controlling how team-request prompts are delivered.
+const (
+	TeamRequestDeliveryAuto       = "auto"
+	TeamRequestDeliveryTyped      = "typed"
+	TeamRequestDeliverySingleLine = "single-line"
+	TeamRequestDeliveryPrompt     = "prompt"
+)
+
 func applyTeamRequestKey(cfg *Config, key, val string) error {
 	switch key {
 	case "team_request_dispatch":
@@ -35,6 +43,9 @@ func applyTeamRequestKey(cfg *Config, key, val string) error {
 	case "team_request_once":
 		cfg.TeamRequestOnce = strings.TrimSpace(val)
 		return nil
+	case "team_request_delivery":
+		cfg.TeamRequestDelivery = strings.TrimSpace(val)
+		return nil
 	default:
 		return nil
 	}
@@ -55,6 +66,14 @@ func validateTeamRequest(c Config) error {
 		return &KeyError{
 			Key:    "team_request_once",
 			Reason: fmt.Sprintf("invalid value %q (want head or pr)", c.TeamRequestOnce),
+		}
+	}
+	switch c.TeamRequestDelivery {
+	case TeamRequestDeliveryAuto, TeamRequestDeliveryTyped, TeamRequestDeliverySingleLine, TeamRequestDeliveryPrompt:
+	default:
+		return &KeyError{
+			Key:    "team_request_delivery",
+			Reason: fmt.Sprintf("invalid value %q (want auto, typed, single-line, or prompt)", c.TeamRequestDelivery),
 		}
 	}
 	for _, team := range c.TeamRequestTeams {

@@ -573,34 +573,55 @@ func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		delivery    string
 		maxParallel int
 		prompt      string
 		suffix      string
 		want        string
 	}{
 		{
-			name:        "slash command in parallel mode with suffix",
+			name:        "auto slash command in parallel mode flattens to single line",
+			delivery:    config.TeamRequestDeliveryAuto,
+			maxParallel: 2,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "Extra suffix.",
+			want:        "/pre-review acme/security #123 Claim PR #123 before editing; release after. Extra suffix.",
+		},
+		{
+			name:        "auto slash command in parallel mode without suffix",
+			delivery:    config.TeamRequestDeliveryAuto,
+			maxParallel: 2,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "",
+			want:        "/pre-review acme/security #123 Claim PR #123 before editing; release after.",
+		},
+		{
+			name:        "auto slash command in serial mode with suffix",
+			delivery:    config.TeamRequestDeliveryAuto,
+			maxParallel: 1,
+			prompt:      "/pre-review acme/security #123",
+			suffix:      "Extra suffix.",
+			want:        "/pre-review acme/security #123 Extra suffix.",
+		},
+		{
+			name:        "prompt mode keeps multi-line with slash command first",
+			delivery:    config.TeamRequestDeliveryPrompt,
 			maxParallel: 2,
 			prompt:      "/pre-review acme/security #123",
 			suffix:      "Extra suffix.",
 			want:        "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.\n\nExtra suffix.",
 		},
 		{
-			name:        "slash command in parallel mode without suffix",
-			maxParallel: 2,
-			prompt:      "/pre-review acme/security #123",
-			suffix:      "",
-			want:        "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.",
-		},
-		{
-			name:        "slash command in serial mode with suffix",
+			name:        "single-line mode flattens non-slash template too",
+			delivery:    config.TeamRequestDeliverySingleLine,
 			maxParallel: 1,
-			prompt:      "/pre-review acme/security #123",
+			prompt:      "Pre-review acme/security\non #123",
 			suffix:      "Extra suffix.",
-			want:        "/pre-review acme/security #123\n\nExtra suffix.",
+			want:        "Pre-review acme/security on #123 Extra suffix.",
 		},
 		{
 			name:        "non-slash template in parallel mode with suffix",
+			delivery:    config.TeamRequestDeliveryAuto,
 			maxParallel: 2,
 			prompt:      "Pre-review acme/security on #123",
 			suffix:      "Extra suffix.",
@@ -608,6 +629,7 @@ func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
 		},
 		{
 			name:        "mid-string slash in parallel mode with suffix",
+			delivery:    config.TeamRequestDeliveryAuto,
 			maxParallel: 2,
 			prompt:      "Run /pre-review for acme/security on #123",
 			suffix:      "Extra suffix.",
@@ -615,6 +637,7 @@ func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
 		},
 		{
 			name:        "non-slash template in serial mode with suffix",
+			delivery:    config.TeamRequestDeliveryAuto,
 			maxParallel: 1,
 			prompt:      "Pre-review acme/security on #123",
 			suffix:      "Extra suffix.",
@@ -626,6 +649,7 @@ func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := baseCfg
+			cfg.TeamRequestDelivery = tc.delivery
 			cfg.DispatchMaxParallel = tc.maxParallel
 			cfg.PromptSuffix = tc.suffix
 			prCopy := pr
@@ -641,6 +665,95 @@ func TestRenderCandidatePromptTeamRequestSlashCommand(t *testing.T) {
 			}
 		})
 	}
+}
+
+type typedTestHerdr struct {
+	mu          sync.Mutex
+	agents      map[string]herdr.Agent
+	promptCalls []string
+	textCalls   []string
+	keyCalls    [][]string
+	waitCalls   [][]string
+	promptFn    func(paneID, text string) herdr.PromptOutcome
+	waitFn      func(paneID string, until []string) herdr.PromptOutcome
+	beforeRead  map[string]string
+	afterRead   map[string]string
+	sent        map[string]bool
+}
+
+func newTypedTestHerdr(agents ...herdr.Agent) *typedTestHerdr {
+	m := make(map[string]herdr.Agent, len(agents))
+	for _, a := range agents {
+		m[a.PaneID] = a
+	}
+	return &typedTestHerdr{
+		agents:     m,
+		beforeRead: make(map[string]string),
+		afterRead:  make(map[string]string),
+		sent:       make(map[string]bool),
+	}
+}
+
+func (h *typedTestHerdr) RequireMin(context.Context, string) error { return nil }
+
+func (h *typedTestHerdr) AgentList(context.Context) ([]herdr.Agent, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]herdr.Agent, 0, len(h.agents))
+	for _, a := range h.agents {
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (h *typedTestHerdr) Prompt(_ context.Context, paneID, text string, _ []string, _ time.Duration) herdr.PromptOutcome {
+	h.mu.Lock()
+	h.promptCalls = append(h.promptCalls, paneID+": "+text)
+	h.sent[paneID] = true
+	fn := h.promptFn
+	ag := h.agents[paneID]
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(paneID, text)
+	}
+	return herdr.PromptOutcome{Status: herdr.PromptMatched, Agent: ag}
+}
+
+func (h *typedTestHerdr) Wait(_ context.Context, paneID string, until []string, _ time.Duration) herdr.PromptOutcome {
+	h.mu.Lock()
+	cp := append([]string(nil), until...)
+	h.waitCalls = append(h.waitCalls, cp)
+	fn := h.waitFn
+	ag := h.agents[paneID]
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(paneID, cp)
+	}
+	return herdr.PromptOutcome{Status: herdr.PromptMatched, Agent: ag}
+}
+
+func (h *typedTestHerdr) SendText(_ context.Context, paneID, text string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.textCalls = append(h.textCalls, paneID+": "+text)
+	return nil
+}
+
+func (h *typedTestHerdr) SendKeys(_ context.Context, paneID string, keys ...string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.keyCalls = append(h.keyCalls, append([]string{paneID}, keys...))
+	h.sent[paneID] = true
+	return nil
+}
+
+func (h *typedTestHerdr) ReadAgent(_ context.Context, paneID string, _ int) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sent[paneID] {
+		return h.afterRead[paneID], nil
+	}
+	return h.beforeRead[paneID], nil
 }
 
 func TestRunTeamRequestsParallelSlashCommand(t *testing.T) {
@@ -672,13 +785,14 @@ func TestRunTeamRequestsParallelSlashCommand(t *testing.T) {
 	ctx := WithProbes(context.Background(), Probes{
 		Lease: &fakeLease{guarded: true, status: LeaseStatus{State: "free"}},
 	})
-	var sentPrompt string
-	h := newConcurrentHerdr()
-	h.postStatuses["p1"] = "idle"
-	h.onPrompt = func(_ context.Context, _, prompt string) herdr.PromptOutcome {
-		sentPrompt = prompt
-		return herdr.PromptOutcome{Status: herdr.PromptMatched}
+	h := newTypedTestHerdr(idleAgent("p1", "t1"))
+	h.waitFn = func(paneID string, until []string) herdr.PromptOutcome {
+		if len(until) > 0 && until[0] == "working" {
+			return herdr.PromptOutcome{Status: herdr.PromptMatched, Agent: herdr.Agent{PaneID: paneID, TabID: "t1", AgentStatus: "working"}}
+		}
+		return herdr.PromptOutcome{Status: herdr.PromptMatched, Agent: idleAgent(paneID, "t1")}
 	}
+	h.afterRead["p1"] = "❯ /pre-review acme/security #123 Claim PR #123 before editing; release after. Follow repo rules.\n⏺ Pre-review complete. No issues found.\n"
 
 	doc, err := RunTeamRequests(ctx, h, store, cfg, TeamRequestOptions{
 		Doc:     scan.Document{PRs: []scan.PR{pr}},
@@ -689,14 +803,314 @@ func TestRunTeamRequestsParallelSlashCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunTeamRequests() error = %v", err)
 	}
-	wantPrompt := "/pre-review acme/security #123\n\nClaim PR #123 before editing; release after.\n\nFollow repo rules."
-	if len(doc.Decisions) != 1 || doc.Decisions[0].Decision != TeamRequestDecisionDispatch {
+	wantPrompt := "/pre-review acme/security #123 Claim PR #123 before editing; release after. Follow repo rules."
+	if len(doc.Decisions) != 1 || doc.Decisions[0].Decision != TeamRequestDecisionDispatch || doc.Decisions[0].Outcome != ledger.OutcomeDispatched {
 		t.Fatalf("decisions = %+v, want 1 dispatch", doc.Decisions)
 	}
 	if doc.Decisions[0].Prompt != wantPrompt {
 		t.Fatalf("decision prompt =\n%q\nwant:\n%q", doc.Decisions[0].Prompt, wantPrompt)
 	}
-	if sentPrompt != wantPrompt {
-		t.Fatalf("herdr received prompt =\n%q\nwant:\n%q", sentPrompt, wantPrompt)
+	if len(h.promptCalls) != 0 {
+		t.Fatalf("expected typed-input delivery, not Prompt: %v", h.promptCalls)
+	}
+	if len(h.textCalls) != 1 || h.textCalls[0] != "p1: "+wantPrompt {
+		t.Fatalf("SendText calls = %v, want [%q]", h.textCalls, "p1: "+wantPrompt)
+	}
+	if len(h.keyCalls) != 1 || strings.Join(h.keyCalls[0], " ") != "p1 enter" {
+		t.Fatalf("SendKeys calls = %v, want [[p1 enter]]", h.keyCalls)
+	}
+}
+
+func TestRunTeamRequestsSlashTypedDeliveryRefusalAndRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("simulated refusal is not marked dispatched and retries next round", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		cfg := config.Defaults()
+		cfg.DryRun = false
+		cfg.StateFile = filepath.Join(dir, "state.json")
+		cfg.Policy.LedgerFile = filepath.Join(dir, "ledger.jsonl")
+		cfg.GatePoll = time.Millisecond
+		cfg.TeamRequestDispatch = config.PolicyAuto
+		cfg.TeamRequestTeams = []string{"acme/security"}
+		cfg.TeamRequestPromptTemplate = "/pre-review {{.Team}} #{{.Number}}"
+
+		store := FileStore{Path: cfg.StateFile}
+		lgr := &ledger.Store{Path: cfg.Policy.LedgerFile}
+		clk := &fakeClock{now: fixtureNow}
+		pr := fixtureTeamRequestPR(123, "head1", "Team:security")
+
+		// Round 1: agent refuses asking the human to type the slash command.
+		h1 := newTypedTestHerdr(idleAgent("w2:pC", "w2:tC"))
+		h1.beforeRead["w2:pC"] = "⏺ Ready.\n"
+		h1.afterRead["w2:pC"] = "⏺ Ready.\n❯ /pre-review acme/security #123\n⏺ I cannot invoke /pre-review directly because it is a user-invoked skill. Please type /pre-review yourself.\n"
+		doc1, err := RunTeamRequests(context.Background(), h1, store, cfg, TeamRequestOptions{
+			Doc:     scan.Document{PRs: []scan.PR{pr}},
+			Ledger:  lgr,
+			Clock:   clk,
+			Sleeper: &fakeSleeper{clock: clk},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("round 1 RunTeamRequests() error = %v", err)
+		}
+		if len(doc1.Decisions) != 1 {
+			t.Fatalf("round 1 decisions = %+v", doc1.Decisions)
+		}
+		d1 := doc1.Decisions[0]
+		if d1.Decision != TeamRequestDecisionError || d1.Reason != ActionRefusedTypedOnly || d1.Outcome != ledger.OutcomeRefusedTypedOnly {
+			t.Fatalf("round 1 decision = %+v, want error/refused_typed_only", d1)
+		}
+		if len(h1.textCalls) != 1 || len(h1.keyCalls) != 1 || len(h1.promptCalls) != 0 {
+			t.Fatalf("round 1 calls: text=%v keys=%v prompt=%v", h1.textCalls, h1.keyCalls, h1.promptCalls)
+		}
+		// Ledger must NOT consider this head dispatched.
+		dispatched, err := lgr.HasDispatched("acme/widgets#123", "head1", KindTeamRequest)
+		if err != nil || dispatched {
+			t.Fatalf("HasDispatched after refusal = %v, %v, want false", dispatched, err)
+		}
+		entries, err := lgr.Query(ledger.Filter{PR: "acme/widgets#123", Kind: KindTeamRequest})
+		if err != nil || len(entries) != 1 || entries[0].Outcome != ledger.OutcomeRefusedTypedOnly {
+			t.Fatalf("ledger entries = %+v, err=%v, want 1 refused_typed_only", entries, err)
+		}
+		// State file must NOT record DispatchedTeamRequestSHA.
+		st, err := store.Load()
+		if err != nil {
+			t.Fatalf("load state: %v", err)
+		}
+		if st["acme/widgets#123"].DispatchedTeamRequestSHA != "" {
+			t.Fatalf("state recorded DispatchedTeamRequestSHA=%q after refusal", st["acme/widgets#123"].DispatchedTeamRequestSHA)
+		}
+
+		// Round 2: retries on same head; prior scrollback still has old refusal,
+		// but new output shows normal skill start -> marked dispatched!
+		h2 := newTypedTestHerdr(idleAgent("w2:pC", "w2:tC"))
+		h2.beforeRead["w2:pC"] = h1.afterRead["w2:pC"]
+		h2.afterRead["w2:pC"] = h1.afterRead["w2:pC"] + "❯ /pre-review acme/security #123\n⏺ Running skill pre-review...\n⏺ Done. Pre-review passed.\n"
+		doc2, err := RunTeamRequests(context.Background(), h2, store, cfg, TeamRequestOptions{
+			Doc:     scan.Document{PRs: []scan.PR{pr}},
+			Ledger:  lgr,
+			Clock:   clk,
+			Sleeper: &fakeSleeper{clock: clk},
+		}, fixtureNow.Add(5*time.Minute))
+		if err != nil {
+			t.Fatalf("round 2 RunTeamRequests() error = %v", err)
+		}
+		if len(doc2.Decisions) != 1 || doc2.Decisions[0].Decision != TeamRequestDecisionDispatch || doc2.Decisions[0].Outcome != ledger.OutcomeDispatched {
+			t.Fatalf("round 2 decisions = %+v, want dispatched", doc2.Decisions)
+		}
+		dispatched, err = lgr.HasDispatched("acme/widgets#123", "head1", KindTeamRequest)
+		if err != nil || !dispatched {
+			t.Fatalf("HasDispatched after round 2 = %v, %v, want true", dispatched, err)
+		}
+	})
+
+	t.Run("no skill start when typed command never starts agent", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		cfg := config.Defaults()
+		cfg.DryRun = false
+		cfg.StateFile = filepath.Join(dir, "state.json")
+		cfg.Policy.LedgerFile = filepath.Join(dir, "ledger.jsonl")
+		cfg.GatePoll = time.Millisecond
+		cfg.TeamRequestDispatch = config.PolicyAuto
+		cfg.TeamRequestTeams = []string{"acme/security"}
+		cfg.TeamRequestPromptTemplate = "/pre-review {{.Team}} #{{.Number}}"
+
+		store := FileStore{Path: cfg.StateFile}
+		lgr := &ledger.Store{Path: cfg.Policy.LedgerFile}
+		clk := &fakeClock{now: fixtureNow}
+		pr := fixtureTeamRequestPR(123, "head1", "Team:security")
+
+		ag := idleAgent("w2:pC", "w2:tC")
+		ag.StateChangeSeq = 5
+		h := newTypedTestHerdr(ag)
+		h.beforeRead["w2:pC"] = "❯ \n"
+		h.afterRead["w2:pC"] = "❯ /pre-review acme/security #123\n"
+		h.waitFn = func(string, []string) herdr.PromptOutcome {
+			return herdr.PromptOutcome{Status: herdr.PromptTimeout}
+		}
+
+		doc, err := RunTeamRequests(context.Background(), h, store, cfg, TeamRequestOptions{
+			Doc:     scan.Document{PRs: []scan.PR{pr}},
+			Ledger:  lgr,
+			Clock:   clk,
+			Sleeper: &fakeSleeper{clock: clk},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("RunTeamRequests() error = %v", err)
+		}
+		if len(doc.Decisions) != 1 || doc.Decisions[0].Decision != TeamRequestDecisionError || doc.Decisions[0].Reason != ActionNoSkillStart || doc.Decisions[0].Outcome != ledger.OutcomeNoSkillStart {
+			t.Fatalf("decisions = %+v, want error/no_skill_start", doc.Decisions)
+		}
+		if dispatched, err := lgr.HasDispatched("acme/widgets#123", "head1", KindTeamRequest); err != nil || dispatched {
+			t.Fatalf("HasDispatched = %v, %v, want false", dispatched, err)
+		}
+	})
+
+	t.Run("prompt delivery mode still detects refusal and continues batch", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		cfg := config.Defaults()
+		cfg.DryRun = false
+		cfg.StateFile = filepath.Join(dir, "state.json")
+		cfg.Policy.LedgerFile = filepath.Join(dir, "ledger.jsonl")
+		cfg.GatePoll = time.Millisecond
+		cfg.TeamRequestDispatch = config.PolicyAuto
+		cfg.TeamRequestDelivery = config.TeamRequestDeliveryPrompt
+		cfg.TeamRequestTeams = []string{"acme/security"}
+		cfg.TeamRequestPromptTemplate = "/pre-review {{.Team}} #{{.Number}}"
+
+		store := FileStore{Path: cfg.StateFile}
+		lgr := &ledger.Store{Path: cfg.Policy.LedgerFile}
+		clk := &fakeClock{now: fixtureNow}
+
+		pr1 := fixtureTeamRequestPR(1, "h1", "Team:security")
+		pr1.Tab = &scan.Tab{TabID: "t1", PaneID: strPtr("p1"), AgentStatus: "idle"}
+		pr2 := fixtureTeamRequestPR(2, "h2", "Team:security")
+		pr2.Tab = &scan.Tab{TabID: "t2", PaneID: strPtr("p2"), AgentStatus: "idle"}
+
+		h := newTypedTestHerdr(idleAgent("p1", "t1"), idleAgent("p2", "t2"))
+		h.afterRead["p1"] = "Skill pre-review has disable-model-invocation enabled; only the user can invoke it.\n"
+		h.afterRead["p2"] = "Pre-review finished for PR #2.\n"
+
+		doc, err := RunTeamRequests(context.Background(), h, store, cfg, TeamRequestOptions{
+			Doc:     scan.Document{PRs: []scan.PR{pr1, pr2}},
+			Ledger:  lgr,
+			Clock:   clk,
+			Sleeper: &fakeSleeper{clock: clk},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("RunTeamRequests() error = %v", err)
+		}
+		if len(doc.Decisions) != 2 {
+			t.Fatalf("decisions = %+v, want 2", doc.Decisions)
+		}
+		if doc.Decisions[0].Reason != ActionRefusedTypedOnly || doc.Decisions[0].Outcome != ledger.OutcomeRefusedTypedOnly {
+			t.Fatalf("PR #1 decision = %+v, want refused_typed_only", doc.Decisions[0])
+		}
+		if doc.Decisions[1].Decision != TeamRequestDecisionDispatch || doc.Decisions[1].Outcome != ledger.OutcomeDispatched {
+			t.Fatalf("PR #2 decision = %+v, want dispatched", doc.Decisions[1])
+		}
+		if len(h.promptCalls) != 2 || len(h.textCalls) != 0 {
+			t.Fatalf("prompt mode calls: prompt=%v text=%v", h.promptCalls, h.textCalls)
+		}
+	})
+
+	t.Run("single-line delivery mode sends flattened prompt via Prompt", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		cfg := config.Defaults()
+		cfg.DryRun = false
+		cfg.StateFile = filepath.Join(dir, "state.json")
+		cfg.Policy.LedgerFile = filepath.Join(dir, "ledger.jsonl")
+		cfg.GatePoll = time.Millisecond
+		cfg.PromptSuffix = "Follow repo rules."
+		cfg.TeamRequestDispatch = config.PolicyAuto
+		cfg.TeamRequestDelivery = config.TeamRequestDeliverySingleLine
+		cfg.TeamRequestTeams = []string{"acme/security"}
+		cfg.TeamRequestPromptTemplate = "/pre-review {{.Team}} #{{.Number}}"
+
+		store := FileStore{Path: cfg.StateFile}
+		lgr := &ledger.Store{Path: cfg.Policy.LedgerFile}
+		clk := &fakeClock{now: fixtureNow}
+		pr := fixtureTeamRequestPR(123, "head1", "Team:security")
+
+		h := newTypedTestHerdr(idleAgent("w2:pC", "w2:tC"))
+		h.afterRead["w2:pC"] = "Pre-review complete.\n"
+
+		doc, err := RunTeamRequests(context.Background(), h, store, cfg, TeamRequestOptions{
+			Doc:     scan.Document{PRs: []scan.PR{pr}},
+			Ledger:  lgr,
+			Clock:   clk,
+			Sleeper: &fakeSleeper{clock: clk},
+		}, fixtureNow)
+		if err != nil {
+			t.Fatalf("RunTeamRequests() error = %v", err)
+		}
+		want := "/pre-review acme/security #123 Follow repo rules."
+		if len(doc.Decisions) != 1 || doc.Decisions[0].Decision != TeamRequestDecisionDispatch || doc.Decisions[0].Prompt != want {
+			t.Fatalf("decisions = %+v", doc.Decisions)
+		}
+		if len(h.promptCalls) != 1 || h.promptCalls[0] != "w2:pC: "+want || len(h.textCalls) != 0 {
+			t.Fatalf("single-line calls: prompt=%v text=%v", h.promptCalls, h.textCalls)
+		}
+	})
+}
+
+func TestNewOutputDeltaAndClassifySlashCommandOutput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("newOutputDelta handles TUI redraw and scrolling", func(t *testing.T) {
+		t.Parallel()
+		before := "⏺ Old refusal: please type /pre-review yourself.\n\n────\n❯ \n────\n"
+		after := "⏺ Old refusal: please type /pre-review yourself.\n\n❯ /pre-review acme/security #123\n⏺ Pre-review complete.\n\n────\n❯ \n────\n"
+		delta := newOutputDelta(before, after)
+		if strings.Contains(delta, "Old refusal") {
+			t.Fatalf("delta should strip prior screen content, got:\n%s", delta)
+		}
+		if !strings.Contains(delta, "Pre-review complete.") {
+			t.Fatalf("delta missing new reply:\n%s", delta)
+		}
+		if got := newOutputDelta(before, before); got != "" {
+			t.Fatalf("identical screens should yield empty delta, got %q", got)
+		}
+	})
+
+	tests := []struct {
+		name       string
+		sent       string
+		delta      string
+		wantAction string
+	}{
+		{
+			name:       "refusal asking user to type backticked slash command wrapped across lines",
+			sent:       "/pre-review acme/security #123",
+			delta:      "❯ /pre-review acme/security #123\n⏺ I can't run that automatically — please type\n`/pre-review` yourself.\n",
+			wantAction: ActionRefusedTypedOnly,
+		},
+		{
+			name:       "disable-model-invocation message",
+			sent:       "/pre-review acme/security #123",
+			delta:      "Skill pre-review has disable-model-invocation: true.\n",
+			wantAction: ActionRefusedTypedOnly,
+		},
+		{
+			name:       "must be typed manually",
+			sent:       "/pre-review acme/security #123",
+			delta:      "That slash command must be typed directly in the prompt.\n",
+			wantAction: ActionRefusedTypedOnly,
+		},
+		{
+			name:       "unknown skill error is no_skill_start",
+			sent:       "/pre-review acme/security #123",
+			delta:      "Unknown skill: /pre-review\n",
+			wantAction: ActionNoSkillStart,
+		},
+		{
+			name:       "normal skill run mentioning slash command is not refused",
+			sent:       "/pre-review acme/security #123",
+			delta:      "❯ /pre-review acme/security #123\n⏺ Running /pre-review checks on PR #123...\n⏺ Posted summary comment. All checks passed.\n",
+			wantAction: "",
+		},
+		{
+			name:       "non-slash prompt is ignored",
+			sent:       "Run pre-review on #123",
+			delta:      "Please type /pre-review yourself.\n",
+			wantAction: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotAction, gotDetail := classifySlashCommandOutput(tc.delta, tc.sent)
+			if gotAction != tc.wantAction {
+				t.Fatalf("classifySlashCommandOutput() = (%q, %q), want action %q", gotAction, gotDetail, tc.wantAction)
+			}
+			if tc.wantAction != "" && gotDetail == "" {
+				t.Fatalf("classifySlashCommandOutput() returned empty detail for action %q", tc.wantAction)
+			}
+		})
 	}
 }

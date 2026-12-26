@@ -215,11 +215,18 @@ func recordTeamRequestDecision(res *RoundResult, d dispatch.TeamRequestDecision)
 		addDispatchOutcome(res.Dispatches, kind, outcome)
 		return "", "", false
 	case dispatch.TeamRequestDecisionError:
-		addDispatchOutcome(res.Dispatches, kind, dispatch.TeamRequestDecisionError)
+		outcome := dispatch.TeamRequestDecisionError
+		if d.Outcome != "" && d.Outcome != "failed" {
+			outcome = d.Outcome
+		}
+		addDispatchOutcome(res.Dispatches, kind, outcome)
 		detail := strings.TrimSpace(d.Detail)
 		msg := fmt.Sprintf("%s %s", d.PR, kind)
+		if d.Reason == dispatch.ActionRefusedTypedOnly || d.Reason == dispatch.ActionNoSkillStart {
+			msg = fmt.Sprintf("%s %s (%s)", d.PR, kind, d.Reason)
+		}
 		if detail != "" {
-			msg = fmt.Sprintf("%s %s: %s", d.PR, kind, detail)
+			msg = fmt.Sprintf("%s: %s", msg, detail)
 		}
 		return msg, detail, true
 	default:

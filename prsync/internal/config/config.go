@@ -286,6 +286,11 @@ type Config struct {
 	TeamRequestPromptTemplate string
 	// TeamRequestOnce is head (default, once per head SHA) or pr (once per PR).
 	TeamRequestOnce string
+	// TeamRequestDelivery controls how team-request prompts are delivered:
+	// auto (default: typed input when starting with "/", prompt otherwise),
+	// typed (pane send-text + Enter), single-line (flattened agent prompt),
+	// or prompt (legacy multi-line agent prompt).
+	TeamRequestDelivery string
 	// PromptSuffix is appended after a blank line to every rendered dispatch
 	// prompt. Empty leaves prompts unchanged. It is not part of dedupe.
 	PromptSuffix string
@@ -533,6 +538,7 @@ func Defaults() Config {
 		MainReviewPromptTemplate:  defaultMainReviewPromptTemplate,
 		TeamRequestDispatch:       PolicyOff,
 		TeamRequestOnce:           TeamRequestOnceHead,
+		TeamRequestDelivery:       TeamRequestDeliveryAuto,
 		CIFixPromptTemplate:       defaultCIFixPromptTemplate,
 		DispatchMaxParallel:       1,
 		DispatchLeaseInstruction:  defaultDispatchLeaseInstruction,

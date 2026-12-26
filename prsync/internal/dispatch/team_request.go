@@ -519,6 +519,14 @@ func teamRequestDecisionFromItem(base TeamRequestDecision, item Item) TeamReques
 		base.Decision = TeamRequestDecisionError
 		base.Reason = "open_tab_failed"
 		base.Outcome = ledger.OutcomeFailed
+	case ActionRefusedTypedOnly:
+		base.Decision = TeamRequestDecisionError
+		base.Reason = ActionRefusedTypedOnly
+		base.Outcome = ledger.OutcomeRefusedTypedOnly
+	case ActionNoSkillStart:
+		base.Decision = TeamRequestDecisionError
+		base.Reason = ActionNoSkillStart
+		base.Outcome = ledger.OutcomeNoSkillStart
 	default:
 		base.Decision = TeamRequestDecisionSkip
 		base.Reason = teamRequestSkipReason(item.Action)

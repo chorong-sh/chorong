@@ -20,6 +20,7 @@ go_library(
         "signals.go",
         "state.go",
         "team_request.go",
+        "team_request_delivery.go",
         "types.go",
         "wake.go",
     ],

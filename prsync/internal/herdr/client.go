@@ -213,6 +213,40 @@ func (c *Client) Wait(ctx context.Context, paneID string, until []string, timeou
 	return c.classifyAgentCmd(ctx, timeout, args...)
 }
 
+// SendText types literal text into paneID via `herdr pane send-text` without Enter.
+func (c *Client) SendText(ctx context.Context, paneID, text string) error {
+	if paneID == "" {
+		return errors.New("herdr pane send-text: pane id is required")
+	}
+	_, err := c.output(ctx, c.callTimeout(), "pane", "send-text", paneID, text)
+	return err
+}
+
+// SendKeys presses keys in paneID via `herdr pane send-keys` (e.g. "enter").
+func (c *Client) SendKeys(ctx context.Context, paneID string, keys ...string) error {
+	if paneID == "" || len(keys) == 0 {
+		return fmt.Errorf("herdr pane send-keys: expected pane id and keys, found pane %q keys %q", paneID, keys)
+	}
+	_, err := c.output(ctx, c.callTimeout(), append([]string{"pane", "send-keys", paneID}, keys...)...)
+	return err
+}
+
+// ReadAgent reads recent plain-text terminal output from paneID via
+// `herdr agent read <paneID> --source recent --lines <lines> --format text`.
+func (c *Client) ReadAgent(ctx context.Context, paneID string, lines int) (string, error) {
+	if paneID == "" {
+		return "", errors.New("herdr agent read: pane id is required")
+	}
+	if lines < 1 {
+		return "", fmt.Errorf("herdr agent read: expected lines >= 1, found %d", lines)
+	}
+	raw, err := c.output(ctx, c.callTimeout(), "agent", "read", paneID, "--source", "recent", "--lines", strconv.Itoa(lines), "--format", "text")
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func (c *Client) classifyAgentCmd(ctx context.Context, timeout time.Duration, args ...string) PromptOutcome {
 	result, err := c.execute(ctx, timeout+promptTimeoutGrace, args...)
 	if err != nil {

@@ -2274,4 +2274,100 @@ func TestCLILoopTeamRequestDispatch(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("slash_command_typed_delivery_refusal_retry_and_normal_start", func(t *testing.T) {
+		dir := t.TempDir()
+		searchPath, prViewPath := writeSearchAndView(t, dir, "sha1", "main", false, teamReqNodes)
+		promptLog := filepath.Join(dir, "prompts.log")
+		runtimeDir := filepath.Join(dir, "herdr-runtime")
+		readBefore := filepath.Join(dir, "read-before.txt")
+		readAfter := filepath.Join(dir, "read-after.txt")
+		writeFile(t, readBefore, "⏺ Ready.\n")
+		writeFile(t, readAfter, "⏺ Ready.\n❯ /pre-review acme/security #123\n⏺ I cannot invoke /pre-review directly. Please type /pre-review yourself.\n")
+
+		t.Setenv("GH_FAKE_OPEN_PR_SEARCH_FILE", searchPath)
+		t.Setenv("GH_FAKE_PR_VIEW_FILE", prViewPath)
+		t.Setenv("GH_FAKE_REVIEW_THREADS_FILE", emptyThreads)
+		t.Setenv("HERDR_FAKE_PROMPT_LOG", promptLog)
+		t.Setenv("HERDR_FAKE_RUNTIME", runtimeDir)
+		t.Setenv("HERDR_FAKE_AGENT_READ", readBefore)
+		t.Setenv("HERDR_FAKE_AGENT_READ_AFTER", readAfter)
+
+		ledgerPath := filepath.Join(dir, "ledger.jsonl")
+		cfgPath := writeLiveConfig(t, ghBin, herdrBin, filepath.Join(dir, "state.json"),
+			"dispatch_ledger_file="+ledgerPath,
+			"team_request_dispatch=auto",
+			"team_request_teams=acme/security",
+			"team_request_prompt_template=/pre-review {{.Team}} #{{.Number}}",
+			"team_request_once=head",
+			"loop_quiet_pause=0s",
+		)
+
+		// Round 1: leading slash command delivered via pane send-text + send-keys enter;
+		// simulated refusal reply -> refused_typed_only, not marked dispatched in ledger.
+		var stdout, stderr bytes.Buffer
+		if code := Execute(context.Background(), []string{"loop", "--config", cfgPath, "--max-rounds", "1"}, &stdout, &stderr, executor.NewBasicExecutor()); code != ExitOK {
+			t.Fatalf("round 1 exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+		var r1 loop.RoundResult
+		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &r1); err != nil {
+			t.Fatalf("decode round 1: %v\n%s", err, stdout.String())
+		}
+		if len(r1.TeamRequest) != 1 ||
+			r1.TeamRequest[0].Decision != dispatch.TeamRequestDecisionError ||
+			r1.TeamRequest[0].Reason != dispatch.ActionRefusedTypedOnly ||
+			r1.TeamRequest[0].Outcome != dispatch.ActionRefusedTypedOnly {
+			t.Fatalf("round 1 TeamRequest = %+v, want error/refused_typed_only", r1.TeamRequest)
+		}
+		if r1.Dispatches[dispatch.KindTeamRequest][dispatch.ActionRefusedTypedOnly] != 1 {
+			t.Fatalf("round 1 dispatches = %+v, want refused_typed_only=1", r1.Dispatches)
+		}
+		rawLog, err := os.ReadFile(promptLog)
+		if err != nil {
+			t.Fatalf("read prompt log: %v", err)
+		}
+		logText := string(rawLog)
+		if !strings.Contains(logText, "pane send-text w2:pC /pre-review acme/security #123") ||
+			!strings.Contains(logText, "pane send-keys w2:pC enter") {
+			t.Fatalf("expected typed-input delivery in log, got:\n%s", logText)
+		}
+		if strings.Contains(logText, "agent prompt") {
+			t.Fatalf("leading slash command should not use agent prompt in auto mode:\n%s", logText)
+		}
+
+		// Round 2: retries the same head; now skill runs normally -> dispatched.
+		_ = os.RemoveAll(runtimeDir)
+		writeFile(t, readAfter, "⏺ Ready.\n❯ /pre-review acme/security #123\n⏺ Pre-review finished cleanly.\n")
+		stdout.Reset()
+		stderr.Reset()
+		if code := Execute(context.Background(), []string{"loop", "--config", cfgPath, "--max-rounds", "1"}, &stdout, &stderr, executor.NewBasicExecutor()); code != ExitOK {
+			t.Fatalf("round 2 exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+		var r2 loop.RoundResult
+		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &r2); err != nil {
+			t.Fatalf("decode round 2: %v\n%s", err, stdout.String())
+		}
+		if len(r2.TeamRequest) != 1 ||
+			r2.TeamRequest[0].Decision != dispatch.TeamRequestDecisionDispatch ||
+			r2.TeamRequest[0].Outcome != "dispatched" {
+			t.Fatalf("round 2 TeamRequest = %+v, want dispatched", r2.TeamRequest)
+		}
+
+		// Round 3: same head is now deduped because round 2 succeeded.
+		_ = os.RemoveAll(runtimeDir)
+		stdout.Reset()
+		stderr.Reset()
+		if code := Execute(context.Background(), []string{"loop", "--config", cfgPath, "--max-rounds", "1"}, &stdout, &stderr, executor.NewBasicExecutor()); code != ExitOK {
+			t.Fatalf("round 3 exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+		var r3 loop.RoundResult
+		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &r3); err != nil {
+			t.Fatalf("decode round 3: %v\n%s", err, stdout.String())
+		}
+		if len(r3.TeamRequest) != 1 ||
+			r3.TeamRequest[0].Decision != dispatch.TeamRequestDecisionSkip ||
+			r3.TeamRequest[0].Reason != "already_sent_for_head" {
+			t.Fatalf("round 3 TeamRequest = %+v, want skip/already_sent_for_head", r3.TeamRequest)
+		}
+	})
 }

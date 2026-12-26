@@ -998,6 +998,9 @@ func sendPrompt(ctx context.Context, h Herdr, cfg config.Config, c Candidate, re
 		runlog.FromContext(ctx).Info("wake", "pane_id", pane, "machine", pr.Tab.Machine)
 	}
 	deadline := clock.Now().Add(cfg.DispatchTimeout)
+	if c.TeamRequest != nil {
+		return sendTeamRequestPrompt(ctx, h, cfg, clock, sleeper, item, pane, rendered, deadline)
+	}
 	out := h.Prompt(ctx, pane, rendered, cfg.WaitUntil, cfg.DispatchTimeout)
 	return finishAgentOutcome(ctx, h, cfg, clock, sleeper, item, pane, rendered, out, deadline)
 }
@@ -1306,10 +1309,13 @@ func renderCandidatePrompt(cfg config.Config, req Request, c Candidate, bodyPath
 	pr := *c.PR
 	if c.TeamRequest != nil {
 		body := applyTeamRequestLeaseInstruction(c.TeamRequest.Prompt, pr, cfg)
-		if cfg.PromptSuffix == "" {
-			return body
+		if cfg.PromptSuffix != "" {
+			body += "\n\n" + cfg.PromptSuffix
 		}
-		return body + "\n\n" + cfg.PromptSuffix
+		if shouldFlattenTeamRequest(body, cfg) {
+			return flattenSingleLine(body)
+		}
+		return body
 	}
 	if c.MainReview == nil {
 		return renderPrompt(cfg, req, pr)

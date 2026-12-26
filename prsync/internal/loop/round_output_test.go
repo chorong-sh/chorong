@@ -525,3 +525,65 @@ func TestLoopRoundOutputReportsTeamRequestDispatchesAndSkips(t *testing.T) {
 		t.Errorf("round 2 dispatches = %+v, want team-request.dry-run=1", r2.Dispatches)
 	}
 }
+
+func TestLoopRoundOutputReportsTeamRequestRefusedAndNoSkillStart(t *testing.T) {
+	t.Parallel()
+
+	cfg := testCfg(t, "team-request-refused.config")
+	cfg.LoopQuietPause = 5 * time.Minute
+	clk := &fakeClock{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	slp := &fakeSleeper{clock: clk}
+
+	var stdout bytes.Buffer
+	runner := RoundFunc(func(_ context.Context, _ config.Config, _ int) RoundResult {
+		clk.Advance(time.Second)
+		return RoundResult{
+			Scanned: 2,
+			TeamRequest: []dispatch.TeamRequestDecision{
+				{
+					PR: "acme/widgets#1", Repo: "acme/widgets", Number: 1, HeadSHA: "h1",
+					Kind: dispatch.KindTeamRequest, Mode: config.PolicyAuto, Team: "acme/security",
+					Decision: dispatch.TeamRequestDecisionError,
+					Reason:   dispatch.ActionRefusedTypedOnly,
+					Outcome:  dispatch.ActionRefusedTypedOnly,
+					Detail:   "Please type /pre-review yourself.",
+				},
+				{
+					PR: "acme/widgets#2", Repo: "acme/widgets", Number: 2, HeadSHA: "h2",
+					Kind: dispatch.KindTeamRequest, Mode: config.PolicyAuto, Team: "acme/security",
+					Decision: dispatch.TeamRequestDecisionError,
+					Reason:   dispatch.ActionNoSkillStart,
+					Outcome:  dispatch.ActionNoSkillStart,
+					Detail:   "agent did not start after typed slash command",
+				},
+			},
+		}
+	})
+
+	if err := Run(context.Background(), cfg, runner, Options{
+		MaxRounds:         1,
+		Pause:             30 * time.Second,
+		HeartbeatInterval: time.Hour,
+		Clock:             clk,
+		Sleeper:           slp,
+		Stdout:            &stdout,
+	}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var r RoundResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &r); err != nil {
+		t.Fatalf("decode round: %v", err)
+	}
+	if r.Dispatches[dispatch.KindTeamRequest][dispatch.ActionRefusedTypedOnly] != 1 {
+		t.Errorf("dispatches = %+v, want refused_typed_only=1", r.Dispatches)
+	}
+	if r.Dispatches[dispatch.KindTeamRequest][dispatch.ActionNoSkillStart] != 1 {
+		t.Errorf("dispatches = %+v, want no_skill_start=1", r.Dispatches)
+	}
+	if len(r.Errors) != 2 ||
+		!strings.Contains(r.Errors[0], "refused_typed_only") ||
+		!strings.Contains(r.Errors[1], "no_skill_start") {
+		t.Errorf("errors = %+v, want refused_typed_only and no_skill_start", r.Errors)
+	}
+}

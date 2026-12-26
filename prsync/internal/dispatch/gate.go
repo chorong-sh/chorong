@@ -76,6 +76,20 @@ type Herdr interface {
 	Wait(ctx context.Context, paneID string, until []string, timeout time.Duration) herdr.PromptOutcome
 }
 
+// TypedInput is an optional capability on Herdr for delivering typed input
+// (literal text followed by keystrokes such as Enter) instead of a pasted
+// prompt.
+type TypedInput interface {
+	SendText(ctx context.Context, paneID, text string) error
+	SendKeys(ctx context.Context, paneID string, keys ...string) error
+}
+
+// OutputReader is an optional capability on Herdr for reading recent terminal
+// output from an agent pane after delivery.
+type OutputReader interface {
+	ReadAgent(ctx context.Context, paneID string, lines int) (string, error)
+}
+
 // Result is the outbound gate JSON document.
 // Reason is set when the dispatch checkout is dirty; Safe is then false.
 type Result struct {

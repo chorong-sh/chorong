@@ -176,18 +176,26 @@ func TestTeamRequestLedgerDedupePRAndDailyCap(t *testing.T) {
 	s := &Store{Path: path}
 	day := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
-	// Dry-run and failed entries must not count as dispatched for HasDispatchedPR.
+	// Dry-run, failed, refused, and no-start entries must not count as dispatched.
 	for _, e := range []Entry{
 		{PR: "acme/widgets#55", HeadSHA: "h1", Kind: KindTeamRequest, Time: day, Outcome: OutcomeDryRun},
 		{PR: "acme/widgets#55", HeadSHA: "h1", Kind: KindTeamRequest, Time: day.Add(time.Minute), Outcome: OutcomeFailed},
+		{PR: "acme/widgets#55", HeadSHA: "h1", Kind: KindTeamRequest, Time: day.Add(2 * time.Minute), Outcome: OutcomeRefusedTypedOnly, Detail: "please type /pre-review"},
+		{PR: "acme/widgets#55", HeadSHA: "h1", Kind: KindTeamRequest, Time: day.Add(3 * time.Minute), Outcome: OutcomeNoSkillStart, Detail: "agent did not start"},
 	} {
 		if err := s.Append(e); err != nil {
 			t.Fatalf("Append(%+v) error = %v", e, err)
 		}
 	}
+	if seen, err := s.HasDispatched("acme/widgets#55", "h1", KindTeamRequest); err != nil || seen {
+		t.Fatalf("HasDispatched(non-dispatched) = %v, %v, want false", seen, err)
+	}
 	seen, err := s.HasDispatchedPR("acme/widgets#55", KindTeamRequest)
 	if err != nil || seen {
 		t.Fatalf("HasDispatchedPR(non-dispatched) = %v, %v, want false", seen, err)
+	}
+	if today, err := s.CountToday(day); err != nil || today != 0 {
+		t.Fatalf("CountToday(non-dispatched) = %d, %v, want 0", today, err)
 	}
 
 	if err := s.Append(Entry{

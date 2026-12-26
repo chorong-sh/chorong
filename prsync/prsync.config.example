@@ -394,6 +394,9 @@
 # team_request_teams has a pending review request on the PR.
 # Modes: off (default) | dry-run | auto.
 # team_request_once: head (default, once per head SHA) | pr (once per PR).
+# team_request_delivery: auto (default: typed single-line input via pane
+# send-text + Enter when the prompt starts with `/`, agent prompt otherwise) |
+# typed | single-line | prompt.
 # team_request_prompt_template is a Go text/template (inline or @/path) with
 # .Repo, .Number, .URL, .Head, .HeadSHA, .Base, .Title, .State, .Identifier,
 # .Team, .TeamOrg, and .TeamSlug (required when dry-run or auto).
@@ -401,6 +404,7 @@
 # team_request_teams=acme/security,acme/perf
 # team_request_prompt_template='Run the pre-review check for {{.Team}} on PR #{{.Number}} ({{.URL}}).'
 # team_request_once=head
+# team_request_delivery=auto
 # Auto mode dispatches only behind and clean-rebase PRs; conflicting is
 # reported unless policy_dispatch_conflicting=true.
 # policy_dispatch_conflicting=false

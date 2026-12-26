@@ -133,7 +133,7 @@ func applyTeamRequestLeaseInstruction(body string, pr scan.PR, cfg config.Config
 	if inst == "" {
 		return body
 	}
-	if strings.HasPrefix(body, "/") {
+	if extractLeadingSlashCommand(body) != "" {
 		return body + "\n\n" + inst
 	}
 	return inst + "\n\n" + body

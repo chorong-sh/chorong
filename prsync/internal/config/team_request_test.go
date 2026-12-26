@@ -18,6 +18,9 @@ func TestLoadTeamRequestConfig(t *testing.T) {
 	if defaults.TeamRequestOnce != TeamRequestOnceHead {
 		t.Fatalf("Defaults().TeamRequestOnce = %q, want %q", defaults.TeamRequestOnce, TeamRequestOnceHead)
 	}
+	if defaults.TeamRequestDelivery != TeamRequestDeliveryAuto {
+		t.Fatalf("Defaults().TeamRequestDelivery = %q, want %q", defaults.TeamRequestDelivery, TeamRequestDeliveryAuto)
+	}
 	if len(defaults.TeamRequestTeams) != 0 {
 		t.Fatalf("Defaults().TeamRequestTeams = %v, want empty", defaults.TeamRequestTeams)
 	}
@@ -34,6 +37,7 @@ func TestLoadTeamRequestConfig(t *testing.T) {
 			"team_request_teams=acme/security, acme/perf, ACME/security",
 			"team_request_prompt_template=Run pre-review for {{.Team}} on {{.Repo}}#{{.Number}} ({{.URL}}) head={{.Head}} base={{.Base}} title={{.Title}}",
 			"team_request_once=pr",
+			"team_request_delivery=typed",
 		}, "\n")+"\n")
 
 		got, err := Load(cfgPath)
@@ -52,7 +56,25 @@ func TestLoadTeamRequestConfig(t *testing.T) {
 		if got.TeamRequestOnce != TeamRequestOncePR {
 			t.Errorf("TeamRequestOnce = %q, want %q", got.TeamRequestOnce, TeamRequestOncePR)
 		}
+		if got.TeamRequestDelivery != TeamRequestDeliveryTyped {
+			t.Errorf("TeamRequestDelivery = %q, want %q", got.TeamRequestDelivery, TeamRequestDeliveryTyped)
+		}
 	})
+
+	for _, mode := range []string{TeamRequestDeliveryAuto, TeamRequestDeliveryTyped, TeamRequestDeliverySingleLine, TeamRequestDeliveryPrompt} {
+		t.Run("delivery mode "+mode, func(t *testing.T) {
+			t.Parallel()
+			p := filepath.Join(t.TempDir(), "delivery.config")
+			mustWrite(t, p, "team_request_delivery="+mode+"\n")
+			got, err := Load(p)
+			if err != nil {
+				t.Fatalf("Load(%q) unexpected error: %v", mode, err)
+			}
+			if got.TeamRequestDelivery != mode {
+				t.Fatalf("TeamRequestDelivery = %q, want %q", got.TeamRequestDelivery, mode)
+			}
+		})
+	}
 
 	t.Run("dry-run with template from file", func(t *testing.T) {
 		t.Parallel()
@@ -113,6 +135,11 @@ func TestLoadTeamRequestConfig(t *testing.T) {
 			name:    "invalid team_request_once",
 			body:    "team_request_once=round\n",
 			wantKey: "team_request_once",
+		},
+		{
+			name:    "invalid team_request_delivery",
+			body:    "team_request_delivery=paste\n",
+			wantKey: "team_request_delivery",
 		},
 		{
 			name:    "invalid team_request_teams entry",

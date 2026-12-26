@@ -26,12 +26,14 @@ const KindTeamRequest = "team-request"
 
 // Outcome constants recorded in the dispatch ledger.
 const (
-	OutcomeDispatched = "dispatched"
-	OutcomeTimeout    = "timeout"
-	OutcomeBlocked    = "blocked"
-	OutcomeDryRun     = "dry-run"
-	OutcomeSkipped    = "skipped"
-	OutcomeFailed     = "failed"
+	OutcomeDispatched       = "dispatched"
+	OutcomeTimeout          = "timeout"
+	OutcomeBlocked          = "blocked"
+	OutcomeDryRun           = "dry-run"
+	OutcomeSkipped          = "skipped"
+	OutcomeFailed           = "failed"
+	OutcomeRefusedTypedOnly = "refused_typed_only"
+	OutcomeNoSkillStart     = "no_skill_start"
 )
 
 // Entry is one dispatch ledger record.

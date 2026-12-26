@@ -224,6 +224,38 @@ case "${1-} ${2-}" in
 		;;
 	esac
 	;;
+"pane send-text")
+	if [ -n "${HERDR_FAKE_PROMPT_LOG-}" ]; then
+		printf '%s\n' "$*" >>"$HERDR_FAKE_PROMPT_LOG"
+	fi
+	printf '%s\n' '{"result":{"ok":true}}'
+	exit 0
+	;;
+"pane send-keys")
+	if [ -n "$RUNTIME" ]; then
+		mkdir -p "$RUNTIME"
+		runtime_lock
+		printf '%s\n' "1" >"$RUNTIME/prompted"
+		rm -f "$RUNTIME/listn"
+		runtime_unlock
+	fi
+	if [ -n "${HERDR_FAKE_PROMPT_LOG-}" ]; then
+		printf '%s\n' "$*" >>"$HERDR_FAKE_PROMPT_LOG"
+	fi
+	printf '%s\n' '{"result":{"ok":true}}'
+	exit 0
+	;;
+"agent read")
+	if [ -n "${HERDR_FAKE_AGENT_READ_AFTER-}" ] && [ -n "$RUNTIME" ] && [ -f "$RUNTIME/prompted" ]; then
+		cat "$HERDR_FAKE_AGENT_READ_AFTER"
+		exit 0
+	fi
+	if [ -n "${HERDR_FAKE_AGENT_READ-}" ] && [ -f "$HERDR_FAKE_AGENT_READ" ]; then
+		cat "$HERDR_FAKE_AGENT_READ"
+		exit 0
+	fi
+	exit 0
+	;;
 *)
 	printf '%s\n' "herdr-fake: unexpected: $*" >&2
 	exit 1

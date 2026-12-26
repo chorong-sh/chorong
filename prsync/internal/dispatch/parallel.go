@@ -783,7 +783,7 @@ func summarizeParallel(results []Item, maxInFlight int) RunSummary {
 			out.TimedOut++
 		case ActionDispatchedBlocked, ActionGateUnsafe:
 			out.Blocked++
-		case ActionFailed, ActionOpenTabFailed:
+		case ActionFailed, ActionOpenTabFailed, ActionRefusedTypedOnly, ActionNoSkillStart:
 			out.Failed++
 		case ActionQueued:
 			out.Queued++
@@ -858,6 +858,10 @@ func ledgerOutcome(action string) (string, bool) {
 		return ledger.OutcomeBlocked, true
 	case ActionFailed, ActionOpenTabFailed:
 		return ledger.OutcomeFailed, true
+	case ActionRefusedTypedOnly:
+		return ledger.OutcomeRefusedTypedOnly, true
+	case ActionNoSkillStart:
+		return ledger.OutcomeNoSkillStart, true
 	default:
 		return "", false
 	}

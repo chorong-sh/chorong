@@ -81,6 +81,12 @@ const (
 	// ActionBadRequest means a ci_fix_inbox file was malformed JSON or
 	// missing required fields.
 	ActionBadRequest = "bad_request"
+	// ActionRefusedTypedOnly means a leading slash-command team-request was
+	// refused by the agent because the skill requires typed user input.
+	ActionRefusedTypedOnly = "refused_typed_only"
+	// ActionNoSkillStart means a leading slash-command team-request did not
+	// start a skill or agent turn.
+	ActionNoSkillStart = "no_skill_start"
 )
 
 // Kind values in a dispatch result: which prompt the PR gets.
