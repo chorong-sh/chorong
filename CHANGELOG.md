@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.4.0](https://github.com/chorong-sh/chorong/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* add OpenCode support across toolcli, factory, and agentbus ([1a21c08](https://github.com/chorong-sh/chorong/commit/1a21c08cb78bcf7e3587ff72e317e2afe49a960c))
+* **agentbus,factory:** add workspace in-use checks with exit codes ([f41b434](https://github.com/chorong-sh/chorong/commit/f41b434ec1e371a8197473c8fd13a70226d7644f))
+* **agentbus:** add reload-config command and SIGHUP config reload ([afaa8bc](https://github.com/chorong-sh/chorong/commit/afaa8bc1fb6e9b5d74e577baf0d555dd1c220f7a))
+* **agentbus:** explain unresolved cd targets in lease hook denials ([16652ce](https://github.com/chorong-sh/chorong/commit/16652ce977606aad0649b3b0adf5b83068d34b03))
+* **agentbus:** log tunnel and outbox stderr with rotation ([248bac5](https://github.com/chorong-sh/chorong/commit/248bac5a4c2f5947fa654de4ef5d7788b7671d24))
+* **decide:** verify raw notify pane owner before answer delivery ([2403593](https://github.com/chorong-sh/chorong/commit/24035932b519f93f16bb6d983c40c7fa6896aa50))
+* **factory:** add caller_bus config and --caller-bus flag ([4cbf078](https://github.com/chorong-sh/chorong/commit/4cbf078d68bde102b5e666e7799909b9c7cf7063))
+* **factory:** add cap_excludes_done_claims gate option ([db2cb47](https://github.com/chorong-sh/chorong/commit/db2cb470b48c5ef78103b0f6d24869569fb9243e))
+* **factory:** add claimable check, project mappings, multi-step claims ([4cc782a](https://github.com/chorong-sh/chorong/commit/4cc782a31f19b1eb41c77ac1eecf8b6141e71071))
+* **factory:** add next --include-blocked flag ([4d66fdb](https://github.com/chorong-sh/chorong/commit/4d66fdb67c36d19bbcd94e9e8e2799434d2213f3))
+* **gh-merge:** read required checks from live branch rule in preflight ([8aabce2](https://github.com/chorong-sh/chorong/commit/8aabce279cba02387b55f5d33d4125cdfe72df56))
+* migrate pkg/outbox, gh-outbox, slackwatch, and gh-pr-review ([646cfba](https://github.com/chorong-sh/chorong/commit/646cfba39a58fdd7929418a20ac7f4b4d22d677d))
+* **prsync:** add team-request dispatch kind for reviewer teams ([3309abb](https://github.com/chorong-sh/chorong/commit/3309abb81b45026b30bcc4954a849052a92f35af))
+* **prsync:** re-read review threads right before dispatch ([7005548](https://github.com/chorong-sh/chorong/commit/7005548c0bc684f69836ab096ab09efc4e2625a5))
+* **prsync:** reload loop config each round and on SIGHUP ([a0a43cf](https://github.com/chorong-sh/chorong/commit/a0a43cf3a2acaea9a4939c2b0b90f0e00f09a61d))
+* **quotapace:** add plan roll to restart plans after a window reset ([a854e0e](https://github.com/chorong-sh/chorong/commit/a854e0e7a0ca389c3c2b8b80a9e259d18ec44ac9))
+
+
+### Bug Fixes
+
+* **agentbus:** allow unguarded worktree remove and prune in lease hook ([f2713c8](https://github.com/chorong-sh/chorong/commit/f2713c8bd711ef58e6f52a7be31a998b0b31682e))
+* **agentbus:** avoid subagent lease UUIDs and clear stuck needs-adopt ([1507121](https://github.com/chorong-sh/chorong/commit/1507121d643a8ae0100652dc911b3557f8a7d90c))
+* **agentbus:** ignore agy Auto mode placeholder and muted-gray style ([2163247](https://github.com/chorong-sh/chorong/commit/216324789e4841cbc549fddc8c741e1688377ade))
+* **agentbus:** improve stale-lease recovery and agent UX ([f6aad36](https://github.com/chorong-sh/chorong/commit/f6aad36fe4c71715230972fd512e812914b87b65))
+* **agentbus:** keep needs-adopt on release against older daemons ([8ed7b56](https://github.com/chorong-sh/chorong/commit/8ed7b5620a9b0794463906adb01e12b7dc477134))
+* **agentbus:** parse agy composer above background-task footer block ([57564ae](https://github.com/chorong-sh/chorong/commit/57564ae68ca8a2c0a835c6b919666b57deaef63a))
+* **agentbus:** refuse sandboxed agentbusd and keep sockets on EPERM ([816b928](https://github.com/chorong-sh/chorong/commit/816b92828ce047fe8dc6d0937aadb3651f74a711))
+* **agentbus:** unblock stuck needs-adopt lease holders ([d01f1a5](https://github.com/chorong-sh/chorong/commit/d01f1a5a90559dc16833008436cc76caf7139025))
+* **decide:** focus local agentbus owners from the inbox ([#178](https://github.com/chorong-sh/chorong/issues/178)) ([911a218](https://github.com/chorong-sh/chorong/commit/911a2182ac456ff077bead38e5cd9e194df7bc9f))
+* **factory:** add timeout, retry, and cache TTL for sync transitions ([a623fd1](https://github.com/chorong-sh/chorong/commit/a623fd1cfc5f55a5bc6a07ae58c657be98579ba7))
+* **factory:** base worktrees on origin/&lt;base&gt; and fast-forward main ([1250abc](https://github.com/chorong-sh/chorong/commit/1250abc7cfaa7c27fcf26270c2cbd915a2051ff9))
+* **factory:** clear claims of Done items without tracker writes ([cbbd4bd](https://github.com/chorong-sh/chorong/commit/cbbd4bd1ebef9c4070f20822c1b03c01982bc360))
+* **factory:** delete orphaned factory/&lt;slug&gt; branch on worktree cleanup ([ceed7cf](https://github.com/chorong-sh/chorong/commit/ceed7cf1b3b934f2ea4caeca0f4114cb0e894710))
+* **factory:** handle stale claims, timeouts, and timing in settle ([3a159dc](https://github.com/chorong-sh/chorong/commit/3a159dcdb8b0035e300699f06e6a0a2ca4299a76))
+* **factory:** re-read live transitions per step and show mirror status ([9a33fc4](https://github.com/chorong-sh/chorong/commit/9a33fc4f705d18df156b1f3612e2f3b66906bb92))
+* **factory:** refresh stale mirror items and open GitHub issues on sync ([a3fb431](https://github.com/chorong-sh/chorong/commit/a3fb431cbe7e0a88b4ca9c1a28420a667c9cfa03))
+* **factory:** restrict multi-step claim paths to safe intermediates ([3c78fac](https://github.com/chorong-sh/chorong/commit/3c78facf591f94e9d1b85ff5c7cd799b8742d4fb))
+* **factory:** retry deferred tab close and worktree cleanup on settle ([93f3bf3](https://github.com/chorong-sh/chorong/commit/93f3bf339db161c8780e992e2d62b8590fea0dd5))
+* **factory:** scope max_workers per source and align gate --source ([b6bf741](https://github.com/chorong-sh/chorong/commit/b6bf7411720891b9868becdb605433905ca80162))
+* **factory:** scope settleActive and settlePendingCleanups to --source ([ce008e6](https://github.com/chorong-sh/chorong/commit/ce008e6f5184e03bf8e14c4a8d6ff3ff17259978))
+* **factory:** scope tick/run advisory locks per source ([1b6a19c](https://github.com/chorong-sh/chorong/commit/1b6a19c23ff1e77d4dafa2ee8882576379811a24))
+* **factory:** skip and refuse parents whose children are all done ([162f216](https://github.com/chorong-sh/chorong/commit/162f2165cefe42a4b24dd8108ca573a9f272e1ab))
+* **factory:** skip main checkout lease and git gates for worktrees ([98852c2](https://github.com/chorong-sh/chorong/commit/98852c2d185a5e3ed262a4afe611f99eb0930645))
+* **factory:** treat unknown-beyond transitions as claimable ([0c30fc7](https://github.com/chorong-sh/chorong/commit/0c30fc792e45b0fa845266e2172d77b7d1b37db8))
+* **factory:** wait on pane ID and close tab before worktree removal ([0b5351a](https://github.com/chorong-sh/chorong/commit/0b5351a490d223b51d93b6a173e671e1cebc5eb1))
+* **prsync:** keep slash command first in team-request prompt ([94129e4](https://github.com/chorong-sh/chorong/commit/94129e4902876bafc10ebfee07f9b66c242354c5))
+* **prsync:** resolve repo checkout in dry-run gate check ([6d5c9b0](https://github.com/chorong-sh/chorong/commit/6d5c9b088d08bcdd01ed14c7de945ca40bc130b3))
+* **prsync:** scope workdir lease gating to the PR repository ([b3f9e3c](https://github.com/chorong-sh/chorong/commit/b3f9e3c2f510aeb16ec19c75c1a2c9a59923d67d))
+* **prsync:** type leading slash team-requests and detect refusals ([6696190](https://github.com/chorong-sh/chorong/commit/6696190c7a37d6a3c99e215a3f1d454dbb6cf71b))
+
+
+### Documentation
+
+* **agents:** instruct agents to use Bazel instead of go test ([1900dc3](https://github.com/chorong-sh/chorong/commit/1900dc3de47ced62d28547c0fe454322b9b4d05b))
+
 ## [0.3.0](https://github.com/chorong-sh/chorong/compare/v0.2.0...v0.3.0) (2026-12-16)
 
 
