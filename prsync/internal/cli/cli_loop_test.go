@@ -2371,3 +2371,343 @@ func TestCLILoopTeamRequestDispatch(t *testing.T) {
 		}
 	})
 }
+
+func waitForRunlogSubstring(t *testing.T, logPath, substr string) bool {
+	t.Helper()
+	fsw, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fsw.Close()
+
+	dir := filepath.Dir(logPath)
+	_ = os.MkdirAll(dir, 0o700)
+	if err := fsw.Add(dir); err != nil {
+		t.Fatal(err)
+	}
+	check := func() bool {
+		data, err := os.ReadFile(logPath)
+		return err == nil && strings.Contains(string(data), substr)
+	}
+	if check() {
+		return true
+	}
+	timeout := time.NewTimer(4 * time.Second)
+	defer timeout.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case _, ok := <-fsw.Events:
+			if !ok {
+				return false
+			}
+			if check() {
+				return true
+			}
+		case <-ticker.C:
+			if check() {
+				return true
+			}
+		case <-timeout.C:
+			return check()
+		}
+	}
+}
+
+func TestCLILoopConfigReloadBetweenRounds(t *testing.T) {
+	t.Run("valid_edit_takes_effect_next_round", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+		ghBin, herdrBin := fixtureBins(t)
+		stateDir := t.TempDir()
+		statePath := filepath.Join(stateDir, "state.json")
+		inboxDir := filepath.Join(stateDir, "ci_fix_inbox")
+		if err := os.MkdirAll(inboxDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(inboxDir, "req.json"), `{"repo":"acme/widgets","pr":123,"head_sha":"abc123def456","hint":"flake"}`)
+
+		hookMarker := filepath.Join(t.TempDir(), "edited")
+		hookScript := filepath.Join(t.TempDir(), "edit-cfg.sh")
+		cfgPath := writeLiveConfig(t, ghBin, herdrBin, statePath,
+			"policy_ci_fix=off",
+			"loop_quiet_pause=0s",
+			"loop_round_hook="+hookScript,
+		)
+		writeExec(t, hookScript, fmt.Sprintf(`#!/bin/sh
+if [ ! -f %q ]; then
+  touch %q
+  printf 'policy_ci_fix=dry-run\n' >> %q
+fi
+`, hookMarker, hookMarker, cfgPath))
+
+		var stdout, stderr bytes.Buffer
+		code := Execute(context.Background(), []string{
+			"loop", "--config", cfgPath, "--max-rounds", "2", "--dry-run",
+		}, &stdout, &stderr, executor.NewBasicExecutor())
+		if code != ExitOK {
+			t.Fatalf("loop exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("rounds = %d, want 2:\n%s", len(lines), stdout.String())
+		}
+		var r1, r2 loop.RoundResult
+		if err := json.Unmarshal([]byte(lines[0]), &r1); err != nil {
+			t.Fatalf("decode round 1: %v", err)
+		}
+		if err := json.Unmarshal([]byte(lines[1]), &r2); err != nil {
+			t.Fatalf("decode round 2: %v", err)
+		}
+		if len(r1.CIFixInbox) != 0 {
+			t.Fatalf("round 1 ci_fix_inbox = %+v, want empty while policy_ci_fix=off", r1.CIFixInbox)
+		}
+		if len(r2.CIFixInbox) != 1 || r2.CIFixInbox[0].Action != dispatch.ActionWouldDispatch {
+			t.Fatalf("round 2 ci_fix_inbox = %+v, want would_dispatch after reload", r2.CIFixInbox)
+		}
+
+		logPath, err := runlog.FilePath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		logRaw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(logRaw)
+		if !strings.Contains(logText, `"msg":"loop_config_reload"`) || !strings.Contains(logText, `"policy_ci_fix"`) {
+			t.Fatalf("runlog missing loop_config_reload with policy_ci_fix:\n%s", logText)
+		}
+	})
+
+	t.Run("invalid_edit_keeps_old_config_and_logs_warning", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+		ghBin, herdrBin := fixtureBins(t)
+		stateDir := t.TempDir()
+		statePath := filepath.Join(stateDir, "state.json")
+		inboxDir := filepath.Join(stateDir, "ci_fix_inbox")
+		if err := os.MkdirAll(inboxDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(inboxDir, "req.json"), `{"repo":"acme/widgets","pr":123,"head_sha":"abc123def456","hint":"flake"}`)
+
+		hookMarker := filepath.Join(t.TempDir(), "edited")
+		hookScript := filepath.Join(t.TempDir(), "break-cfg.sh")
+		cfgPath := writeLiveConfig(t, ghBin, herdrBin, statePath,
+			"policy_ci_fix=dry-run",
+			"loop_quiet_pause=0s",
+			"loop_round_hook="+hookScript,
+		)
+		writeExec(t, hookScript, fmt.Sprintf(`#!/bin/sh
+if [ ! -f %q ]; then
+  touch %q
+  printf 'policy_ci_fix=not-a-valid-mode\n' >> %q
+fi
+`, hookMarker, hookMarker, cfgPath))
+
+		var stdout, stderr bytes.Buffer
+		code := Execute(context.Background(), []string{
+			"loop", "--config", cfgPath, "--max-rounds", "2", "--dry-run",
+		}, &stdout, &stderr, executor.NewBasicExecutor())
+		if code != ExitOK {
+			t.Fatalf("loop exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("rounds = %d, want 2:\n%s", len(lines), stdout.String())
+		}
+		var r2 loop.RoundResult
+		if err := json.Unmarshal([]byte(lines[1]), &r2); err != nil {
+			t.Fatalf("decode round 2: %v", err)
+		}
+		if len(r2.CIFixInbox) != 1 || r2.CIFixInbox[0].Action != dispatch.ActionWouldDispatch {
+			t.Fatalf("round 2 ci_fix_inbox = %+v, want old policy_ci_fix=dry-run preserved", r2.CIFixInbox)
+		}
+
+		logPath, err := runlog.FilePath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		logRaw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(logRaw)
+		if !strings.Contains(logText, `"level":"WARN"`) || !strings.Contains(logText, `"msg":"loop_config_reload_error"`) || !strings.Contains(logText, "policy_ci_fix") {
+			t.Fatalf("runlog missing WARN loop_config_reload_error naming policy_ci_fix:\n%s", logText)
+		}
+		if !strings.Contains(stderr.String(), "policy_ci_fix") {
+			t.Fatalf("stderr = %q, want warning naming policy_ci_fix", stderr.String())
+		}
+	})
+
+	t.Run("restart_only_key_keeps_old_state_file_and_logs_restart_needed", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+		ghBin, herdrBin := fixtureBins(t)
+		stateDir := t.TempDir()
+		statePath := filepath.Join(stateDir, "state.json")
+		otherStateDir := t.TempDir()
+		otherStatePath := filepath.Join(otherStateDir, "state.json")
+		inboxDir := filepath.Join(stateDir, "ci_fix_inbox")
+		if err := os.MkdirAll(inboxDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(inboxDir, "req.json"), `{"repo":"acme/widgets","pr":123,"head_sha":"abc123def456","hint":"flake"}`)
+
+		hookMarker := filepath.Join(t.TempDir(), "edited")
+		hookScript := filepath.Join(t.TempDir(), "edit-state-file.sh")
+		cfgPath := writeLiveConfig(t, ghBin, herdrBin, statePath,
+			"policy_ci_fix=off",
+			"loop_quiet_pause=0s",
+			"loop_round_hook="+hookScript,
+		)
+		writeExec(t, hookScript, fmt.Sprintf(`#!/bin/sh
+if [ ! -f %q ]; then
+  touch %q
+  printf 'state_file=%s\npolicy_ci_fix=dry-run\n' >> %q
+fi
+`, hookMarker, hookMarker, otherStatePath, cfgPath))
+
+		var stdout, stderr bytes.Buffer
+		code := Execute(context.Background(), []string{
+			"loop", "--config", cfgPath, "--max-rounds", "2", "--dry-run",
+		}, &stdout, &stderr, executor.NewBasicExecutor())
+		if code != ExitOK {
+			t.Fatalf("loop exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+		}
+
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("rounds = %d, want 2:\n%s", len(lines), stdout.String())
+		}
+		var r2 loop.RoundResult
+		if err := json.Unmarshal([]byte(lines[1]), &r2); err != nil {
+			t.Fatalf("decode round 2: %v", err)
+		}
+		// Original state_file (and its default ci_fix_inbox) was kept while policy_ci_fix took effect.
+		if len(r2.CIFixInbox) != 1 || r2.CIFixInbox[0].Action != dispatch.ActionWouldDispatch {
+			t.Fatalf("round 2 ci_fix_inbox = %+v, want would_dispatch from original stateDir", r2.CIFixInbox)
+		}
+		if _, err := os.Stat(otherStatePath); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("other state_file %q should not be created, stat err = %v", otherStatePath, err)
+		}
+
+		logPath, err := runlog.FilePath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		logRaw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(logRaw)
+		if !strings.Contains(logText, "restart needed: state_file") {
+			t.Fatalf("runlog missing restart needed: state_file:\n%s", logText)
+		}
+		if !strings.Contains(stderr.String(), "restart needed: state_file") {
+			t.Fatalf("stderr = %q, want restart needed: state_file", stderr.String())
+		}
+	})
+}
+
+func TestCLILoopSIGHUPReloadsConfigWhilePaused(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	ghBin, herdrBin := fixtureBins(t)
+	stateDir := t.TempDir()
+	statePath := filepath.Join(stateDir, "state.json")
+	inboxDir := filepath.Join(stateDir, "ci_fix_inbox")
+	if err := os.MkdirAll(inboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(inboxDir, "req.json"), `{"repo":"acme/widgets","pr":123,"head_sha":"abc123def456","hint":"flake"}`)
+
+	counterFile := filepath.Join(t.TempDir(), "count")
+	gateScript := filepath.Join(t.TempDir(), "gate.sh")
+	writeExec(t, gateScript, fmt.Sprintf(`#!/bin/sh
+if [ ! -f %q ]; then
+  touch %q
+  printf 'paused for reload test\nretry_after=30s\n'
+  exit 1
+fi
+echo ok
+exit 0
+`, counterFile, counterFile))
+
+	cfgPath := writeLiveConfig(t, ghBin, herdrBin, statePath,
+		"policy_ci_fix=off",
+		"loop_pre_round_cmd="+gateScript,
+		"loop_gate_pause_max=1m",
+	)
+	hbPath := loop.HeartbeatPath(stateDir, cfgPath)
+	logPath, err := runlog.FilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sighupReloaded := make(chan bool, 1)
+	go func() {
+		if _, ok := waitForPausedHeartbeat(t, hbPath); !ok {
+			sighupReloaded <- false
+			return
+		}
+		f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			sighupReloaded <- false
+			return
+		}
+		_, _ = f.WriteString("policy_ci_fix=dry-run\n")
+		_ = f.Close()
+
+		_ = unix.Kill(os.Getpid(), unix.SIGHUP)
+		ok := waitForRunlogSubstring(t, logPath, `"trigger":"sighup"`)
+		sighupReloaded <- ok
+		_ = unix.Kill(os.Getpid(), unix.SIGUSR1)
+	}()
+
+	start := time.Now()
+	var stdout, stderr bytes.Buffer
+	code := Execute(context.Background(), []string{
+		"loop", "--config", cfgPath, "--max-rounds", "2", "--dry-run",
+	}, &stdout, &stderr, executor.NewBasicExecutor())
+	gotSIGHUP := <-sighupReloaded
+	elapsed := time.Since(start)
+
+	if code != ExitOK {
+		t.Fatalf("loop exit = %d, stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if !gotSIGHUP {
+		logRaw, _ := os.ReadFile(logPath)
+		t.Fatalf("SIGHUP did not trigger immediate reload while paused; runlog:\n%s", string(logRaw))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("SIGHUP + SIGUSR1 flow took %s, want < 5s", elapsed)
+	}
+
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("rounds = %d, want 2:\n%s", len(lines), stdout.String())
+	}
+	var r1, r2 loop.RoundResult
+	if err := json.Unmarshal([]byte(lines[0]), &r1); err != nil {
+		t.Fatalf("decode round 1: %v", err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &r2); err != nil {
+		t.Fatalf("decode round 2: %v", err)
+	}
+	if !r1.Gated || r2.Gated {
+		t.Fatalf("gated states = r1:%v r2:%v, want true/false", r1.Gated, r2.Gated)
+	}
+	if len(r2.CIFixInbox) != 1 || r2.CIFixInbox[0].Action != dispatch.ActionWouldDispatch {
+		t.Fatalf("round 2 ci_fix_inbox = %+v, want would_dispatch after SIGHUP reload", r2.CIFixInbox)
+	}
+}

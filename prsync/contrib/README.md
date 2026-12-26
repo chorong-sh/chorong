@@ -16,7 +16,8 @@ journalctl --user -u prsync-loop.service -f
 ```
 
 `prsync-loop.service` runs `prsync loop` continuously (`SIGTERM` stops
-cleanly after the current round). `prsync-loop-ensure.timer` runs
+cleanly after the current round; `systemctl --user reload prsync-loop.service`
+sends `SIGHUP` to reload config immediately without restarting). `prsync-loop-ensure.timer` runs
 `prsync loop --ensure` once an hour; if the heartbeat is fresh and the PID
 is alive it exits 0 immediately, otherwise it starts the loop detached.
 

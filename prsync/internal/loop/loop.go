@@ -132,6 +132,9 @@ type Options struct {
 	Exec              executor.Executor
 	WakeCh            <-chan struct{}
 	WakeWaiter        WakeWaiter
+	WakeWaiterFor     func(config.Config) WakeWaiter
+	ReloadConfig      func() (config.Config, error)
+	ReloadCh          <-chan struct{}
 	Stdout            io.Writer
 	Stderr            io.Writer
 	OnRound           func(RoundResult)
@@ -182,12 +185,26 @@ func Run(ctx context.Context, cfg config.Config, runner RoundRunner, opts Option
 	log := runlog.FromContext(ctx)
 	log.Info("loop_start", "pid", hb.hb.PID, "config_path", cfg.SourcePath, "max_rounds", opts.MaxRounds, "pause", opts.Pause.String())
 
+	live := &liveConfig{
+		cfg:          cfg,
+		roundLogTmpl: roundLogTmpl,
+	}
+	onSIGHUP := func() {
+		live.reload(ctx, opts, reloadTriggerSIGHUP)
+	}
+
 	for round := 1; opts.MaxRounds <= 0 || round <= opts.MaxRounds; round++ {
 		if ctx.Err() != nil {
 			log.Info("loop_stop", "reason", "signal_before_round", "round", round-1)
 			return nil
 		}
-		done, err := executeRound(ctx, cfg, runner, hb, round, opts, roundLogTmpl)
+		if drainSignal(opts.ReloadCh) {
+			live.reload(ctx, opts, reloadTriggerSIGHUP)
+		} else if round > 1 {
+			live.reload(ctx, opts, reloadTriggerRound)
+		}
+		curCfg, curTmpl := live.snapshot()
+		done, err := executeRound(ctx, live, curCfg, runner, hb, round, opts, curTmpl, onSIGHUP)
 		if err != nil || done {
 			return err
 		}
@@ -208,7 +225,7 @@ func defaultLoopOptions(opts Options) Options {
 	return opts
 }
 
-func executeRound(ctx context.Context, cfg config.Config, runner RoundRunner, hb *heartbeatState, round int, opts Options, roundLogTmpl *template.Template) (bool, error) {
+func executeRound(ctx context.Context, live *liveConfig, cfg config.Config, runner RoundRunner, hb *heartbeatState, round int, opts Options, roundLogTmpl *template.Template, onSIGHUP func()) (bool, error) {
 	log := runlog.FromContext(ctx)
 	roundStart := opts.Clock.Now().UTC()
 	if err := hb.update(func(h *Heartbeat) {
@@ -251,7 +268,12 @@ func executeRound(ctx context.Context, cfg config.Config, runner RoundRunner, hb
 		return false, err
 	}
 
-	plan := planNextPause(ctx, cfg, round, res, opts, roundEnd)
+	if drainSignal(opts.ReloadCh) {
+		live.reload(ctx, opts, reloadTriggerSIGHUP)
+	}
+	pauseCfg, _ := live.snapshot()
+
+	plan := planNextPause(ctx, pauseCfg, round, res, opts, roundEnd)
 	populateRoundSummary(&res, plan)
 
 	if err := emitRoundResult(opts, &res); err != nil {
@@ -280,10 +302,10 @@ func executeRound(ctx context.Context, cfg config.Config, runner RoundRunner, hb
 		log.Info("loop_stop", "reason", "max_rounds", "round", round)
 		return true, nil
 	}
-	return executePausePlan(ctx, hb, round, res, cfg, plan, opts)
+	return executePausePlan(ctx, hb, round, res, pauseCfg, plan, opts, onSIGHUP)
 }
 
-func executePausePlan(ctx context.Context, hb *heartbeatState, round int, res RoundResult, cfg config.Config, plan pausePlan, opts Options) (bool, error) {
+func executePausePlan(ctx context.Context, hb *heartbeatState, round int, res RoundResult, cfg config.Config, plan pausePlan, opts Options, onSIGHUP func()) (bool, error) {
 	if plan.duration <= 0 {
 		return false, nil
 	}
@@ -295,9 +317,13 @@ func executePausePlan(ctx context.Context, hb *heartbeatState, round int, res Ro
 			return false, nil
 		}
 	}
+	waiter := opts.WakeWaiter
+	if waiter == nil && opts.WakeWaiterFor != nil {
+		waiter = opts.WakeWaiterFor(cfg)
+	}
 	switch plan.kind {
 	case PauseKindRateLimit, PauseKindGate, PauseKindQuiet:
-		return runNamedPause(ctx, hb, round, plan.kind, plan.reason, d, sleepAt, opts)
+		return runNamedPause(ctx, hb, round, plan.kind, plan.reason, d, sleepAt, waiter, opts, onSIGHUP)
 	default:
 		if err := hb.update(func(h *Heartbeat) {
 			h.State = "sleeping"
@@ -308,7 +334,7 @@ func executePausePlan(ctx context.Context, hb *heartbeatState, round int, res Ro
 		}); err != nil {
 			return false, err
 		}
-		if _, canceled := waitForPause(ctx, opts.Sleeper, d, opts.WakeCh, opts.WakeWaiter, sleepAt); canceled {
+		if _, canceled := waitForPause(ctx, opts.Sleeper, d, opts.WakeCh, waiter, opts.ReloadCh, onSIGHUP, sleepAt); canceled {
 			runlog.FromContext(ctx).Info("loop_stop", "reason", "signal_during_pause", "round", round)
 			return true, nil
 		}
@@ -316,7 +342,7 @@ func executePausePlan(ctx context.Context, hb *heartbeatState, round int, res Ro
 	}
 }
 
-func runNamedPause(ctx context.Context, hb *heartbeatState, round int, kind, reason string, d time.Duration, sleepAt time.Time, opts Options) (bool, error) {
+func runNamedPause(ctx context.Context, hb *heartbeatState, round int, kind, reason string, d time.Duration, sleepAt time.Time, waiter WakeWaiter, opts Options, onSIGHUP func()) (bool, error) {
 	until := sleepAt.Add(d).UTC()
 	if err := hb.update(func(h *Heartbeat) {
 		h.State = StatePaused
@@ -329,7 +355,7 @@ func runNamedPause(ctx context.Context, hb *heartbeatState, round int, kind, rea
 	}
 	log := runlog.FromContext(ctx)
 	log.Info(pauseLogEvent(kind), "round", round, "kind", kind, "duration", d.String(), "until", until.Format(time.RFC3339), "reason", reason)
-	via, canceled := waitForPause(ctx, opts.Sleeper, d, opts.WakeCh, opts.WakeWaiter, sleepAt)
+	via, canceled := waitForPause(ctx, opts.Sleeper, d, opts.WakeCh, waiter, opts.ReloadCh, onSIGHUP, sleepAt)
 	if canceled {
 		log.Info("loop_stop", "reason", "signal_during_pause", "round", round)
 		return true, nil
@@ -432,7 +458,7 @@ func isDispatchedAction(action string, dryRun bool) bool {
 	}
 }
 
-func waitForPause(ctx context.Context, sleeper Sleeper, d time.Duration, wakeCh <-chan struct{}, waiter WakeWaiter, pauseStart time.Time) (string, bool) {
+func waitForPause(ctx context.Context, sleeper Sleeper, d time.Duration, wakeCh <-chan struct{}, waiter WakeWaiter, reloadCh <-chan struct{}, onReload func(), pauseStart time.Time) (string, bool) {
 	if d <= 0 {
 		return "", ctx.Err() != nil
 	}
@@ -478,6 +504,20 @@ func waitForPause(ctx context.Context, sleeper Sleeper, d time.Duration, wakeCh 
 			case <-pauseCtx.Done():
 			case <-wakeCh:
 				setWake("signal")
+			}
+		}()
+	}
+	if reloadCh != nil && onReload != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-pauseCtx.Done():
+					return
+				case <-reloadCh:
+					onReload()
+				}
 			}
 		}()
 	}

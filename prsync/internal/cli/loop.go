@@ -58,17 +58,11 @@ func newLoopCmd(stdout io.Writer, exec executor.Executor) *cobra.Command {
 			if cmd.Flags().Changed("parallel") && parallel < 1 {
 				return &ExitError{Code: ExitUsage, Err: errors.New("--parallel: must be >= 1")}
 			}
-			cfg, err := config.Load(configPath)
+			parallelSet := cmd.Flags().Changed("parallel")
+			cfg, err := loadLoopConfig(configPath, parallelSet, parallel, dryRun)
 			if err != nil {
-				return fmt.Errorf("load config: %w", err)
+				return err
 			}
-			if cmd.Flags().Changed("parallel") {
-				cfg.DispatchMaxParallel = parallel
-			}
-			if err := cfg.Validate(); err != nil {
-				return fmt.Errorf("validate config: %w", err)
-			}
-			cfg.DryRun = dryRun
 
 			if ensure {
 				args := buildEnsureArgs(cmd, cfg, configPath, maxRounds, pause, parallel, dryRun)
@@ -84,24 +78,47 @@ func newLoopCmd(stdout io.Writer, exec executor.Executor) *cobra.Command {
 
 			logStartup(cmd.Context(), "loop", cfg)
 			ctx := dispatch.WithStatusWriter(cmd.Context(), cmd.ErrOrStderr())
-			wakeCh, stopWake := startUSR1Forwarder()
+			wakeCh, stopWake := startSignalForwarder(unix.SIGUSR1)
 			defer stopWake()
-			var wakeWaiter loop.WakeWaiter
-			if cfg.LoopWakeAgentbusName != "" {
-				wakeWaiter = loop.AgentbusWakeWaiter{
-					Bin:  cfg.AgentbusBin,
-					Name: cfg.LoopWakeAgentbusName,
+			reloadCh, stopReload := startSignalForwarder(unix.SIGHUP)
+			defer stopReload()
+
+			var reloadConfig func() (config.Config, error)
+			if cfg.SourcePath != "" {
+				reloadPath := cfg.SourcePath
+				if abs, absErr := filepath.Abs(reloadPath); absErr == nil {
+					reloadPath = abs
+				}
+				origSourcePath := cfg.SourcePath
+				reloadConfig = func() (config.Config, error) {
+					reloaded, loadErr := loadLoopConfig(reloadPath, parallelSet, parallel, dryRun)
+					if loadErr != nil {
+						return config.Config{}, loadErr
+					}
+					reloaded.SourcePath = origSourcePath
+					return reloaded, nil
 				}
 			}
+
 			runner := cliLoopRunner(exec)
 			err = loop.Run(ctx, cfg, runner, loop.Options{
-				MaxRounds:  maxRounds,
-				Pause:      pause,
-				Exec:       exec,
-				WakeCh:     wakeCh,
-				WakeWaiter: wakeWaiter,
-				Stdout:     stdout,
-				Stderr:     cmd.ErrOrStderr(),
+				MaxRounds:    maxRounds,
+				Pause:        pause,
+				Exec:         exec,
+				WakeCh:       wakeCh,
+				ReloadCh:     reloadCh,
+				ReloadConfig: reloadConfig,
+				WakeWaiterFor: func(c config.Config) loop.WakeWaiter {
+					if c.LoopWakeAgentbusName == "" {
+						return nil
+					}
+					return loop.AgentbusWakeWaiter{
+						Bin:  c.AgentbusBin,
+						Name: c.LoopWakeAgentbusName,
+					}
+				},
+				Stdout: stdout,
+				Stderr: cmd.ErrOrStderr(),
 			})
 			if err != nil {
 				if errors.Is(err, loop.ErrAlreadyRunning) {
@@ -153,10 +170,25 @@ func buildEnsureArgs(cmd *cobra.Command, cfg config.Config, configPath string, m
 	return args
 }
 
-func startUSR1Forwarder() (<-chan struct{}, func()) {
+func loadLoopConfig(path string, parallelSet bool, parallel int, dryRun bool) (config.Config, error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return config.Config{}, fmt.Errorf("load config: %w", err)
+	}
+	if parallelSet {
+		cfg.DispatchMaxParallel = parallel
+	}
+	if err := cfg.Validate(); err != nil {
+		return config.Config{}, fmt.Errorf("validate config: %w", err)
+	}
+	cfg.DryRun = dryRun
+	return cfg, nil
+}
+
+func startSignalForwarder(sig os.Signal) (<-chan struct{}, func()) {
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, unix.SIGUSR1)
-	wakeCh := make(chan struct{}, 1)
+	signal.Notify(sigCh, sig)
+	outCh := make(chan struct{}, 1)
 	stopCh := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -168,13 +200,13 @@ func startUSR1Forwarder() (<-chan struct{}, func()) {
 				return
 			case <-sigCh:
 				select {
-				case wakeCh <- struct{}{}:
+				case outCh <- struct{}{}:
 				default:
 				}
 			}
 		}
 	}()
-	return wakeCh, func() {
+	return outCh, func() {
 		signal.Stop(sigCh)
 		close(stopCh)
 		wg.Wait()

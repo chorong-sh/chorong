@@ -747,6 +747,18 @@ when rules could not decide:
 - **Dedupe across rounds** — sits on top of `dedupe_ttl` / `dedupe_scans` so back-to-back rounds never re-send the identical state for a `(PR, job kind)` (`threads`, `merge`, `ci-fix`), keyed by thread id + last comment id + head SHA. A new comment or a new head re-sends.
 - **Quiet and rate-limit pauses** — after a round that dispatched nothing, the loop pauses for `loop_quiet_pause` (default `5m`; `0` disables). After a GitHub rate limit, the loop pauses until the reset time when known (from headers, cooldown output, or `gh api rate_limit`), with `loop_ratelimit_pause` (default `5m`) as the floor. Both pauses record `state: "paused"`, `pause_kind` (`quiet` or `ratelimit`), `pause_reason`, and `paused_until` in the heartbeat and `prsync doctor`, and honor early wake via `SIGUSR1` or `loop_wake_agentbus_name`.
 - **Pre-round gate and early wake** — when `loop_pre_round_cmd` is set, it runs via direct argv (never `sh -c`) bounded by `loop_pre_round_timeout` before each round's dispatches. Exit `0` dispatches normally. Any non-zero exit, missing binary, start failure, or timeout logs at `WARN` (for execution errors), still scans and emits `RoundResult` with `gated: true` and `gate_reason` set to the first non-empty stdout line (or error summary), skips all dispatches (`dispatch`, `ci_fix_inbox`, and `bot_rereview`), and pauses for `retry_after=<RFC3339 or duration>` from stdout (clamped `>= 0` and capped by `loop_gate_pause_max`) or `loop_gate_pause`. While paused, `SIGUSR1` or an incoming message on `loop_wake_agentbus_name` (via `agentbus log --follow`) wakes the loop early, keeping the pause timer as fallback.
+- **Config reload** — `loop` re-reads its config file at the start of each
+  round (from round 2 onward) and immediately on `SIGHUP` (including while
+  paused, without breaking the pause). Every reload parses and validates the
+  file first, keeping CLI overrides (`--parallel`, `--dry-run`). On a parse
+  or validation error, `loop` keeps the previous config and logs a `WARN`
+  (`loop_config_reload_error`) naming the error. On success, changed keys are
+  logged (`loop_config_reload`).
+  - **Restart-only keys** (cannot change live): `state_file` (its directory
+    holds the process-lifetime `loop.lock` and `loop.heartbeat.json` files).
+    When `state_file` changes in the config file, `loop` keeps the previous
+    value and logs `restart needed: state_file` (`loop_config_restart_needed`)
+    while still applying other live key changes.
 - **Locking** — holds an exclusive advisory `flock` on `loop.lock` (or
   `loop-<hash>.lock` when scoped to a config file) in the state
   directory (`filepath.Dir(state_file)`). A second loop for the same

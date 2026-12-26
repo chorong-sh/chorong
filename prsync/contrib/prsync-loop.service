@@ -20,6 +20,7 @@ After=network-online.target
 [Service]
 Environment=PATH=%h/go/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/go/bin/prsync loop --config %h/.config/prsync/prsync.config
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=30
 TimeoutStopSec=35m

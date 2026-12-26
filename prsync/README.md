@@ -170,6 +170,9 @@ Search order: `--config`, then `./prsync.config`, then
 `~$HOME/.config/prsync/prsync.config`. Copy
 [prsync.config.example](prsync.config.example) and edit it. Lines
 are `KEY=VALUE`. A `#` starts a comment. Unknown keys are ignored.
+`prsync loop` reloads the config file at the start of each round and on
+`SIGHUP` without restarting (invalid edits keep the previous config with a
+warning; `state_file` requires a restart and logs `restart needed: state_file`).
 
 | Key                        | Default         | Notes                                                       |
 |----------------------------|-----------------|-------------------------------------------------------------|
