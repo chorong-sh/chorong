@@ -177,8 +177,8 @@ func usage(w io.Writer) {
   decide record import --manager <name> [--json] <file>
   decide record digest [--date YYYY-MM-DD] [--now RFC3339] [--json]
   decide skill
-  decide skill install --agent <claude|codex|antigravity|grok|all> [--scope user|project] [--dir D] [--dry-run] [--force]
-  decide skill uninstall --agent <claude|codex|antigravity|grok|all> [--scope user|project] [--dir D] [--dry-run]
+  decide skill install --agent <claude|codex|antigravity|grok|opencode|all> [--scope user|project] [--dir D] [--dry-run] [--force]
+  decide skill uninstall --agent <claude|codex|antigravity|grok|opencode|all> [--scope user|project] [--dir D] [--dry-run]
   decide skill status [--json]
   decide emacs
   decide emacs install [--dir D] [--dry-run] [--force]

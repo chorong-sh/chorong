@@ -85,7 +85,7 @@ Review and adjust the generated TOML sections (see `factory.example.toml` and `e
 
 ### `[worker]` (and `[source.worker]` / `[lane.worker]`)
 - `spawner`: `"agentbus"` (default), `"subagent"`, or `"herdr"`.
-- `agent`: coding agent (`"agy"`, `"claude"`, `"codex"`, `"grok"`). Do not set alongside legacy `defaults.agent_kind`.
+- `agent`: coding agent (`"agy"`, `"claude"`, `"codex"`, `"grok"`, `"opencode"`). Do not set alongside legacy `defaults.agent_kind`.
 - `agent_args`: list of extra CLI args for the agent (e.g. `["--model", "opus"]`).
 - `max_workers`: parallel running workers cap (default `1`).
 - `worktree`: `false` (default) or `true` to isolate each worker in its own git worktree.

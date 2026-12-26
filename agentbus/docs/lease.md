@@ -335,7 +335,7 @@ idle and silent past `lease_idle_grace`.
    while a process still has its working directory inside the checkout
    (Linux: `/proc/*/cwd`; macOS: `lsof`), naming each one, such as
    `make (pid 4242)`. Ignored: interactive shells (`sh`, `bash`, `zsh`,
-   `fish`), agent CLIs (`claude`, `codex`, `gemini`, `agy`, and `node` or `bun`
+   `fish`), agent CLIs (`claude`, `codex`, `gemini`, `agy`, `opencode`, and `node` or `bun`
    running one), editors and pagers (`emacs`, `vim`, `nvim`, `less`),
    `agentbus`, and the adopt's own chain of parent processes.
    `lease_ignore_procs` replaces that list, and a refusal prints a
@@ -383,7 +383,7 @@ the files back with `git restore --source <ref> -- <path>`. Takeovers
 and adopts are `lease_takeover` and `lease_adopt` events.
 
 ```toml
-lease_ignore_procs = ["sh", "bash", "zsh", "fish", "claude", "codex", "gemini", "agy", "emacs", "vim", "nvim", "less", "agentbus"]
+lease_ignore_procs = ["sh", "bash", "zsh", "fish", "claude", "codex", "gemini", "agy", "opencode", "emacs", "vim", "nvim", "less", "agentbus"]
 lease_warn_procs = ["python3", "tail"]  # optional: print as warning without blocking adopt
 ```
 

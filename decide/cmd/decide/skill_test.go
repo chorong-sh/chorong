@@ -158,7 +158,7 @@ func TestSkillInstallStatusUninstallCLI(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
 	t.Setenv("DECIDE_HUB", "")
 
-	for _, root := range []string{".claude", ".agents", ".gemini", ".grok"} {
+	for _, root := range []string{".claude", ".agents", ".gemini", ".grok", filepath.Join(".config", "opencode")} {
 		if err := os.MkdirAll(filepath.Join(homeDir, root), 0o750); err != nil {
 			t.Fatal(err)
 		}

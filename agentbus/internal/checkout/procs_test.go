@@ -51,6 +51,35 @@ func TestBlockersIgnoresShellsAgentsEditorsAndTheAdoptersTree(t *testing.T) {
 	}
 }
 
+func TestBlockersIgnoresOpenCode(t *testing.T) {
+	root := "/home/u/src/repo"
+	procs := []Proc{
+		{PID: 10, PPID: 1, Name: "opencode", Cwd: root},
+		{PID: 11, PPID: 1, Name: "bun", Args: []string{"bun", "/usr/local/lib/node_modules/opencode-ai/bin/opencode"}, Cwd: root},
+		{PID: 12, PPID: 1, Name: "node", Args: []string{"node", "/opt/opencode/cli.js"}, Cwd: root},
+		{PID: 13, PPID: 1, Name: "bun", Args: []string{"bun", "run", "server.ts"}, Cwd: root},
+	}
+
+	got := Blockers(root, procs, DefaultIgnoreProcs, 99)
+	var pids []int
+	for _, p := range got {
+		pids = append(pids, p.PID)
+	}
+	if want := []int{13}; !slices.Equal(pids, want) {
+		t.Fatalf("blockers under DefaultIgnoreProcs = %v, want %v", pids, want)
+	}
+
+	// Custom ignore list without opencode does not ignore native or bun/node opencode.
+	got = Blockers(root, procs, []string{"zsh"}, 99)
+	pids = nil
+	for _, p := range got {
+		pids = append(pids, p.PID)
+	}
+	if want := []int{10, 11, 12, 13}; !slices.Equal(pids, want) {
+		t.Fatalf("blockers without opencode = %v, want %v", pids, want)
+	}
+}
+
 func TestPartitionProcsSplitsBlockersAndWarnings(t *testing.T) {
 	root := "/home/u/src/repo"
 	procs := []Proc{

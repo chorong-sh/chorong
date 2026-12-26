@@ -542,7 +542,7 @@ Config ($XDG_CONFIG_HOME/agentbus/config.toml):
                           programs whose working directory in the checkout
                           does not block lease adopt; replaces the default
                           sh, bash, zsh, fish, claude, codex, gemini, agy,
-                          emacs, vim, nvim, less, agentbus
+                          opencode, emacs, vim, nvim, less, agentbus
   lease_warn_procs = ["python3", "tail"]
                           programs whose working directory in the checkout
                           prints a warning during lease adopt without blocking

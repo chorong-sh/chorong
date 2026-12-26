@@ -26,6 +26,8 @@ const (
 	AgentAntigravity Agent = "antigravity"
 	// AgentGrok is Grok Build CLI.
 	AgentGrok Agent = "grok"
+	// AgentOpenCode is OpenCode.
+	AgentOpenCode Agent = "opencode"
 )
 
 // Scope identifies where an agent skill is installed.
@@ -78,6 +80,15 @@ var AgentLocations = []AgentLocation{
 		UserSkill:   func(home, tool string) string { return filepath.Join(home, ".grok", "skills", tool, "SKILL.md") },
 		ProjectRoot: ".grok",
 		ProjSkill:   func(work, tool string) string { return filepath.Join(work, ".grok", "skills", tool, "SKILL.md") },
+	},
+	{
+		Agent:    AgentOpenCode,
+		UserRoot: filepath.Join(".config", "opencode"),
+		UserSkill: func(home, tool string) string {
+			return filepath.Join(home, ".config", "opencode", "skills", tool, "SKILL.md")
+		},
+		ProjectRoot: ".opencode",
+		ProjSkill:   func(work, tool string) string { return filepath.Join(work, ".opencode", "skills", tool, "SKILL.md") },
 	},
 }
 
@@ -284,7 +295,7 @@ func (t *Tool) cmdSkillInstall(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("skill install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var agents agentListFlag
-	fs.Var(&agents, "agent", "target agent (claude|codex|antigravity|grok|all)")
+	fs.Var(&agents, "agent", "target agent (claude|codex|antigravity|grok|opencode|all)")
 	scope := fs.String("scope", string(ScopeUser), "installation scope (user|project)")
 	dir := fs.String("dir", "", "override target skill directory")
 	dryRun := fs.Bool("dry-run", false, "preview changes without writing")
@@ -399,7 +410,7 @@ func (t *Tool) cmdSkillUninstall(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("skill uninstall", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var agents agentListFlag
-	fs.Var(&agents, "agent", "target agent (claude|codex|antigravity|grok|all)")
+	fs.Var(&agents, "agent", "target agent (claude|codex|antigravity|grok|opencode|all)")
 	scope := fs.String("scope", string(ScopeUser), "installation scope (user|project)")
 	dir := fs.String("dir", "", "override target skill directory")
 	dryRun := fs.Bool("dry-run", false, "preview changes without deleting")
@@ -608,7 +619,7 @@ func (t *Tool) resolveSkillTargetsFor(skillName string, agents []string, scope S
 		}
 		loc, ok := lookupAgentLocation(Agent(a))
 		if !ok {
-			return nil, fmt.Errorf("unknown agent %q (expected claude, codex, antigravity, grok, or all)", a)
+			return nil, fmt.Errorf("unknown agent %q (expected claude, codex, antigravity, grok, opencode, or all)", a)
 		}
 		p := skillPathForLoc(loc, baseDir, scope, skillName)
 		if !seen[p] {

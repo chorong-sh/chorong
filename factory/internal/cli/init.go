@@ -322,7 +322,7 @@ func renderInitFile(srcBlock string) string {
 
 # [worker]
 # spawner     = "agentbus" # "agentbus" (default), "subagent", or "herdr"
-# agent       = "claude"   # coding agent (e.g. "agy", "claude", "codex", "grok")
+# agent       = "claude"   # coding agent (e.g. "agy", "claude", "codex", "grok", "opencode")
 # agent_args  = ["--model", "opus"]
 # max_workers = 1
 # worktree    = false

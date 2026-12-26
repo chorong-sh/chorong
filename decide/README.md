@@ -250,7 +250,7 @@ that hub for one invocation.
 | `decide record`                    | Record a manager decision citing human UI answer(s) (`M-` class; hidden from inbox, searchable, summarized in a daily morning digest). `record import --manager <name> <file>` imports tab-separated logs. |
 | `decide supersede`               | Record that a newer item replaces an older one.                                  |
 | `decide skill`                   | Print the agent instructions.                                                    |
-| `decide skill install`           | Install the agent skill for `claude`, `codex`, `antigravity`, `grok`, or `all`.  |
+| `decide skill install`           | Install the agent skill for `claude`, `codex`, `antigravity`, `grok`, `opencode`, or `all`. |
 | `decide skill uninstall`         | Remove an installed agent skill.                                                 |
 | `decide skill status`            | List installed agent skills and whether they are current.                        |
 | `decide version`                 | Print module path, version, VCS revision, and build time.                        |

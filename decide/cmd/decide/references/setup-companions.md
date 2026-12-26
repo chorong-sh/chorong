@@ -44,7 +44,7 @@ In multi-agent setups where only lead agents should open new inbox items (`decid
 
 ## 4. Installing agent skills (`decide skill install`)
 
-Install `SKILL.md` and `references/*.md` for all detected coding agents (`claude`, `codex`, `antigravity`, `grok`):
+Install `SKILL.md` and `references/*.md` for all detected coding agents (`claude`, `codex`, `antigravity`, `grok`, `opencode`):
 
 ```sh
 decide skill install --agent all --dry-run   # preview target paths

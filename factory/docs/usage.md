@@ -131,7 +131,7 @@ Three optional tables configure orthogonal worker axes at the top level, with pe
 ```toml
 [worker]
 spawner     = "agentbus" # "agentbus" (default), "subagent", or "herdr"
-agent       = "claude"   # coding agent (for example "agy", "claude", "codex", "grok")
+agent       = "claude"   # coding agent (for example "agy", "claude", "codex", "grok", "opencode")
 agent_args  = []         # arguments passed to the coding agent
 max_workers = 1          # parallel running workers cap, orthogonal to spawner and max_in_flight
 worktree    = false      # isolate each worker in its own git worktree

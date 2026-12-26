@@ -27,7 +27,7 @@ const (
 type Worker struct {
 	// Spawner is SpawnerAgentbus (the default), SpawnerSubagent, or SpawnerHerdr.
 	Spawner string `toml:"spawner"`
-	// Agent is the coding agent name, such as "agy", "claude", "codex", or "grok".
+	// Agent is the coding agent name, such as "agy", "claude", "codex", "grok", or "opencode".
 	Agent string `toml:"agent"`
 	// AgentArgs are arguments passed to the coding agent. Empty means none.
 	AgentArgs []string `toml:"agent_args"`

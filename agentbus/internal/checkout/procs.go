@@ -39,13 +39,13 @@ func (p Proc) Label() string {
 // and pagers, and agentbus. lease_ignore_procs replaces it.
 var DefaultIgnoreProcs = []string{
 	"sh", "bash", "zsh", "fish",
-	"claude", "codex", "gemini", "agy",
+	"claude", "codex", "gemini", "agy", "opencode",
 	"emacs", "vim", "nvim", "less",
 	"agentbus",
 }
 
 // agentCLIs are the agent CLIs that may run under node or bun.
-var agentCLIs = []string{"claude", "codex", "gemini"}
+var agentCLIs = []string{"claude", "codex", "gemini", "opencode"}
 
 // Blockers are the processes whose working directory is inside root
 // and that adopt must wait for: everything but the ignored programs (a

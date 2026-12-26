@@ -247,6 +247,7 @@ func TestSkillInstallUninstallStatus(t *testing.T) {
 		"codex":       filepath.Join(home, ".agents", "skills", "mytool", "SKILL.md"),
 		"antigravity": filepath.Join(home, ".gemini", "config", "skills", "mytool", "SKILL.md"),
 		"grok":        filepath.Join(home, ".grok", "skills", "mytool", "SKILL.md"),
+		"opencode":    filepath.Join(home, ".config", "opencode", "skills", "mytool", "SKILL.md"),
 	}
 
 	for agent, wantPath := range expectedPaths {
@@ -324,7 +325,7 @@ func TestSkillInstallUninstallStatus(t *testing.T) {
 	for _, e := range statusOut.Entries {
 		gotStatus[string(e.Agent)+":"+string(e.Scope)] = e.Status
 	}
-	if gotStatus["claude:user"] != "current" || gotStatus["grok:user"] != "stale" || gotStatus["claude:project"] != "foreign" {
+	if gotStatus["claude:user"] != "current" || gotStatus["grok:user"] != "stale" || gotStatus["opencode:user"] != "current" || gotStatus["claude:project"] != "foreign" {
 		t.Fatalf("unexpected statuses: %+v", gotStatus)
 	}
 
@@ -340,6 +341,162 @@ func TestSkillInstallUninstallStatus(t *testing.T) {
 			t.Fatalf("expected %s (%s) to be removed", agent, p)
 		}
 	}
+}
+
+func TestSkillOpenCodeScopesAndAutoDetect(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("user_and_project_roundtrip", func(t *testing.T) {
+		home := t.TempDir()
+		work := t.TempDir()
+		tool := newTestTool(t, home, work, &fakeInstaller{})
+
+		userPath := filepath.Join(home, ".config", "opencode", "skills", "mytool", "SKILL.md")
+		projPath := filepath.Join(work, ".opencode", "skills", "mytool", "SKILL.md")
+
+		for _, tc := range []struct {
+			scope string
+			path  string
+		}{
+			{scope: "user", path: userPath},
+			{scope: "project", path: projPath},
+		} {
+			var out, errBuf bytes.Buffer
+			code, ok := tool.Handle(ctx, []string{"skill", "install", "--agent", "opencode", "--scope", tc.scope}, &out, &errBuf)
+			if !ok || code != 0 {
+				t.Fatalf("install %s: ok=%v code=%d stderr=%s", tc.scope, ok, code, errBuf.String())
+			}
+			data, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Fatalf("read %s skill at %s: %v", tc.scope, tc.path, err)
+			}
+			if !strings.Contains(string(data), "toolcli-tool: mytool") {
+				t.Fatalf("missing stamp in %s:\n%s", tc.path, string(data))
+			}
+
+			out.Reset()
+			errBuf.Reset()
+			code, _ = tool.Handle(ctx, []string{"skill", "status", "--json"}, &out, &errBuf)
+			if code != 0 {
+				t.Fatalf("status %s: code=%d stderr=%s", tc.scope, code, errBuf.String())
+			}
+			var statusOut toolcli.SkillStatusOutput
+			if err := json.Unmarshal(out.Bytes(), &statusOut); err != nil {
+				t.Fatalf("decode status json: %v", err)
+			}
+			found := false
+			for _, e := range statusOut.Entries {
+				if e.Agent == toolcli.AgentOpenCode && string(e.Scope) == tc.scope {
+					found = true
+					if e.Status != "current" || e.Path != tc.path {
+						t.Fatalf("opencode %s entry = %+v, want current at %s", tc.scope, e, tc.path)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("status missing opencode %s entry: %+v", tc.scope, statusOut.Entries)
+			}
+
+			out.Reset()
+			errBuf.Reset()
+			code, _ = tool.Handle(ctx, []string{"skill", "uninstall", "--agent", "opencode", "--scope", tc.scope}, &out, &errBuf)
+			if code != 0 {
+				t.Fatalf("uninstall %s: code=%d stderr=%s", tc.scope, code, errBuf.String())
+			}
+			if _, err := os.Stat(tc.path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("expected %s to be removed, stat err=%v", tc.path, err)
+			}
+		}
+	})
+
+	t.Run("auto_detect_user_scope", func(t *testing.T) {
+		home := t.TempDir()
+		work := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		tool := newTestTool(t, home, work, &fakeInstaller{})
+
+		var out, errBuf bytes.Buffer
+		code, _ := tool.Handle(ctx, []string{"skill", "install", "--agent", "all", "--scope", "user"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("install all user: code=%d stderr=%s", code, errBuf.String())
+		}
+		userPath := filepath.Join(home, ".config", "opencode", "skills", "mytool", "SKILL.md")
+		if _, err := os.Stat(userPath); err != nil {
+			t.Fatalf("expected %s to be installed: %v", userPath, err)
+		}
+
+		// Project scope has no .opencode dir and should not detect OpenCode.
+		out.Reset()
+		errBuf.Reset()
+		code, _ = tool.Handle(ctx, []string{"skill", "install", "--agent", "all", "--scope", "project"}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("expected exit 2 when no project agents exist, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("auto_detect_project_scope", func(t *testing.T) {
+		home := t.TempDir()
+		work := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(work, ".opencode"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		tool := newTestTool(t, home, work, &fakeInstaller{})
+
+		var out, errBuf bytes.Buffer
+		code, _ := tool.Handle(ctx, []string{"skill", "install", "--agent", "all", "--scope", "project"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("install all project: code=%d stderr=%s", code, errBuf.String())
+		}
+		projPath := filepath.Join(work, ".opencode", "skills", "mytool", "SKILL.md")
+		if _, err := os.Stat(projPath); err != nil {
+			t.Fatalf("expected %s to be installed: %v", projPath, err)
+		}
+
+		// User scope has no ~/.config/opencode dir and should not detect OpenCode.
+		out.Reset()
+		errBuf.Reset()
+		code, _ = tool.Handle(ctx, []string{"skill", "install", "--agent", "all", "--scope", "user"}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("expected exit 2 when no user agents exist, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("auto_detect_skips_when_absent", func(t *testing.T) {
+		home := t.TempDir()
+		work := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(work, ".claude"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		tool := newTestTool(t, home, work, &fakeInstaller{})
+
+		for _, scope := range []string{"user", "project"} {
+			var out, errBuf bytes.Buffer
+			code, _ := tool.Handle(ctx, []string{"skill", "install", "--agent", "all", "--scope", scope}, &out, &errBuf)
+			if code != 0 {
+				t.Fatalf("install all %s: code=%d stderr=%s", scope, code, errBuf.String())
+			}
+		}
+		if _, err := os.Stat(filepath.Join(home, ".config", "opencode")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected user opencode dir created when absent: err=%v", err)
+		}
+		if _, err := os.Stat(filepath.Join(work, ".opencode")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected project opencode dir created when absent: err=%v", err)
+		}
+	})
+
+	t.Run("unknown_agent_error_lists_opencode", func(t *testing.T) {
+		tool := newTestTool(t, t.TempDir(), t.TempDir(), &fakeInstaller{})
+		var out, errBuf bytes.Buffer
+		code, _ := tool.Handle(ctx, []string{"skill", "install", "--agent", "nope"}, &out, &errBuf)
+		if code != 2 || !strings.Contains(errBuf.String(), "opencode") {
+			t.Fatalf("unknown agent: code=%d stderr=%q", code, errBuf.String())
+		}
+	})
 }
 
 func TestConformanceHelper(t *testing.T) {

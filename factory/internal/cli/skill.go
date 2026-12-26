@@ -68,7 +68,7 @@ func newSkillInstallCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringArrayVar(&agents, "agent", nil, "target agent (claude|codex|antigravity|grok|all)")
+	cmd.Flags().StringArrayVar(&agents, "agent", nil, "target agent (claude|codex|antigravity|grok|opencode|all)")
 	cmd.Flags().StringVar(&scope, "scope", string(toolcli.ScopeUser), "installation scope (user|project)")
 	cmd.Flags().StringVar(&dir, "dir", "", "override target skill directory")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview changes without writing")
@@ -105,7 +105,7 @@ func newSkillUninstallCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringArrayVar(&agents, "agent", nil, "target agent (claude|codex|antigravity|grok|all)")
+	cmd.Flags().StringArrayVar(&agents, "agent", nil, "target agent (claude|codex|antigravity|grok|opencode|all)")
 	cmd.Flags().StringVar(&scope, "scope", string(toolcli.ScopeUser), "installation scope (user|project)")
 	cmd.Flags().StringVar(&dir, "dir", "", "override target skill directory")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview changes without deleting")

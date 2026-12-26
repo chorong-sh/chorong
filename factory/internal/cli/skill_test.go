@@ -282,7 +282,7 @@ func TestHelpListsSkill(t *testing.T) {
 
 func TestSkillInstallUninstallStatusCLI(t *testing.T) {
 	home, work, _ := withToolTestEnv(t, nil)
-	for _, root := range []string{".claude", ".agents", ".gemini", ".grok"} {
+	for _, root := range []string{".claude", ".agents", ".gemini", ".grok", filepath.Join(".config", "opencode")} {
 		if err := os.MkdirAll(filepath.Join(home, root), 0o750); err != nil {
 			t.Fatal(err)
 		}

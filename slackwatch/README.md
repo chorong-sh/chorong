@@ -663,7 +663,7 @@ slackwatch skill uninstall --agent all
 ```
 
 `slackwatch skill install` installs the `slackwatch` skill for each
-detected agent (Claude, Codex, Antigravity, Grok; use `--agent <name>`
+detected agent (Claude, Codex, Antigravity, Grok, OpenCode; use `--agent <name>`
 or `--dir <path>` to target one, `--scope user|project`, `--dry-run` to
 preview, `--force` to overwrite non-toolcli files). When an `inbound`
 block is configured, `slackwatch skill install`, `uninstall`, and

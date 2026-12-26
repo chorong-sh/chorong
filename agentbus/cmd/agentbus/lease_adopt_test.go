@@ -306,7 +306,7 @@ func TestLeaseAdoptRefusalSuggestsIgnoreProcsAndHonorsWarnProcs(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("adopt with blockers = %d, want 1", code)
 	}
-	wantLine := `lease_ignore_procs = ["sh", "bash", "zsh", "fish", "claude", "codex", "gemini", "agy", "emacs", "vim", "nvim", "less", "agentbus", "python3", "tail"]`
+	wantLine := `lease_ignore_procs = ["sh", "bash", "zsh", "fish", "claude", "codex", "gemini", "agy", "opencode", "emacs", "vim", "nvim", "less", "agentbus", "python3", "tail"]`
 	if !strings.Contains(stderr, wantLine) || !strings.Contains(stderr, cfgPath) {
 		t.Fatalf("refusal missing config suggestion:\n%s\nwant %q and %q", stderr, wantLine, cfgPath)
 	}

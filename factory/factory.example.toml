@@ -51,7 +51,7 @@ dry_run            = true # tick/start need --apply unless false
 
 # [worker]
 # spawner     = "agentbus" # "agentbus" (default), "subagent", or "herdr"
-# agent       = "claude"   # coding agent (e.g. "agy", "claude", "codex", "grok"); do not set alongside defaults.agent_kind
+# agent       = "claude"   # coding agent (e.g. "agy", "claude", "codex", "grok", "opencode"); do not set alongside defaults.agent_kind
 # agent_args  = ["--model", "opus"] # passed to the coding agent; may also go in [source.worker] or [lane.worker]
 # max_workers = 1          # parallel running workers cap, orthogonal to spawner and max_in_flight; may also go in [source.worker]
 # worktree    = false      # isolate each worker in a git worktree; may also go in [source.worker] or [lane.worker]

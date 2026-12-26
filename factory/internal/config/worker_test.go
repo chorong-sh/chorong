@@ -160,7 +160,7 @@ func TestLoadWorkerInheritanceAndOverrides(t *testing.T) {
 }
 
 func TestLoadWorkerAgentsAndDefaultsCompat(t *testing.T) {
-	for _, agent := range []string{"agy", "claude", "codex", "grok"} {
+	for _, agent := range []string{"agy", "claude", "codex", "grok", "opencode"} {
 		cfg, err := newFake(t).load(tomlDoc(cat([]string{"[worker]", `agent = "` + agent + `"`}, githubLines())))
 		if err != nil {
 			t.Fatalf("agent %s: %v", agent, err)
