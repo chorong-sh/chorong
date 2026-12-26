@@ -138,10 +138,32 @@ rules:
       - path: gh-nudge/storage.md
         why: "gh-storage unified storage commands"
 
+  - match: ["gh-nudge/cmd/gh-pr-review/**", "gh-nudge/internal/prreview/**", "gh-nudge/internal/git/**"]
+    docs:
+      - path: gh-nudge/pr-review.md
+        why: "gh-pr-review CLI, local diff capture, and --via-outbox review submission"
+      - path: gh-nudge/cmd/gh-pr-review/README.md
+        why: "gh-pr-review quick-start command list"
+
   - match: ["gh-nudge/**"]
     docs:
       - path: gh-nudge/README.md
         why: "gh-nudge suite overview"
+
+  - match: ["pkg/outbox/**"]
+    docs:
+      - path: pkg/outbox/README.md
+        why: "shared confirm-before-doing gate, interfaces, and CLI/script usage"
+
+  - match: ["gh-outbox/**"]
+    docs:
+      - path: gh-outbox/README.md
+        why: "gh-outbox approval gate for GitHub PR comments and reviews"
+
+  - match: ["slackwatch/**"]
+    docs:
+      - path: slackwatch/README.md
+        why: "slackwatch inbound reply delivery and decide-approved outbound posting"
 
   - match: ["gh-ask/**"]
     docs:

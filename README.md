@@ -30,11 +30,13 @@ in any repository and snap together over narrow contracts (CLI, JSON, Git,
           ▼
      agent panes  ◄──► agentbus   (agent-to-agent messages & checkout leases)
           │       ◄──► decide     (human-in-the-loop questions & approvals)
+          │       ◄──► slackwatch (Slack replies in, decide-approved drafts out)
           │       ◄──► orgctl     (declarative team spec vs live tabs/jobs)
           │       ◄──► quotapace  (rolling quota pacing & headroom gates)
           ▼
     Pull Requests ◄──► prsync     (tracks open PRs alongside agent tabs)
-                  ◄──► gh-nudge   (gh-approve, gh-merge, gh-throttle, gh-ask)
+                  ◄──► gh-outbox  (decide-approved PR comments & reviews)
+                  ◄──► gh-nudge   (gh-approve, gh-merge, gh-pr-review, gh-throttle, gh-ask)
                   ◄──► docsync / genfiles  (repo guardrails)
 ```
 
@@ -91,12 +93,14 @@ go install github.com/chorong-sh/chorong/factory/cmd/factory@latest
 | `prsync` | Match your open pull requests to live agent tabs | [prsync/README.md](prsync/README.md) |
 | `orgctl` | Diff a declarative agent-team spec against live tabs, names, and scheduled jobs | [orgctl/README.md](orgctl/README.md) |
 | `quotapace` | Track rolling quota windows, project burn rate against a pacing plan, and gate dispatch loops | [quotapace/README.md](quotapace/README.md) |
+| `slackwatch` | Deliver Slack replies to owning agents and post drafts only after `decide` approval | [slackwatch/README.md](slackwatch/README.md) |
 
 ### GitHub Workflow
 
 | Tool | Purpose | Docs |
 | :--- | :--- | :--- |
-| `gh-nudge` | PR workflow suite: `gh-nudge`, `gh-approve`, `gh-merge`, `gh-throttle`, `gh-codeowners`, `gh-slack`, `gh-storage` | [gh-nudge/README.md](gh-nudge/README.md) |
+| `gh-outbox` | Post agent-drafted PR comments and reviews only after human approval in `decide` | [gh-outbox/README.md](gh-outbox/README.md) |
+| `gh-nudge` | PR workflow suite: `gh-nudge`, `gh-approve`, `gh-merge`, `gh-pr-review`, `gh-throttle`, `gh-codeowners`, `gh-slack`, `gh-storage` | [gh-nudge/README.md](gh-nudge/README.md) |
 | `gh-ask` | Hand a question about a pull-request commit range to any command | [gh-ask/README.md](gh-ask/README.md) |
 
 ### Repo Guardrails

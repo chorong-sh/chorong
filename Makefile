@@ -63,12 +63,15 @@ INSTALL_CMDS := \
 	./gh-nudge/cmd/gh-codeowners \
 	./gh-nudge/cmd/gh-merge \
 	./gh-nudge/cmd/gh-nudge \
+	./gh-nudge/cmd/gh-pr-review \
 	./gh-nudge/cmd/gh-slack \
 	./gh-nudge/cmd/gh-storage \
 	./gh-nudge/cmd/gh-throttle \
+	./gh-outbox/cmd/gh-outbox \
 	./orgctl/cmd/orgctl \
 	./prsync/cmd/prsync \
-	./quotapace/cmd/quotapace
+	./quotapace/cmd/quotapace \
+	./slackwatch/cmd/slackwatch
 
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo "dev")
 VERSION_LDFLAGS := -ldflags "-X github.com/chorong-sh/chorong/pkg/version.Version=$(VERSION)"

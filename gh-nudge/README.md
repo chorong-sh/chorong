@@ -15,6 +15,7 @@ owners. `gh-storage` manages the local store.
 | `gh-slack`      | Send a Slack message to a GitHub user                             | yes          | [slack.md](slack.md)             |
 | `gh-approve`    | Approve or hand off PRs that match your rules; dry run by default | no           | [gh-approve.md](gh-approve.md)   |
 | `gh-merge`      | Merge a PR once checks pass and nobody is still requested         | no           | [merge.md](merge.md)             |
+| `gh-pr-review`  | Draft line comments locally, then post them as one review         | no           | [pr-review.md](pr-review.md)     |
 | `gh-codeowners` | Name the owners of a list of files                                | no           | [codeowners.md](codeowners.md)   |
 | `gh-throttle`   | Share one GitHub rate-limit queue across every gh call            | no           | [gh-throttle.md](gh-throttle.md) |
 | `gh-storage`    | Back up and inspect the local review store                        | no           | [storage.md](storage.md)         |
@@ -44,7 +45,7 @@ installs every command below (`INSTALL_CMDS` in the root Makefile). From the
 module proxy:
 
 ```sh
-for cmd in gh-nudge gh-slack gh-approve gh-merge gh-codeowners gh-throttle gh-storage; do
+for cmd in gh-nudge gh-slack gh-approve gh-merge gh-pr-review gh-codeowners gh-throttle gh-storage; do
   go install "github.com/chorong-sh/chorong/gh-nudge/cmd/${cmd}@latest"
 done
 ```

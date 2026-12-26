@@ -29,7 +29,8 @@ Options:
 
 Tools:
   chorong (default, full suite), factory, decide, agentbus, prsync,
-  orgctl, quotapace, gh-nudge, gh-ask, docsync, genfiles
+  orgctl, quotapace, gh-nudge, gh-outbox, gh-ask, slackwatch,
+  docsync, genfiles
 EOF
 }
 
@@ -64,11 +65,11 @@ detect_arch() {
 
 validate_tool() {
   case "$1" in
-    chorong | factory | decide | agentbus | prsync | orgctl | quotapace | gh-nudge | gh-ask | docsync | genfiles)
+    chorong | factory | decide | agentbus | prsync | orgctl | quotapace | gh-nudge | gh-outbox | gh-ask | slackwatch | docsync | genfiles)
       return 0
       ;;
     *)
-      die "unknown tool: $1 (expected chorong, factory, decide, agentbus, prsync, orgctl, quotapace, gh-nudge, gh-ask, docsync, or genfiles)"
+      die "unknown tool: $1 (expected chorong, factory, decide, agentbus, prsync, orgctl, quotapace, gh-nudge, gh-outbox, gh-ask, slackwatch, docsync, or genfiles)"
       ;;
   esac
 }

@@ -151,6 +151,30 @@ builds:
     goarch: [amd64, arm64]
     ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
 
+  - id: gh-pr-review
+    main: ./gh-nudge/cmd/gh-pr-review
+    binary: gh-pr-review
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
+
+  - id: gh-outbox
+    main: ./gh-outbox/cmd/gh-outbox
+    binary: gh-outbox
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
+
+  - id: slackwatch
+    main: ./slackwatch/cmd/slackwatch
+    binary: slackwatch
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X github.com/chorong-sh/chorong/pkg/version.Version=v{{.Version}}"]
+
 archives:
   - id: chorong
     name_template: "chorong_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -203,7 +227,7 @@ archives:
         strip_parent: true
 
   - id: gh-nudge
-    ids: [gh-nudge, gh-slack, gh-approve, gh-merge, gh-codeowners, gh-throttle, gh-storage]
+    ids: [gh-nudge, gh-slack, gh-approve, gh-merge, gh-pr-review, gh-codeowners, gh-throttle, gh-storage]
     name_template: "gh-nudge_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
     files:
@@ -247,6 +271,24 @@ archives:
       - src: quotapace/README.md
         strip_parent: true
 
+  - id: gh-outbox
+    ids: [gh-outbox]
+    name_template: "gh-outbox_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - src: gh-outbox/README.md
+        strip_parent: true
+
+  - id: slackwatch
+    ids: [slackwatch]
+    name_template: "slackwatch_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - src: slackwatch/README.md
+        strip_parent: true
+
 checksum:
   name_template: "checksums.txt"
 
@@ -278,6 +320,8 @@ brews:
       - docsync
       - genfiles
       - quotapace
+      - gh-outbox
+      - slackwatch
 
   - name: factory
     ids: [factory]
@@ -337,7 +381,7 @@ brews:
   - name: gh-nudge
     ids: [gh-nudge]
     homepage: "https://chorong.sh"
-    description: "GitHub PR workflow CLI suite (gh-nudge, gh-approve, gh-merge, gh-throttle, gh-codeowners, gh-slack, gh-storage)"
+    description: "GitHub PR workflow CLI suite (gh-nudge, gh-approve, gh-merge, gh-pr-review, gh-throttle, gh-codeowners, gh-slack, gh-storage)"
     license: "Apache-2.0"
     repository:
       owner: chorong-sh
@@ -382,6 +426,28 @@ brews:
     ids: [quotapace]
     homepage: "https://chorong.sh"
     description: "Track and gate rolling AI quota windows against a pacing plan"
+    license: "Apache-2.0"
+    repository:
+      owner: chorong-sh
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+
+  - name: gh-outbox
+    ids: [gh-outbox]
+    homepage: "https://chorong.sh"
+    description: "Post agent-drafted GitHub PR comments and reviews only after decide approval"
+    license: "Apache-2.0"
+    repository:
+      owner: chorong-sh
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+
+  - name: slackwatch
+    ids: [slackwatch]
+    homepage: "https://chorong.sh"
+    description: "Deliver Slack replies to owning agents and post only decide-approved drafts"
     license: "Apache-2.0"
     repository:
       owner: chorong-sh
