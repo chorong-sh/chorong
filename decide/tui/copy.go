@@ -32,7 +32,7 @@ func (m *Model) copyMenuKey(r rune) (bool, error) {
 	case '\x1b':
 		m.copyMenu = false
 		return false, nil
-	case 'm', 'q', 't', 'i', 'a':
+	case 'm', 'v', 'q', 't', 'i', 'a':
 		m.copyMenu = false
 		m.copyChoice(r)
 		return false, nil
@@ -47,6 +47,7 @@ func (m *Model) copyMenuLines() []screenLine {
 	rows := []string{
 		"copy",
 		"m  message",
+		"v  quoted text",
 		"q  question",
 		"t  thread",
 		"i  id",
@@ -69,6 +70,8 @@ func (m *Model) copyChoice(r rune) {
 	switch r {
 	case 'm':
 		m.copyStored("message", selectedMessageText(it, m.message))
+	case 'v':
+		m.copyStored("quoted text", selectedMessage(it, m.message).Verbatim)
 	case 'q':
 		m.copyStored("question", it.Question)
 	case 't':
@@ -97,16 +100,21 @@ func (m *Model) copyStored(kind, text string) {
 	m.status = fmt.Sprintf("copied %s (%d chars)", kind, utf8.RuneCountInString(text))
 }
 
-// selectedMessageText is the selected message, or the last one when the
-// index is outside the thread.
-func selectedMessageText(it *decide.Item, index int) string {
+// selectedMessage is the selected message, or the last one when the
+// index is outside the thread. An empty thread gives an empty message.
+func selectedMessage(it *decide.Item, index int) decide.Message {
 	if it == nil || len(it.Messages) == 0 {
-		return ""
+		return decide.Message{}
 	}
 	if index < 0 || index >= len(it.Messages) {
 		index = len(it.Messages) - 1
 	}
-	msg := it.Messages[index]
+	return it.Messages[index]
+}
+
+// selectedMessageText is the selected message's text and quoted text.
+func selectedMessageText(it *decide.Item, index int) string {
+	msg := selectedMessage(it, index)
 	if msg.Verbatim == "" {
 		return msg.Text
 	}

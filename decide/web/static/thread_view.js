@@ -23,8 +23,11 @@ import { openFlagSheet, openGoodSheet } from './flag_sheet.js';
 import { moreMenu, SEP } from './more_menu.js';
 import { openHandoffSheet, openReturnSheet } from './handoff_sheet.js';
 
-export const verbatimCard = (text) => el('figure', { class: 'verbatim' },
-  el('figcaption', { text: 'Will be posted as written' }), el('pre', { text }));
+// verbatimCard shows exact text, with a Copy button when onCopy is given.
+export const verbatimCard = (text, onCopy) => el('figure', { class: 'verbatim' },
+  el('figcaption', {}, el('span', { text: 'Will be posted as written' }),
+    ...(onCopy ? [btn('Copy', onCopy, 'verbatim-copy', { 'aria-label': 'Copy quoted text' })] : [])),
+  el('pre', { text }));
 
 const pill = (text, cls = '') => el('span', { class: 'pill ' + cls, text });
 async function copy(text, toast, what) {
@@ -120,7 +123,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       el('div', { class: 'msg-head' }, el('span', { class: 'who', text: confirming ? `${mode === 'approve' ? 'Approve' : 'Decline'} ${card.id}?` : 'Your answer' })),
       ...(card.id !== it.id && card.question ? [renderText(card.question)] : []),
       ...(confirming && mode === 'approve' ? [el('p', { class: 'option-hint', text: 'This authorizes the exact text below.' })] : []),
-      verbatimCard(card.verbatim || '(no exact text attached)'),
+      card.verbatim ? quoteCard(card.verbatim) : verbatimCard('(no exact text attached)'),
       el('div', { class: 'approval-actions', role: 'group', 'aria-label': 'Approval' }, ...actions));
     li.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !confirming) return;
@@ -174,6 +177,8 @@ export function createThreadView({ root, toast, hint = () => '' }) {
       el('pre', { class: 'type-text', text: it.typeText }),
       btn('Copy exact text', () => copy(it.typeText, toast, 'text'), 'primary'));
   }
+
+  const quoteCard = (text) => verbatimCard(text, () => copy(text, toast, 'quoted text'));
 
   // ---- header and overflow ----
   // threadActions is the header's ⋮ menu: act on the thread, file it,
@@ -347,7 +352,7 @@ export function createThreadView({ root, toast, hint = () => '' }) {
     else if (text) li.append(renderText(text));
     const gallery = attachmentGallery(m.attachments, rich ? m.ui : null);
     if (gallery) li.append(gallery);
-    if (m.verbatim) li.append(verbatimCard(m.verbatim));
+    if (m.verbatim) li.append(quoteCard(m.verbatim));
     return li;
   }
 

@@ -167,7 +167,7 @@ test('an approval asks in my pending answer bubble, not in a card above the thre
     assert.equal(list.children.at(-1), bubble(t), 'the bubble ends the thread');
     assert.equal(bubble(t).querySelectorAll('figure.verbatim').length, 1, 'the exact text is in the bubble');
     assert.match(bubble(t).allText(), /kubectl rollout restart deploy\/api/);
-    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Approve', 'Edit', 'Decline']);
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Copy', 'Approve', 'Edit', 'Decline']);
     assert.equal(t.root.allText().split('Deploy?').length - 1, 1, 'the question shows once, as the agent message');
   } finally { t.restore(); }
 });
@@ -179,10 +179,10 @@ test('approve confirms in place; cancel goes back and sends nothing', async () =
   Date.now = () => clock;
   try {
     byText(bubble(t), 'Approve').click();
-    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Confirm Approve', 'Cancel']);
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Copy', 'Confirm Approve', 'Cancel']);
     assert.match(bubble(t).allText(), /authorizes the exact text/);
     byText(bubble(t), 'Cancel').click();
-    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Approve', 'Edit', 'Decline']);
+    assert.deepEqual(bubble(t).querySelectorAll('button').map((b) => b.allText().trim()), ['Copy', 'Approve', 'Edit', 'Decline']);
     byText(bubble(t), 'Approve').click();
     byText(bubble(t), 'Confirm Approve').click();
     await flush();

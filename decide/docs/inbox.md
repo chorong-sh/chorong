@@ -74,8 +74,9 @@ All shortcuts are configurable under `ui.keys`; see
 
 ## Item view, reply box, and copy menu
 
-The copy menu is `m` message, `q` question, `t` thread, `i` id, `a`
-answer, and Esc. The status line says `copied message (312 chars)`,
+The copy menu is `m` message, `v` quoted text, `q` question, `t` thread,
+`i` id, `a` answer, and Esc. Quoted text is the selected message's
+verbatim block exactly as stored, with no `>` prefixes. The status line says `copied message (312 chars)`,
 with no borders or ANSI codes. `ui.clipboard` is `auto` (OSC 52, plus
 `pbcopy`, `wl-copy`, or `xclip`), `osc52`, `command`, or `off`. OSC 52
 stops above 100 KB. In the avatar picker, `h` `j` `k` `l` or the arrows

@@ -2027,7 +2027,7 @@ func (m *Model) statusLine() screenLine {
 		return screenLine{text: label + m.avatarHint()}
 	}
 	if m.copyMenu {
-		hint := label + "m message  q question  t thread  i id  a answer  esc"
+		hint := label + "m message  v quoted text  q question  t thread  i id  a answer  esc"
 		if m.status != "" {
 			return screenLine{text: m.status + "  " + hint}
 		}

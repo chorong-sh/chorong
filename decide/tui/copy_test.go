@@ -278,6 +278,34 @@ func TestPlainViewGolden(t *testing.T) {
 	}
 }
 
+func TestCopyMenuQuotedText(t *testing.T) {
+	t.Parallel()
+	quote := "Hi team,\n\n> nested\n  indented\n"
+	m, out, calls := clipboardFixture(t, quote)
+	m.width, m.height = 80, 24
+	m.detail.Messages = []decide.Message{
+		{Author: "ada", Text: "Post this?", Verbatim: quote},
+		{Author: "bea", Text: "no quote here"},
+	}
+
+	press(t, m, "Y")
+	if !strings.Contains(m.View(), "v  quoted text") {
+		t.Fatalf("menu view\n%s", m.View())
+	}
+	press(t, m, "v")
+	assertCleanCopy(t, "quoted text", quote, m.status, out.String(), quote)
+	if m.copyMenu || *calls != 1 {
+		t.Fatalf("menu open %v clip calls %d", m.copyMenu, *calls)
+	}
+
+	m.message = 1
+	out.Reset()
+	press(t, m, "Yv")
+	if m.status != "nothing to copy" || out.Len() != 0 || *calls != 1 {
+		t.Fatalf("no quote status %q out %q calls %d", m.status, out.String(), *calls)
+	}
+}
+
 func clipboardFixture(t *testing.T, text string) (*Model, *bytes.Buffer, *int) {
 	t.Helper()
 	m := New(t.TempDir())

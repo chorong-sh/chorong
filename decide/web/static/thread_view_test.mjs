@@ -522,3 +522,22 @@ test('a failed upload shows an error on its thumbnail and stays out of the send'
     t.cleanup();
   }
 });
+
+test('a quoted block has a Copy button that copies its exact text', async () => {
+  const now = new Date().toISOString();
+  const verbatim = 'Hi team,\n\n> nested\n  indented\n';
+  const { root, cleanup } = await mountThread({ id: 'D-1', kind: 'relay', state: 'open', owner: 'ada', question: 'Post?', createdAt: now,
+    messages: [{ author: 'ada', time: now, text: 'Post?', verbatim }, { author: 'ada', time: now, text: 'no quote' }] });
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (t) => { copied.push(t); } } } });
+  try {
+    const buttons = find(root, (n) => label(n) === 'Copy quoted text');
+    assert.equal(buttons.length, 1, 'only the message with a quote gets the button');
+    for (const fn of buttons[0].listeners.click) await fn({ preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(copied, [verbatim]);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved); else delete globalThis.navigator;
+    cleanup();
+  }
+});
