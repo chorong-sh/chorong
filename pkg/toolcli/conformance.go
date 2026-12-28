@@ -47,10 +47,23 @@ func RunConformance(t *testing.T, cfg ConformanceConfig) {
 	}
 
 	ctx := context.Background()
+	t.Run("module_path", func(t *testing.T) { checkConformanceModulePath(t, tool) })
 	t.Run("version", func(t *testing.T) { checkConformanceVersion(ctx, t, tool) })
 	t.Run("doctor_offline", func(t *testing.T) { checkConformanceDoctor(ctx, t, tool) })
 	t.Run("update_check", func(t *testing.T) { checkConformanceUpdate(ctx, t, tool) })
 	t.Run("skill_roundtrip", func(t *testing.T) { checkConformanceSkill(ctx, t, tool, home) })
+}
+
+// checkConformanceModulePath catches a ModulePath that names a different module
+// than MainPackage: update would resolve versions from one and install the other.
+func checkConformanceModulePath(t *testing.T, tool Tool) {
+	t.Helper()
+	if tool.ModulePath == "" {
+		return
+	}
+	if tool.MainPackage != tool.ModulePath && !strings.HasPrefix(tool.MainPackage, tool.ModulePath+"/") {
+		t.Fatalf("MainPackage %q is not in module %q", tool.MainPackage, tool.ModulePath)
+	}
 }
 
 func checkConformanceVersion(ctx context.Context, t *testing.T, tool Tool) {

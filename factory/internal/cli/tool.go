@@ -23,7 +23,7 @@ var (
 )
 
 const (
-	factoryModulePath  = "github.com/jaeyeom/experimental"
+	factoryModulePath  = "github.com/chorong-sh/chorong"
 	factoryMainPackage = "github.com/chorong-sh/chorong/factory/cmd/factory"
 )
 
