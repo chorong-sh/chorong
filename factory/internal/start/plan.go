@@ -341,9 +341,9 @@ func renderPushCmd(tmpl, base, id string) string {
 }
 
 func mergeOutputInstruction(base, id, spawner string, remote bool, pushCmd string) string {
-	ref := id
+	ref := "referencing " + id
 	if _, num, ok := strings.Cut(id, "#"); ok && num != "" {
-		ref = fmt.Sprintf("%s (e.g., Fixes #%s)", id, num)
+		ref = fmt.Sprintf("closing %s (e.g., Fixes #%s or Closes #%s)", id, num, num)
 	}
 	pushClause := ""
 	if pushCmd != "" {
@@ -352,12 +352,12 @@ func mergeOutputInstruction(base, id, spawner string, remote bool, pushCmd strin
 	var head string
 	if base != "" {
 		head = fmt.Sprintf(
-			"Output mode is merge: do not open a pull request. Rebase onto origin/%s (after fetching origin/%s) with no merge commits (linear history), fast-forward %s, and push to origin/%s with commit(s) referencing %s%s.",
+			"Output mode is merge: do not open a pull request. Rebase onto origin/%s (after fetching origin/%s) with no merge commits (linear history), fast-forward %s, and push to origin/%s with commit(s) %s%s.",
 			base, base, base, base, ref, pushClause,
 		)
 	} else {
 		head = fmt.Sprintf(
-			"Output mode is merge: do not open a pull request. Rebase onto the base branch (after fetching origin) with no merge commits (linear history), fast-forward the base branch, and push with commit(s) referencing %s%s.",
+			"Output mode is merge: do not open a pull request. Rebase onto the base branch (after fetching origin) with no merge commits (linear history), fast-forward the base branch, and push with commit(s) %s%s.",
 			ref, pushClause,
 		)
 	}

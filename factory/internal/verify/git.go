@@ -34,10 +34,11 @@ type LandedCommit struct {
 	Subject string
 }
 
-// GitMerge checks that origin/<base> contains a commit referencing id (via
-// pattern, item ID, or #<number> for GitHub owner/repo#N) and that no merge
-// commits appear at or after the oldest matching commit in recent history.
-// It does not fetch.
+// GitMerge checks that origin/<base> contains a commit matching id (via
+// pattern on the subject, a GitHub closing keyword such as Fixes #<number> for
+// owner/repo#N, or the item ID in the subject / closing keyword in the body
+// for other trackers) and that no merge commits appear at or after the oldest
+// matching commit in recent history. It does not fetch.
 func GitMerge(exec executor.Executor) func(context.Context, string, string, string, string) ([]string, error) {
 	return func(ctx context.Context, dir, base, id, pattern string) ([]string, error) {
 		_, reason, err := findLinearCommit(ctx, exec, dir, base, id, pattern)
@@ -51,11 +52,13 @@ func GitMerge(exec executor.Executor) func(context.Context, string, string, stri
 	}
 }
 
-// FindLinearCommit checks origin/<base> in dir for a commit referencing id (via
-// pattern, item ID, or #<number> for GitHub owner/repo#N) and verifies that no
-// merge commits appear at or after the oldest matching commit in recent history.
-// It returns the newest matching commit, a failure reason when none landed or
-// history is not linear, and any git execution or parse error. It does not fetch.
+// FindLinearCommit checks origin/<base> in dir for a commit matching id (via
+// pattern on the subject, a GitHub closing keyword such as Fixes #<number> for
+// owner/repo#N, or the item ID in the subject / closing keyword in the body
+// for other trackers) and verifies that no merge commits appear at or after
+// the oldest matching commit in recent history. It returns the newest matching
+// commit, a failure reason when none landed or history is not linear, and any
+// git execution or parse error. It does not fetch.
 func FindLinearCommit(exec executor.Executor) func(context.Context, string, string, string, string) (LandedCommit, string, error) {
 	return func(ctx context.Context, dir, base, id, pattern string) (LandedCommit, string, error) {
 		return findLinearCommit(ctx, exec, dir, base, id, pattern)
@@ -81,7 +84,7 @@ func findLinearCommit(ctx context.Context, exec executor.Executor, dir, base, id
 	firstMatch := -1
 	lastMatch := -1
 	for i, c := range commits {
-		ok, err := matchesItemCommit(c.body, id, pattern)
+		ok, err := matchesItemCommit(c.subject, c.body, id, pattern)
 		if err != nil {
 			return LandedCommit{}, "", err
 		}
@@ -93,6 +96,9 @@ func findLinearCommit(ctx context.Context, exec executor.Executor, dir, base, id
 		}
 	}
 	if lastMatch < 0 {
+		if _, num, ok := strings.Cut(id, "#"); ok && num != "" {
+			return LandedCommit{}, fmt.Sprintf("merge: expected a commit closing %s (e.g. Fixes #%s) on %s, found none", id, num, ref), nil
+		}
 		return LandedCommit{}, fmt.Sprintf("merge: expected a commit referencing %s on %s, found none", id, ref), nil
 	}
 	for i := 0; i <= lastMatch; i++ {
@@ -139,9 +145,11 @@ func parseLogCommits(out string) ([]logCommit, error) {
 	return commits, nil
 }
 
-func matchesItemCommit(body, id, pattern string) (bool, error) {
+const closingKeywordPattern = `(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::[ \t]*|[ \t]+)`
+
+func matchesItemCommit(subject, body, id, pattern string) (bool, error) {
 	if pattern != "" {
-		ok, err := gh.TitleMatches(pattern, id, body)
+		ok, err := gh.TitleMatches(pattern, id, subject)
 		if err != nil {
 			return false, err //nolint:wrapcheck // internal factory error already carries context
 		}
@@ -149,14 +157,20 @@ func matchesItemCommit(body, id, pattern string) (bool, error) {
 			return true, nil
 		}
 	}
-	if _, num, ok := strings.Cut(id, "#"); ok && num != "" {
-		re := regexp.MustCompile(`(?:^|[^0-9A-Za-z_])#` + regexp.QuoteMeta(num) + `(?:[^0-9]|$)`)
-		if re.MatchString(body) {
-			return true, nil
+	if ownerRepo, num, ok := strings.Cut(id, "#"); ok && num != "" {
+		repoPrefix := ""
+		if ownerRepo != "" {
+			repoPrefix = `(?:` + regexp.QuoteMeta(ownerRepo) + `)?`
 		}
+		re := regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_])` + closingKeywordPattern + repoPrefix + `#` + regexp.QuoteMeta(num) + `(?:[^0-9]|$)`)
+		return re.MatchString(body), nil
 	}
-	re := regexp.MustCompile(`(?:^|[^0-9A-Za-z_])` + regexp.QuoteMeta(id) + `(?:[^0-9A-Za-z_]|$)`)
-	return re.MatchString(body), nil
+	subjectRe := regexp.MustCompile(`(?:^|[^0-9A-Za-z_])` + regexp.QuoteMeta(id) + `(?:[^0-9A-Za-z_]|$)`)
+	if subjectRe.MatchString(subject) {
+		return true, nil
+	}
+	bodyRe := regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_])` + closingKeywordPattern + regexp.QuoteMeta(id) + `(?:[^0-9A-Za-z_]|$)`)
+	return bodyRe.MatchString(body), nil
 }
 
 // GitBase returns the committer time of the merge-base of HEAD and origin/base.

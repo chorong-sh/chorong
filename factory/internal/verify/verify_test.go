@@ -304,6 +304,20 @@ func TestGitMerge(t *testing.T) {
 		}
 	})
 
+	t.Run("github casual cross-reference without closing keyword fails", func(t *testing.T) {
+		mock := executor.NewMockExecutor()
+		mock.ExpectCommandWithArgs("git", "-C", "/repo", "log", "origin/main", "-n", "100", "--format=%H%x1f%P%x1f%B%x1e").
+			WillSucceed(
+				logRecord("ccc3333", "bbb2222", "Follow-up (#42 follow-up)\n\nCloses #43\n")+
+					logRecord("bbb2222", "aaa1111", "Prep for next arc\n\nAllowlisted for #42 until acme/widgets#42 lands.\n\nCloses #41\n"),
+				0,
+			).Once().Build()
+		fails, err := GitMerge(mock)(context.Background(), "/repo", "main", "acme/widgets#42", "")
+		if err != nil || len(fails) != 1 || !strings.Contains(fails[0], "expected a commit closing acme/widgets#42 (e.g. Fixes #42) on origin/main, found none") {
+			t.Fatalf("fails = %#v, err = %v", fails, err)
+		}
+	})
+
 	t.Run("missing commit fails", func(t *testing.T) {
 		mock := executor.NewMockExecutor()
 		mock.ExpectCommandWithArgs("git", "-C", "/repo", "log", "origin/main", "-n", "100", "--format=%H%x1f%P%x1f%B%x1e").
@@ -361,4 +375,126 @@ func TestFindLinearCommit(t *testing.T) {
 			t.Fatalf("reason = %q, err = %v", reason, err)
 		}
 	})
+}
+
+func TestMatchesItemCommit(t *testing.T) {
+	tests := []struct {
+		name    string
+		id      string
+		pattern string
+		body    string
+		want    bool
+	}{
+		{
+			name: "github closes in body",
+			id:   "acme/widgets#42",
+			body: "feat: ship widget\n\nCloses #42\n",
+			want: true,
+		},
+		{
+			name: "github fixes in subject",
+			id:   "acme/widgets#42",
+			body: "fix: handle nil (Fixes #42)\n",
+			want: true,
+		},
+		{
+			name: "github resolves with repo prefix and colon",
+			id:   "acme/widgets#42",
+			body: "feat: finish work\n\nResolves: ACME/Widgets#42\n",
+			want: true,
+		},
+		{
+			name: "github closed uppercase",
+			id:   "acme/widgets#42",
+			body: "feat: finish work\n\nCLOSED #42\n",
+			want: true,
+		},
+		{
+			name: "github casual mention in body does not match",
+			id:   "acme/widgets#42",
+			body: "feat: prep\n\nAllowlisted for #42 until #42 consumes it.\n\nCloses #41\n",
+			want: false,
+		},
+		{
+			name: "github full repo mention without closing keyword does not match",
+			id:   "acme/widgets#42",
+			body: "feat: prep\n\nSee acme/widgets#42 for follow-up.\n\nCloses #41\n",
+			want: false,
+		},
+		{
+			name: "github subject follow-up mention does not match",
+			id:   "acme/widgets#42",
+			body: "fix: update copy (#42 follow-up)\n\nCloses #99\n",
+			want: false,
+		},
+		{
+			name: "github prefix number collision does not match",
+			id:   "acme/widgets#42",
+			body: "feat: ship\n\nCloses #420\n",
+			want: false,
+		},
+		{
+			name: "github different repo does not match",
+			id:   "acme/widgets#42",
+			body: "feat: ship\n\nCloses other/repo#42\n",
+			want: false,
+		},
+		{
+			name: "github keyword separated by newline does not match",
+			id:   "acme/widgets#42",
+			body: "feat: fixes\n#42 is tracked separately\n",
+			want: false,
+		},
+		{
+			name: "github keyword mid-word does not match",
+			id:   "acme/widgets#42",
+			body: "feat: ship\n\nprefixfixes #42\n",
+			want: false,
+		},
+		{
+			name:    "jira pattern matches subject",
+			id:      "PRJ-1",
+			pattern: `\[{id}\]`,
+			body:    "[PRJ-1] ship it\n\ndetails\n",
+			want:    true,
+		},
+		{
+			name:    "jira pattern ignores body cross-reference",
+			id:      "PRJ-1",
+			pattern: `\[{id}\]`,
+			body:    "[PRJ-2] follow-up\n\nBuilds on [PRJ-1] from earlier.\n",
+			want:    false,
+		},
+		{
+			name: "jira plain id in subject matches",
+			id:   "PRJ-1",
+			body: "PRJ-1: ship it\n",
+			want: true,
+		},
+		{
+			name: "jira closing keyword in body matches",
+			id:   "PRJ-1",
+			body: "Ship feature\n\nFixes PRJ-1\n",
+			want: true,
+		},
+		{
+			name: "jira casual mention in body does not match",
+			id:   "PRJ-1",
+			body: "PRJ-2: follow-up\n\nFollow-up for PRJ-1.\n",
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			subject, _, _ := strings.Cut(strings.TrimSpace(tc.body), "\n")
+			got, err := matchesItemCommit(subject, tc.body, tc.id, tc.pattern)
+			if err != nil {
+				t.Fatalf("matchesItemCommit() err = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("matchesItemCommit(%q, %q) = %v, want %v", tc.id, tc.body, got, tc.want)
+			}
+		})
+	}
 }
