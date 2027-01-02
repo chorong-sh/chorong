@@ -251,6 +251,8 @@ type InboxUI struct {
 	// AutoArchiveQuietChoices, 0 for immediately, QuietArchiveOff for
 	// never. Nil is DefaultAutoArchiveQuietMinutes. decide web runs it.
 	AutoArchiveQuietMinutes *int `json:"autoArchiveQuietMinutes,omitempty"`
+	// ScheduleQuotaProfiles maps recipient names to quotapace profiles.
+	ScheduleQuotaProfiles map[string]string `json:"scheduleQuotaProfiles,omitempty"`
 	// ArchiveGrace is how long a new message holds inbox archive,
 	// such as "2s". Empty is 2 seconds.
 	ArchiveGrace string `json:"archiveGrace,omitempty"`
