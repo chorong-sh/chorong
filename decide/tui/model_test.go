@@ -630,7 +630,7 @@ func TestFolderCountsShareAColumn(t *testing.T) {
 func assertFolderCountColumn(t *testing.T, m *Model) {
 	t.Helper()
 	lines := m.sidebarLines()
-	if len(lines) != len(Folders)+3 {
+	if len(lines) != len(Folders)+4 {
 		t.Fatalf("sidebar rows %d", len(lines))
 	}
 	ends := make([]int, len(Folders))
@@ -677,7 +677,11 @@ func assertFolderCountColumn(t *testing.T, m *Model) {
 	if lipgloss.Width(contacts) != width {
 		t.Fatalf("contacts width %d row width %d %q", lipgloss.Width(contacts), width, contacts)
 	}
-	settings := lines[len(Folders)+2].text
+	scheduled := lines[len(Folders)+2].text
+	if strings.TrimRight(scheduled, " ") != "Scheduled" {
+		t.Fatalf("scheduled row %q", scheduled)
+	}
+	settings := lines[len(Folders)+3].text
 	if strings.TrimRight(settings, " ") != settingsName(m) {
 		t.Fatalf("settings count %q", settings)
 	}
@@ -1093,7 +1097,7 @@ func TestClickOpensRowSwitchesFolderAndScrolls(t *testing.T) {
 		CreatedAt: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC),
 	})
 	m := New(dir)
-	m.height = 13
+	m.height = 14
 	if err := m.Reload(); err != nil {
 		t.Fatal(err)
 	}
@@ -2460,7 +2464,7 @@ func TestBubbleTeaMouseMessages(t *testing.T) {
 		CreatedAt: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC),
 	})
 	m := New(dir)
-	m.height = 11
+	m.height = 12
 	if err := m.Reload(); err != nil {
 		t.Fatal(err)
 	}

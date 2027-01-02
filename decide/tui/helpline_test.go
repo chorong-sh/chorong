@@ -56,6 +56,7 @@ func TestBottomHelpLineOmitsButtonKeysAndHidesWhenAllCovered(t *testing.T) {
 			"goto.status":        {},
 			"goto.contacts":      {},
 			"goto.outbox":        {},
+			"goto.scheduled":     {},
 			"goto.asks":          {},
 			"goto.settings":      {},
 			"goto.top":           {},

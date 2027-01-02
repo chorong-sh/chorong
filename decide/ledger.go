@@ -1255,6 +1255,16 @@ func (l *Ledger) ComposeVerbatimAt(id, text, verbatim, via, by string, writtenAt
 // ComposeAttachAt is ComposeVerbatimAt with stored images on the message.
 // An image alone is a message.
 func (l *Ledger) ComposeAttachAt(id, text, verbatim, via, by string, writtenAt time.Time, atts []Attachment) (Item, error) {
+	return l.composeAttachAt(id, text, verbatim, via, by, writtenAt, atts, false)
+}
+
+// ComposeScheduledReply appends scheduled text only if it cannot answer
+// a question. Recheck under the write lock at dispatch.
+func (l *Ledger) ComposeScheduledReply(id, text string) (Item, error) {
+	return l.composeAttachAt(id, text, "", ViaUI, "", time.Time{}, nil, true)
+}
+
+func (l *Ledger) composeAttachAt(id, text, verbatim, via, by string, writtenAt time.Time, atts []Attachment, scheduled bool) (Item, error) {
 	if strings.TrimSpace(text) == "" && strings.TrimSpace(verbatim) == "" && len(atts) == 0 {
 		return Item{}, fmt.Errorf("decide text is empty")
 	}
@@ -1284,6 +1294,9 @@ func (l *Ledger) ComposeAttachAt(id, text, verbatim, via, by string, writtenAt t
 		}
 		if it.State == StateWithdrawn {
 			return false, nil, fmt.Errorf("decide item %s is %s", id, it.State)
+		}
+		if scheduled && !it.CanScheduleReply() {
+			return false, nil, fmt.Errorf("thread %s is waiting on an answer, option, or approval", id)
 		}
 		ensureMessages(it)
 		now := l.clock().UTC()

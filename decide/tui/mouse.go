@@ -12,12 +12,14 @@ const (
 	hitTarget
 	hitCompose
 	hitSend
+	hitSendLater
 	hitLink
 	hitReply
 	hitOutcome
 	hitNote
 	hitAvatar
 	hitReplySend
+	hitReplySendLater
 	hitReplySendAndArchive
 	hitReplyDiscard
 	hitReplySaveDraft
@@ -56,6 +58,9 @@ type hit struct {
 
 // Click handles one left-button press at 1-based screen coordinates.
 func (m *Model) Click(x, y int) error {
+	if m.schedule != nil || m.scheduled != nil {
+		return nil
+	}
 	m.View()
 	if m.avatarPick {
 		return m.clickAvatar(x, y)
@@ -88,7 +93,7 @@ func (m *Model) Click(x, y int) error {
 // leaveReply unfocuses the reply box and its buttons for a click
 // elsewhere. It reports true when the click only left the reply box.
 func (m *Model) leaveReply(field hit, onField bool, x, y int) bool {
-	onReplyBtn := m.onHitRow(x, y, hitReplySend) || m.onHitRow(x, y, hitReplySendAndArchive) || m.onHitRow(x, y, hitReplyDiscard) || m.onHitRow(x, y, hitReplySaveDraft) || m.onHitRow(x, y, hitReplyEditor) || m.onHitRow(x, y, hitReplyFocus)
+	onReplyBtn := m.onHitRow(x, y, hitReplySend) || m.onHitRow(x, y, hitReplySendLater) || m.onHitRow(x, y, hitReplySendAndArchive) || m.onHitRow(x, y, hitReplyDiscard) || m.onHitRow(x, y, hitReplySaveDraft) || m.onHitRow(x, y, hitReplyEditor) || m.onHitRow(x, y, hitReplyFocus)
 	onToolbar := m.onToolbarHit(x, y)
 	if !onReplyBtn {
 		m.replySend = false
@@ -292,6 +297,9 @@ func (m *Model) hit(h hit) error {
 		return m.closeSelected()
 	case hitSend:
 		return m.sendNote()
+	case hitSendLater:
+		m.beginSchedule(composerNote)
+		return nil
 	case hitLink:
 		m.openURL(h.url)
 		return nil
@@ -356,6 +364,13 @@ func (m *Model) hitReplyButton(kind int) (bool, error) {
 		return true, err
 	case hitReplySend:
 		return true, m.submitReply()
+	case hitReplySendLater:
+		m.beginSchedule(composerReply)
+		if m.schedule != nil {
+			m.replySend = true
+			m.replyBtn = replyBtnSendLater
+		}
+		return true, nil
 	case hitReplySendAndArchive:
 		return true, m.submitReplyAndArchive()
 	case hitReplyDiscard:

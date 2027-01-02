@@ -6,8 +6,8 @@
 │Withdrawn   0   lint    passed  [32m[ok][0m                                                              │
 │[Status]        canary  slow  [33m[warn][0m                                                              │
 │Contacts    0   smoke   timeout  [31m[fail][0m                                                           │
-│Settings                                                                                          │
-│                Disk Usage  [90mupdated 2m ago[0m                                                        │
+│Scheduled                                                                                         │
+│Settings        Disk Usage  [90mupdated 2m ago[0m                                                        │
 │                [[33m████████████████[0m░░░░] 82/100% (82%)                                              │
 │                                                                                                  │
 │                Quota Burn  [90mupdated 2m ago[0m                                                        │
