@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	goToMenuWide = "go to: i inbox · z snoozed · a answered · d done · w withdrawn · s status · c contacts · , settings · g top · esc cancel"
-	goToMenuKeys = "go to: i z a d w s c , g"
+	goToMenuWide = "go to: i inbox · z snoozed · a answered · d done · w withdrawn · s status · c contacts · , settings · g top · l scheduled · esc cancel"
+	goToMenuKeys = "go to: i z a d w s c , g l"
 )
 
 // footer is the status row of a framed view: the last non-blank row inside
@@ -124,7 +124,7 @@ func TestGoToTableCoversMenuHelpAndChords(t *testing.T) {
 			t.Fatalf("menu misses %s %s", c.key, c.name)
 		}
 	}
-	if keys != "izadwsc,g" {
+	if keys != "izadwsc,gl" {
 		t.Fatalf("table keys %q", keys)
 	}
 	if got := (&Model{chordPrefix: decide.KeyStroke{Key: "g"}}).goToMenu(0); got != goToMenuWide {
@@ -155,7 +155,7 @@ func TestGoToTableCoversMenuHelpAndChords(t *testing.T) {
 			t.Fatalf("g%s chord %v status %q", c.key, m.chord, m.status)
 		}
 	}
-	for _, r := range "befhjklmnopqrtuvxy" {
+	for _, r := range "befhjkmnopqrtuvxy" {
 		m, _, _, _ := snoozeModel(t)
 		press(t, m, "g"+string(r))
 		if m.status != "unknown go-to key" {

@@ -261,6 +261,7 @@ func (b *LocalBackend) FollowDue() error {
 	}
 	_, _, derr := led.EnsureDailyDigest(b.now())
 	rerr := led.RetryDue(b.now(), io.Discard)
+	serr := led.DispatchScheduled(b.now(), b.dispatchScheduled)
 	if err := led.FollowStale(b.now(), io.Discard, b.Herdr); err != nil {
 		return fmt.Errorf("follow stale answers: %w", err)
 	}
@@ -270,7 +271,7 @@ func (b *LocalBackend) FollowDue() error {
 	if derr != nil {
 		return fmt.Errorf("daily digest: %w", derr)
 	}
-	return nil
+	return serr //nolint:wrapcheck // scheduled storage errors name the operation
 }
 
 // FollowLoop runs FollowDue at once and then every every until ctx
@@ -415,15 +416,23 @@ func (b *LocalBackend) ReplyAttachAt(id, text, route string, writtenAt time.Time
 		return updated, &NotifyError{Err: err}
 	}
 	targets := decide.ReplyTargets(&updated, cfg, route)
+	updated, _, err = b.deliverReply(updated, cfg, targets, text)
+	return updated, err
+}
+
+func (b *LocalBackend) deliverReply(updated decide.Item, cfg decide.Config, targets []decide.ReplyTarget, text string) (decide.Item, string, error) {
+	status := decide.ScheduledRecorded
 	if len(targets) == 0 {
 		updated.NotifyError = b.recordNotifyError(updated.ID, nil)
-		return updated, nil
+		return updated, status, nil
 	}
 	var first error
+	messageAt := updated.Messages[len(updated.Messages)-1].Time
 	for _, tg := range targets {
 		d, err := b.notifyThread(&updated, cfg, tg, text)
 		if d.Outcome != "" {
-			updated = b.recordCompose(updated, d)
+			updated = b.recordCompose(updated, messageAt, d)
+			status = scheduledDeliveryStatus(status, d)
 		} else {
 			updated.NotifyError = b.recordNotifyError(updated.ID, err)
 		}
@@ -432,18 +441,13 @@ func (b *LocalBackend) ReplyAttachAt(id, text, route string, writtenAt time.Time
 		}
 	}
 	if first != nil {
-		return updated, &NotifyError{Err: first}
+		return updated, status, &NotifyError{Err: first}
 	}
-	return updated, nil
+	return updated, status, nil
 }
 
-// recordCompose stores d as the delivery of item's newest message, the
-// one just sent. A ledger error keeps item as it was.
-func (b *LocalBackend) recordCompose(item decide.Item, d decide.Delivery) decide.Item {
-	if len(item.Messages) == 0 {
-		return item
-	}
-	at := item.Messages[len(item.Messages)-1].Time
+// recordCompose stores d against the message that was just sent.
+func (b *LocalBackend) recordCompose(item decide.Item, at time.Time, d decide.Delivery) decide.Item {
 	got, err := b.with(func(led *decide.Ledger) (decide.Item, error) { return led.RecordCompose(item.ID, at, d) })
 	if err != nil {
 		return item
@@ -615,6 +619,11 @@ func (b *LocalBackend) SendAt(forward string, tg Target, text string, writtenAt 
 
 // SendAttachAt is SendAt with stored images; the note names each file.
 func (b *LocalBackend) SendAttachAt(forward string, tg Target, text string, writtenAt time.Time, atts []decide.Attachment) error {
+	_, err := b.sendAttachAt(forward, tg, text, writtenAt, atts)
+	return err
+}
+
+func (b *LocalBackend) sendAttachAt(forward string, tg Target, text string, writtenAt time.Time, atts []decide.Attachment) (decide.Item, error) {
 	if tg.Bus {
 		return b.sendBus(forward, tg, text, atts)
 	}
@@ -626,11 +635,11 @@ func (b *LocalBackend) SendAttachAt(forward string, tg Target, text string, writ
 	// The thread id has to exist before the pane note is built.
 	led, err := b.ledger()
 	if err != nil {
-		return err
+		return decide.Item{}, err
 	}
 	item, err := led.ForwardThreadAttachAt(forward, tg.Name, tg.Pane, text, "", decide.ViaUI, writtenAt, atts)
 	if err != nil {
-		return fmt.Errorf("store decide thread: %w", err)
+		return decide.Item{}, fmt.Errorf("store decide thread: %w", err)
 	}
 	note := led.WithImageLines(text, atts)
 	var d decide.Delivery
@@ -644,26 +653,26 @@ func (b *LocalBackend) SendAttachAt(forward string, tg Target, text string, writ
 	}
 	if err != nil {
 		if derr := led.Delete(item.ID); derr != nil {
-			return fmt.Errorf("%w; %w", err, derr)
+			return item, fmt.Errorf("%w; %w", err, derr)
 		}
-		return err
+		return decide.Item{}, err
 	}
-	if _, err := led.RecordCompose(item.ID, item.Messages[0].Time, d); err != nil {
-		return fmt.Errorf("record delivery: %w", err)
+	updated, err := led.RecordCompose(item.ID, item.Messages[0].Time, d)
+	if err != nil {
+		return item, fmt.Errorf("record delivery: %w", err)
 	}
 	if err := decide.AppendSend(b.Dir, tg.Name, tg.Pane, text); err != nil {
-		return fmt.Errorf("record decide send: %w", err)
+		return updated, fmt.Errorf("record decide send: %w", err)
 	}
-	return nil
+	return updated, nil
 }
 
-func (b *LocalBackend) sendBus(forward string, tg Target, text string, atts []decide.Attachment) error {
+func (b *LocalBackend) sendBus(forward string, tg Target, text string, atts []decide.Attachment) (decide.Item, error) {
 	led, err := b.ledger()
 	if err != nil {
-		return err
+		return decide.Item{}, err
 	}
-	_, err = decide.OpenBusThreadAttach(led, b.Dir, forward, tg.Name, text, "", decide.ViaUI, b.busRunner(), atts)
-	return err //nolint:wrapcheck // OpenBusThread names the failure, and a bus error is the status line
+	return decide.OpenBusThreadAttach(led, b.Dir, forward, tg.Name, text, "", decide.ViaUI, b.busRunner(), atts) //nolint:wrapcheck // OpenBusThread names the failure
 }
 
 // deliveryNote is the pane note for a new thread, naming the item it
